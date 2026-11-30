@@ -238,10 +238,34 @@ def _sync_reference(log_name):
 	frappe.db.set_value("Recovery Notice", log.reference_name, "status", status)
 
 
+def sendable_pairs() -> tuple[set, list]:
+	"""(society, channel) pairs of the due messages that have a provider, and those that have none. Found once per run, so
+	messages that can't be sent aren't loaded and rewritten every minute (found in the month rehearsal, 2026-11-30: with no SMS
+	provider the same 300 messages were reworked by every run, and every counter receipt added a run)."""
+	ok, none = set(), []
+	for society, channel in frappe.db.sql("""select distinct ifnull(society, ''), channel from `tabMessage Log`
+	                                         where status = 'Queued' and scheduled_for <= %s""", now_datetime()):
+		(ok.add if provider_for(society, channel) else none.append)((society, channel))
+	return ok, none
+
+
+def note_no_provider(pairs):
+	"""Say once on each waiting message why it waits (one statement per society and channel, not one write per message)."""
+	for society, channel in pairs:
+		frappe.db.sql("""update `tabMessage Log` set error = %s where status = 'Queued' and ifnull(society, '') = %s and channel = %s
+		                 and ifnull(error, '') = ''""", (_("No {0} provider is set up yet; the message waits.").format(channel), society, channel))
+
+
 def process_queue(limit=300):
-	"""Scheduler, every minute: send what is due. Returns how many messages it handled."""
-	names = frappe.get_all("Message Log", filters={"status": "Queued", "scheduled_for": ["<=", now_datetime()]}, pluck="name",
-	                       order_by="critical desc, scheduled_for asc", limit=limit)
+	"""Scheduler, every minute: send what is due. Returns how many messages it handed to a provider."""
+	ok, none = sendable_pairs()
+	note_no_provider(none)
+	if not ok:
+		return 0
+	where = " or ".join(["(ifnull(society, '') = %s and channel = %s)"] * len(ok))
+	names = frappe.db.sql_list(f"""select name from `tabMessage Log` where status = 'Queued' and scheduled_for <= %s and ({where})
+	                              order by critical desc, scheduled_for asc limit %s""",
+	                           (now_datetime(), *[v for pair in sorted(ok) for v in pair], cint(limit)))
 	for n in names:
 		try:
 			send_log(n)
@@ -259,10 +283,13 @@ def send_now():
 
 
 def queue_send(names):
-	"""After the transaction commits, send these messages soon without waiting for the next scheduler tick."""
+	"""After the transaction commits, send these messages soon without waiting for the next scheduler tick. One sending job waits
+	at a time: a busy counter used to add a job per receipt (6,792 in the month rehearsal), and the scheduler's run every minute
+	picks up anything a running job didn't."""
 	if frappe.flags.in_test or not names:
 		return
-	frappe.enqueue("utility_billing.utility_billing.notify.process_queue", queue="short", enqueue_after_commit=True)
+	frappe.enqueue("utility_billing.utility_billing.notify.process_queue", queue="short", enqueue_after_commit=True,
+	               job_id="ub-notify-process-queue", deduplicate=True)
 
 
 # ---------------------------------------------------------------- providers (FS-NTF-07: interchangeable)

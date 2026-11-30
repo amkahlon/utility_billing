@@ -239,6 +239,32 @@ class IntegrationTestNotify(BillingCase):
 		self.assertEqual(row.attempts, 0)
 		self.assertIn("No SMS provider", row.error)
 
+	def test_the_queue_leaves_messages_without_a_provider_alone(self):
+		"""Month rehearsal, 2026-11-30: with no SMS provider, every run reloaded and rewrote the same waiting messages."""
+		for p in frappe.get_all("Messaging Provider", filters={"channel": "SMS"}, pluck="name"):
+			frappe.delete_doc("Messaging Provider", p, force=True)
+		with at(NOON):
+			(sms,) = notify.notify("outage.notice", self.conn, {}, text="Power off", channels=["SMS"])
+			(mail,) = notify.notify("outage.notice", self.conn, {}, text="Power off", channels=["Email"])
+			with patch.object(notify, "send_log", wraps=notify.send_log) as sent:
+				notify.process_queue()
+				self.assertNotIn(sms, [c.args[0] for c in sent.call_args_list])  # never loaded: nothing can send it
+				self.assertIn(mail, [c.args[0] for c in sent.call_args_list])
+			row = frappe.get_doc("Message Log", sms)
+			self.assertEqual((row.status, row.attempts), ("Queued", 0))
+			self.assertIn("No SMS provider", row.error)  # said once, so the screens show why it waits
+			frappe.db.set_value("Message Log", sms, "error", "kept")
+			notify.process_queue()
+			self.assertEqual(frappe.db.get_value("Message Log", sms, "error"), "kept")  # not rewritten every minute
+		self.provider("SMS")
+		with at(NOON + timedelta(minutes=1)):
+			notify.process_queue()
+		self.assertEqual(frappe.db.get_value("Message Log", sms, "status"), "Sent")  # goes out once a provider is set up
+
+	def test_a_cashier_days_receipts_are_found_by_an_index(self):
+		"""Each counter receipt recounts its day; without the index that read every receipt ever taken (month rehearsal)."""
+		self.assertTrue(frappe.db.sql("show index from `tabPayment Receipt` where Column_name = 'cashier_day'"))
+
 	def test_gateway_settings_are_checked(self):
 		with self.assertRaises(frappe.ValidationError):
 			self.provider("SMS", "HTTP gateway", endpoint_url="http://insecure.example/send")
