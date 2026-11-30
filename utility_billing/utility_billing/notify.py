@@ -541,10 +541,22 @@ def _already_sent(event, doctype, name) -> bool:
 	                                              "status": ["!=", "Cancelled"]}))
 
 
+DAILY_BATCH = 500  # bills between commits of the daily reminders
+
+
+def _commit_batch():
+	"""Keep what the daily job has written so far. In tests the test's own transaction is kept whole."""
+	if not frappe.flags.in_test:
+		frappe.db.commit()
+
+
 def daily(as_of=None, society=None):
-	"""Scheduler, daily: reminders before the due date and overdue notices, once per bill (FS-NTF-01)."""
+	"""Scheduler, daily: reminders before the due date and overdue notices, once per bill (FS-NTF-01).
+	Committed every DAILY_BATCH bills, and one bill that fails is logged and skipped: in the month rehearsal (2026-11-30) one
+	run wrote 13,715 messages in a single transaction, so a failure near the end would have lost them all. A run that stops
+	part-way is simply run again: bills that already have their message are skipped."""
 	as_of = getdate(as_of or nowdate())
-	sent = 0
+	sent = done = 0
 	for soc in frappe.get_all("Society", filters={"name": society} if society else {}, fields=["name", "reminder_days_before_due"]):
 		rules = rules_of(soc.name)
 		days = cint(soc.reminder_days_before_due)
@@ -554,10 +566,21 @@ def daily(as_of=None, society=None):
 			for b in _unpaid_bills(soc.name, due):
 				if _already_sent(event, "Utility Bill", b.name):
 					continue
-				names = notify(event, b.connection, {"amount": _money(b.payable_within_due), "due_date": formatdate(b.due_date),
-				                                     "balance": _money(b.balance), "bill_month": getdate(b.billing_month).strftime("%B %Y"),
-				                                     "link": bill_link(b.name)}, reference=("Utility Bill", b.name))
+				frappe.db.savepoint("ub_daily_bill")
+				try:
+					names = notify(event, b.connection, {"amount": _money(b.payable_within_due), "due_date": formatdate(b.due_date),
+					                                     "balance": _money(b.balance), "bill_month": getdate(b.billing_month).strftime("%B %Y"),
+					                                     "link": bill_link(b.name)}, reference=("Utility Bill", b.name))
+				except Exception:
+					if frappe.flags.in_test and not frappe.flags.ub_daily_keep_going:
+						raise
+					frappe.db.rollback(save_point="ub_daily_bill")  # nothing half-written for this bill
+					frappe.log_error(title=f"{event} for bill {b.name} could not be written")
+					continue
 				sent += len(names)
+				done += 1
+				if done % DAILY_BATCH == 0:
+					_commit_batch()
 	return sent
 
 

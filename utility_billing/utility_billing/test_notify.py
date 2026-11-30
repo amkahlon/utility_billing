@@ -419,6 +419,24 @@ class IntegrationTestNotify(BillingCase):
 		self.assertEqual(events, ["reminder.due", "bill.overdue"])
 		self.assertIn(frappe.utils.formatdate("2026-11-15"), [m for m in self.logs(event="reminder.due")][0].body)
 
+	def test_the_daily_reminders_are_kept_in_batches_and_a_failing_bill_is_skipped(self):
+		"""Month rehearsal, 2026-11-30: one run wrote 13,715 messages in one transaction."""
+		self.october_posted()
+		with at(NOON), patch.object(notify, "DAILY_BATCH", 1), patch.object(notify, "_commit_batch") as kept:
+			self.assertEqual(notify.daily("2026-11-12", SOC), 1)
+			kept.assert_called_once()  # after the one bill, as after every DAILY_BATCH bills
+		frappe.flags.ub_daily_keep_going = True
+		try:
+			with at(NOON), patch.object(notify, "notify", side_effect=RuntimeError("gateway table locked")), \
+					patch.object(frappe, "log_error") as logged:
+				self.assertEqual(notify.daily("2026-11-16", SOC), 0)  # the run carries on past the failing bill
+				logged.assert_called_once()
+		finally:
+			frappe.flags.ub_daily_keep_going = False
+		self.assertFalse(self.logs(event="bill.overdue"))  # nothing half-written for the failed bill
+		with at(NOON):
+			self.assertEqual(notify.daily("2026-11-16", SOC), 1)  # run again: the bill gets its notice
+
 	def test_no_reminder_for_a_bill_that_is_paid(self):
 		self.october_posted()
 		with at(NOON):
