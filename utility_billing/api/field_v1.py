@@ -171,11 +171,13 @@ def _profile_of(meter, published: set):
 	return default if default in published else None
 
 
-def _expected(row):
+def _expected(row, tolerances: dict):
 	"""The expected consumption of the main register, in the display's own units (the multiplier taken out again)."""
 	try:
 		legacy = not cint(row.net_metering)
-		tolerance = frappe.db.get_value("Society", row.society, "reading_tolerance_percent")
+		if row.society not in tolerances:  # asked once per society, not once per meter
+			tolerances[row.society] = frappe.db.get_value("Society", row.society, "reading_tolerance_percent")
+		tolerance = tolerances[row.society]
 		rng = engine.expected_range(readings.monthly_history(row.connection, row.billing_month, 3, legacy=legacy),
 		                            readings.same_month_last_year(row.connection, row.billing_month, legacy=legacy),
 		                            tolerance if tolerance is not None else 50)
@@ -205,11 +207,14 @@ def sync_down(device):
 	                                            fields=["name", "serial_no", "make", "meter_type", "meter_profile"])}
 	props = {p.name: p for p in frappe.get_all("Property", filters={"name": ["in", list({r.property for r in rows if r.property}) or [""]]},
 	                                           fields=["name", "property_no", "sector", "block", "latitude", "longitude"])}
-	assignments = []
+	# only accounts a phone has read before have earlier register values to fetch: one query finds them all
+	read_before = set(frappe.get_all("Field Reading", filters={"reader": ["is", "set"], "result": "Applied",
+	                                                          "connection": ["in", [r.connection for r in rows] or [""]]}, pluck="connection"))
+	assignments, tolerances = [], {}
 	for r in rows:
 		meter, prop = meters.get(r.meter) or frappe._dict(), props.get(r.property) or frappe._dict()
 		last = frappe.db.get_value("Field Reading", {"connection": r.connection, "meter": r.meter, "result": "Applied",
-		                                             "meter_reading": ["!=", r.name]}, "name", order_by="captured_at desc")
+		                                             "meter_reading": ["!=", r.name]}, "name", order_by="captured_at desc") if r.connection in read_before else None
 		registers = {v.register_id: flt(v.value) for v in frappe.get_all(
 			"Field Reading Value", filters={"parent": last, "parenttype": "Field Reading"}, fields=["register_id", "value"])} if last else {}
 		assignments.append({
@@ -222,7 +227,7 @@ def sync_down(device):
 			"net_metering": bool(cint(r.net_metering)), "status": r.status,
 			"previous": {"present_reading": flt(r.previous_reading), "present_export_reading": flt(r.previous_export_reading)},
 			"previous_registers": registers, "previous_reading_date": str(r.previous_reading_date) if r.previous_reading_date else None,
-			"expected": _expected(r), "route": r.route or None, "sequence": cint(r.route_sequence),
+			"expected": _expected(r, tolerances), "route": r.route or None, "sequence": cint(r.route_sequence),
 			"note": r.review_note if r.status == "Re-read Requested" else None,
 			"done": {"reading_date": str(r.reading_date), "present_reading": flt(r.present_reading), "exception_code": r.exception_code,
 			         "source": r.source, "txn_id": r.field_reading} if (r.reading_date or r.exception_code) else None,
