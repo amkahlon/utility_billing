@@ -36,6 +36,7 @@
   "smart_meter",
   "smart_meter_mute",
   "photo",
+  "field_reading",
   "result_section",
   "units",
   "consumption_type",
@@ -400,12 +401,20 @@
    "label": "Maximum Demand (MDI, kW)",
    "precision": "2",
    "description": "The meter's maximum demand indicator, read with the units (and reset by the reader where the meter needs it)."
+  },
+  {
+   "fieldname": "field_reading",
+   "fieldtype": "Link",
+   "label": "Field Reading",
+   "options": "Field Reading",
+   "read_only": 1,
+   "description": "The reading session from the meter reader's phone: every register, the photographs and the location."
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-24 17:00:00.000000",
+ "modified": "2026-11-30 15:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter Reading",

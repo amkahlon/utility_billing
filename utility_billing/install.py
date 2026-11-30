@@ -208,6 +208,7 @@ def after_migrate():
 	create_default_utilities()  # Maintenance, billed without a meter (increment 22)
 	create_default_flags()
 	create_default_reason_codes()
+	create_default_meter_profiles()  # the meter readers' app (increment 65)
 	from utility_billing.utility_billing import servicereq  # noqa: PLC0415
 
 	for society in frappe.get_all("Society", pluck="name"):
@@ -315,3 +316,37 @@ def create_default_utilities():
 			).insert(ignore_permissions=True)
 		elif not frappe.db.get_value("Utility Type", name, "reference_code"):
 			frappe.db.set_value("Utility Type", name, "reference_code", code)
+
+
+# Generic meter profiles for the meter readers' app (increment 65): a starting point per meter type, not a claim that any
+# particular model is supported. A society's real models get their own profiles, tested on photographs of those meters.
+def _reg(register_id, label, label_ur, obis, digits, decimals, feeds=None, required=1, **more):
+	return {"register_id": register_id, "label": label, "label_ur": label_ur, "obis": obis, "unit": "kWh", "kind": "Cumulative",
+	        "integer_digits": digits, "decimals": decimals, "required": required, "maps_to": feeds, **more}
+
+
+METER_PROFILES = [
+	{"profile_id": "GENERIC-1P", "manufacturer": "Generic", "model": "Single-phase static meter, one kWh register", "category": "Single Phase",
+	 "registers": [_reg("KWH_TOTAL", "Total kWh", "کل یونٹ", "1.8.0", 5, 1, "Present Reading", direction="Import")]},
+	{"profile_id": "GENERIC-3P-TOU", "manufacturer": "Generic", "model": "Three-phase LT TOU meter with OBIS identifiers", "category": "LT TOU", "cycling": 1,
+	 "extra": '{"relations": [{"type": "SUM", "total": "KWH_TOTAL", "parts": ["KWH_PEAK", "KWH_OFFPEAK"], "tolerance": 1.0}]}',
+	 "registers": [_reg("KWH_TOTAL", "Total kWh", "کل یونٹ", "1.8.0", 6, 2, "Present Reading", direction="Import"),
+	               _reg("KWH_PEAK", "Peak kWh", "پیک یونٹ", "1.8.1", 6, 2, direction="Import", tou_band="PEAK", display_ids="T1"),
+	               _reg("KWH_OFFPEAK", "Off-peak kWh", "آف پیک یونٹ", "1.8.2", 6, 2, direction="Import", tou_band="OFFPEAK", display_ids="T2"),
+	               _reg("KVARH_TOTAL", "Total kVArh", "کل kVArh", "3.8.0", 6, 2, required=0, unit="kVArh"),
+	               _reg("MDI_KW", "MDI (kW)", "ایم ڈی آئی", "1.6.0", 3, 2, "Maximum Demand (kW)", unit="kW", kind="Demand")]},
+	{"profile_id": "GENERIC-NET", "manufacturer": "Generic", "model": "Bidirectional (net-metering) meter with OBIS identifiers", "category": "Bidirectional",
+	 "cycling": 1,
+	 "registers": [_reg("KWH_IMPORT", "Import kWh", "درآمد یونٹ", "1.8.0", 6, 1, "Present Reading", direction="Import", display_ids="IMP"),
+	               _reg("KWH_EXPORT", "Export kWh", "برآمد یونٹ", "2.8.0", 6, 1, "Export Reading", direction="Export", display_ids="EXP")]},
+]
+
+
+def create_default_meter_profiles():
+	for p in METER_PROFILES:
+		if not frappe.db.exists("Meter Profile", p["profile_id"]):
+			frappe.get_doc({"doctype": "Meter Profile", "status": "Published", **p}).insert(ignore_permissions=True)
+	if not frappe.db.get_single_value("Field App Settings", "token_days"):
+		s = frappe.get_doc("Field App Settings")  # its defaults, saved once so the policy has values
+		s.update({"photo_for_manual": 1, "photo_for_abnormal": 1, "gps_tolerance_m": 150, "token_days": 30, "offline_days": 7})
+		s.save(ignore_permissions=True)

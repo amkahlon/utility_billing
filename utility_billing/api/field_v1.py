@@ -1,0 +1,392 @@
+# Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
+"""Field API, version 1: what the meter readers' phone app talks to. Path: /api/method/utility_billing.api.field_v1.<method>.
+
+A reader signs in once with `login` (user ID, password and the phone's ID) and gets a token for that phone; every other call
+sends it in the X-Field-Token header. A phone is a Field Device record: set it to Revoked and it is cut off at once.
+
+The app works offline, so the API is built for retries: `sync_down` gives everything a route needs in one call (assignments,
+previous readings, meter profiles, not-read reasons, policy); `submit_reading` takes one reading session under the phone's own
+transaction ID and answers the same way however often it is sent; `upload_photo` takes one photograph, known by its SHA-256.
+
+A reading goes to the reader's Meter Reading of the open cycle through the same checks as any other reading (source Mobile),
+and the whole session (every register as displayed, OCR confidence, corrections, location, photographs) is kept beside it as a
+Field Reading, which nobody can edit. Values arrive as displayed: the multiplier is applied here, once, by the reading rules.
+
+Changes stay backward compatible within v1; a breaking change gets field_v2 beside it."""
+
+import base64
+import functools
+import hashlib
+import json
+import re
+import time
+from datetime import timedelta
+
+import frappe
+from frappe import _
+from frappe.auth import get_login_attempt_tracker
+from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime
+from frappe.utils.password import check_password
+
+from utility_billing.utility_billing import reading_engine as engine
+from utility_billing.utility_billing import readings
+
+VERSION = "1.0.0"
+ROLE = "Meter Reader"
+FEEDS = {"Present Reading": "present_reading", "Export Reading": "present_export_reading", "Maximum Demand (kW)": "mdi_kw"}
+CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT TOU": "LT_TOU", "Bidirectional": "BIDIRECTIONAL",
+              "Multifunction": "MULTIFUNCTION"}
+DEFAULT_PROFILE = {"Net Metering": "GENERIC-NET", "TOU": "GENERIC-3P-TOU"}  # by Meter.meter_type, for a meter with no profile of its own
+FALLBACK_PROFILE = "GENERIC-1P"
+PHOTO_KINDS = ("Display", "Meter", "Serial", "Abnormal", "Other")
+PHOTO_MAX = 6 * 1024 * 1024
+RATE_PER_MINUTE = 240
+TXN = re.compile(r"[0-9A-Za-z-]{16,64}")
+
+
+class Conflict(frappe.ValidationError):
+	http_status_code = 409
+
+
+class RateLimited(frappe.ValidationError):
+	http_status_code = 429
+
+
+# ---------------------------------------------------------------- policy
+def policy() -> dict:
+	s = frappe.get_cached_doc("Field App Settings")
+	return {"photo_for_manual": bool(cint(s.photo_for_manual)), "photo_for_abnormal": bool(cint(s.photo_for_abnormal)),
+	        "gps_tolerance_m": cint(s.gps_tolerance_m) or 150, "offline_days": cint(s.offline_days) or 7}
+
+
+# ---------------------------------------------------------------- the phone's sign-in
+def _hash(token: str) -> str:
+	return hashlib.sha256(token.encode()).hexdigest()
+
+
+def _device(token):
+	"""The active Field Device of this token, or an AuthenticationError (the app then asks the reader to sign in again)."""
+	d = token and frappe.db.get_value("Field Device", {"token_hash": _hash(cstr(token))},
+	                                  ["name", "user", "status", "expires_on", "last_seen", "device_id"], as_dict=True)
+	if not d or d.status != "Active":
+		raise frappe.AuthenticationError(_("Sign in again."))
+	if d.expires_on and get_datetime(d.expires_on) < now_datetime():
+		raise frappe.AuthenticationError(_("Your sign-in has expired. Sign in again."))
+	if not cint(frappe.db.get_value("User", d.user, "enabled")) or ROLE not in frappe.get_roles(d.user):
+		raise frappe.AuthenticationError(_("This user is no longer a meter reader."))
+	return d
+
+
+def _rate_ok(device) -> bool:
+	key = f"ums_field_rate|{frappe.local.site}|{device}|{int(time.time() // 60)}"
+	count = frappe.cache.incr(key)
+	if count == 1:
+		frappe.cache.expire(key, 70)
+	return count <= RATE_PER_MINUTE
+
+
+def endpoint(fn):
+	"""Make a function a field API method: POST only, the phone's token checked, the call run as the reader."""
+
+	@functools.wraps(fn)
+	def guarded(**kwargs):
+		kwargs.pop("cmd", None)
+		in_request = getattr(frappe.local, "request", None) is not None
+		token = (frappe.get_request_header("X-Field-Token") if in_request else None) or kwargs.get("field_token")
+		kwargs.pop("field_token", None)
+		device = _device(token)
+		if not _rate_ok(device.name):
+			raise RateLimited(_("Too many calls from this phone; it will try again shortly."))
+		frappe.set_user(device.user)
+		if not device.last_seen or get_datetime(device.last_seen) < now_datetime() - timedelta(minutes=5):
+			frappe.db.set_value("Field Device", device.name, "last_seen", now_datetime(), update_modified=False)
+		return fn(device, **kwargs)
+
+	return frappe.whitelist(allow_guest=True, methods=["POST"])(guarded)
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None):
+	"""Sign a meter reader in on one phone. Wrong passwords count towards the site's lock-out, as on the sign-in page."""
+	usr, device_id = cstr(usr).strip(), cstr(device_id).strip()[:64]
+	if not usr or not pwd or not device_id:
+		frappe.throw(_("Send the user ID, the password and the phone's ID."))
+	tracker = get_login_attempt_tracker(usr)  # refuses while the account is locked
+	user = frappe.db.get_value("User", usr) or frappe.db.get_value("User", {"username": usr})
+	try:
+		if not user or user in ("Guest", "Administrator"):
+			raise frappe.AuthenticationError
+		check_password(user, pwd)
+	except frappe.AuthenticationError:
+		tracker.add_failure_attempt()
+		raise frappe.AuthenticationError(_("Wrong user ID or password.")) from None
+	tracker.add_success_attempt()
+	if not cint(frappe.db.get_value("User", user, "enabled")) or ROLE not in frappe.get_roles(user):
+		raise frappe.PermissionError(_("This user isn't a meter reader."))
+	existing = frappe.db.get_value("Field Device", {"user": user, "device_id": device_id}, ["name", "status"], as_dict=True)
+	if existing and existing.status == "Revoked":
+		raise frappe.PermissionError(_("This phone has been blocked. Ask your supervisor."))
+	token = frappe.generate_hash(length=48)
+	days = cint(frappe.get_cached_doc("Field App Settings").token_days) or 30
+	values = {"device_name": cstr(device_name)[:140] or None, "app_version": cstr(app_version)[:40] or None, "status": "Active",
+	          "token_hash": _hash(token), "last_seen": now_datetime(), "expires_on": add_days(now_datetime(), days)}
+	if existing:
+		frappe.db.set_value("Field Device", existing.name, values)
+	else:
+		frappe.get_doc({"doctype": "Field Device", "user": user, "device_id": device_id, **values}).insert(ignore_permissions=True)
+	return {"token": token, "user": user, "full_name": frappe.db.get_value("User", user, "full_name"), "expires_on": str(values["expires_on"]),
+	        "server_time": str(now_datetime()), "api_version": VERSION, "policy": policy()}
+
+
+@endpoint
+def logout(device):
+	frappe.db.set_value("Field Device", device.name, {"status": "Signed Out", "token_hash": None})
+	return {"signed_out": True}
+
+
+# ---------------------------------------------------------------- what a route needs
+def profile_view(p) -> dict:
+	"""A Meter Profile in the shape the app's recognition engine reads."""
+	extra = frappe.parse_json(p.extra) if p.extra else {}
+	return {
+		"id": p.name, "version": cint(p.version) or 1, "manufacturer": p.manufacturer, "model": p.model,
+		"category": CATEGORIES.get(p.category, "SINGLE_PHASE"),
+		"display": {"technology": p.display_technology or "LCD_7SEG", "cycling": bool(cint(p.cycling))},
+		"registers": [{
+			"id": r.register_id, "label": r.label, "labelUr": r.label_ur or "", "obis": r.obis or None,
+			"displayIds": [x.strip() for x in cstr(r.display_ids).split(",") if x.strip()], "unit": r.unit,
+			"kind": (r.kind or "Cumulative").upper(), "direction": (r.direction or "NONE").upper(), "touBand": r.tou_band or None,
+			"integerDigits": cint(r.integer_digits), "decimals": cint(r.decimals), "required": bool(cint(r.required)),
+			"mapsTo": FEEDS.get(r.maps_to)} for r in p.registers],
+		"relations": extra.get("relations") or [], "statusCodes": extra.get("statusCodes") or [],
+		"thresholds": {"high": flt(p.high_confidence) or 0.9, "medium": flt(p.medium_confidence) or 0.7},
+	}
+
+
+def _profile_of(meter, published: set):
+	own = meter.get("meter_profile")
+	if own and own in published:
+		return own
+	default = DEFAULT_PROFILE.get(meter.get("meter_type"), FALLBACK_PROFILE)
+	return default if default in published else None
+
+
+def _expected(row):
+	"""The expected consumption of the main register, in the display's own units (the multiplier taken out again)."""
+	try:
+		legacy = not cint(row.net_metering)
+		tolerance = frappe.db.get_value("Society", row.society, "reading_tolerance_percent")
+		rng = engine.expected_range(readings.monthly_history(row.connection, row.billing_month, 3, legacy=legacy),
+		                            readings.same_month_last_year(row.connection, row.billing_month, legacy=legacy),
+		                            tolerance if tolerance is not None else 50)
+	except Exception:
+		return None
+	if not rng:
+		return None
+	m = flt(row.multiplier) or 1
+	return {"low": flt(rng[1]) / m, "high": flt(rng[2]) / m}
+
+
+@endpoint
+def sync_down(device):
+	"""Everything the reader's phone needs to work a route offline: the readings assigned to this reader in open cycles, the
+	published meter profiles, the not-read reasons and the policy."""
+	rows = frappe.db.sql(
+		"""select r.name, r.reading_cycle, r.connection, r.consumer_name, r.property, r.society, r.billing_month, r.meter, r.status,
+		          r.previous_reading, r.previous_reading_date, r.previous_export_reading, r.present_reading, r.reading_date,
+		          r.exception_code, r.source, r.net_metering, r.smart_meter, r.multiplier, r.digits, r.route, r.route_sequence,
+		          r.review_note, r.field_reading
+		   from `tabMeter Reading` r join `tabReading Cycle` c on c.name = r.reading_cycle
+		   where c.status != 'Closed' and r.assigned_reader = %s and (r.smart_meter = 0 or r.smart_meter_mute = 1)
+		   order by r.reading_cycle, r.route, r.route_sequence, r.name""", device.user, as_dict=True)
+	profiles = [frappe.get_doc("Meter Profile", n) for n in frappe.get_all("Meter Profile", filters={"status": "Published"}, pluck="name")]
+	published = {p.name for p in profiles}
+	meters = {m.name: m for m in frappe.get_all("Meter", filters={"name": ["in", list({r.meter for r in rows if r.meter}) or [""]]},
+	                                            fields=["name", "serial_no", "make", "meter_type", "meter_profile"])}
+	props = {p.name: p for p in frappe.get_all("Property", filters={"name": ["in", list({r.property for r in rows if r.property}) or [""]]},
+	                                           fields=["name", "property_no", "sector", "block", "latitude", "longitude"])}
+	assignments = []
+	for r in rows:
+		meter, prop = meters.get(r.meter) or frappe._dict(), props.get(r.property) or frappe._dict()
+		last = frappe.db.get_value("Field Reading", {"connection": r.connection, "meter": r.meter, "result": "Applied",
+		                                             "meter_reading": ["!=", r.name]}, "name", order_by="captured_at desc")
+		registers = {v.register_id: flt(v.value) for v in frappe.get_all(
+			"Field Reading Value", filters={"parent": last, "parenttype": "Field Reading"}, fields=["register_id", "value"])} if last else {}
+		assignments.append({
+			"reading": r.name, "cycle": r.reading_cycle, "billing_month": str(r.billing_month)[:7], "society": r.society,
+			"reference_no": r.connection, "consumer_name": r.consumer_name,
+			"address": " ".join(x for x in (prop.get("property_no"), prop.get("block"), prop.get("sector")) if x),
+			"latitude": flt(prop.get("latitude")) or None, "longitude": flt(prop.get("longitude")) or None,
+			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"),
+			"profile_id": _profile_of(meter, published), "digits": cint(r.digits) or engine.DEFAULT_DIGITS, "multiplier": flt(r.multiplier) or 1,
+			"net_metering": bool(cint(r.net_metering)), "status": r.status,
+			"previous": {"present_reading": flt(r.previous_reading), "present_export_reading": flt(r.previous_export_reading)},
+			"previous_registers": registers, "previous_reading_date": str(r.previous_reading_date) if r.previous_reading_date else None,
+			"expected": _expected(r), "route": r.route or None, "sequence": cint(r.route_sequence),
+			"note": r.review_note if r.status == "Re-read Requested" else None,
+			"done": {"reading_date": str(r.reading_date), "present_reading": flt(r.present_reading), "exception_code": r.exception_code,
+			         "source": r.source, "txn_id": r.field_reading} if (r.reading_date or r.exception_code) else None,
+		})
+	return {
+		"server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "assignments": assignments,
+		"profiles": [profile_view(p) for p in profiles],
+		"exception_codes": frappe.get_all("Reading Exception Code", filters={"enabled": 1}, fields=["code", "description"], order_by="code"),
+	}
+
+
+# ---------------------------------------------------------------- a reading session
+def _request_hash(payload) -> str:
+	return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _reading_time(captured_at, previous_date):
+	"""When the reading was taken. A phone clock that can't be right isn't believed: the server's time is used and the fact kept."""
+	now = now_datetime()
+	try:
+		captured = get_datetime(captured_at) if captured_at else None
+	except Exception:
+		captured = None
+	if not captured:
+		return now, _("The phone sent no time; the server's time was used.")
+	if captured > now + timedelta(minutes=15) or captured < now - timedelta(days=45) or (previous_date and captured.date() < getdate(previous_date)):
+		return now, _("The phone's clock said {0}; the server's time was used.").format(captured.strftime("%Y-%m-%d %H:%M"))
+	return captured, None
+
+
+def _distance_m(lat1, lon1, lat2, lon2):
+	from math import asin, cos, radians, sin, sqrt  # noqa: PLC0415
+
+	if not (lat1 and lon1 and lat2 and lon2):
+		return None
+	dlat, dlon = radians(lat2 - lat1), radians(lon2 - lon1)
+	a = sin(dlat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlon / 2) ** 2
+	return round(6371000 * 2 * asin(sqrt(a)))
+
+
+@endpoint
+def submit_reading(device, reading=None):
+	"""Take one reading session from the phone. `reading` is {txn_id, reading, captured_at, profile_id, profile_version,
+	values: [{register_id, raw_value, value, source (OCR|Manual), confidence, ocr_value, ocr_text, previous_value, consumption,
+	unavailable_reason, findings}], exception_code, remarks, serial_check, serial_seen, latitude, longitude, gps_accuracy_m,
+	confirmations, audit, app_version}. The same txn_id sent again gets the first answer and changes nothing."""
+	p = frappe._dict(frappe.parse_json(reading) if isinstance(reading, str) else (reading or {}))
+	txn = cstr(p.txn_id).strip()
+	if not TXN.fullmatch(txn):
+		frappe.throw(_("The reading has no valid transaction ID."))
+	request_hash = _request_hash(p)
+	earlier = frappe.db.get_value("Field Reading", txn, ["request_hash", "response", "reader"], as_dict=True)
+	if earlier:
+		if earlier.reader != device.user or earlier.request_hash != request_hash:
+			raise Conflict(_("Transaction {0} was already used for a different reading.").format(txn))
+		return json.loads(earlier.response)
+
+	if not p.reading or not frappe.db.exists("Meter Reading", p.reading):
+		raise frappe.DoesNotExistError(_("This reading is no longer on the list. Refresh your assignments."))
+	r = frappe.get_doc("Meter Reading", p.reading)
+	if r.assigned_reader != device.user:
+		raise Conflict(_("This meter has been given to another reader."))
+	if frappe.db.get_value("Reading Cycle", r.reading_cycle, "status") == "Closed":
+		raise Conflict(_("The reading cycle is closed; this reading can't be taken any more."))
+	if r.status in ("Approved", "Estimated"):
+		raise Conflict(_("This reading was already settled in the office ({0}). Ask your supervisor for a re-read.").format(r.status))
+
+	profile = frappe.get_doc("Meter Profile", p.profile_id) if p.profile_id and frappe.db.exists("Meter Profile", p.profile_id) else None
+	feeds = {row.register_id: FEEDS[row.maps_to] for row in profile.registers if row.maps_to} if profile else {}
+	values = [frappe._dict(v) for v in (p.get("values") or []) if isinstance(v, dict) and v.get("register_id")]
+	taken, clock_note = _reading_time(p.captured_at, r.previous_reading_date)
+
+	if p.exception_code:
+		if not frappe.db.get_value("Reading Exception Code", {"name": p.exception_code, "enabled": 1}):
+			frappe.throw(_("{0} isn't a not-read reason in use.").format(p.exception_code))
+		r.exception_code = p.exception_code
+	else:
+		given = {feeds[v.register_id]: flt(v.value) for v in values if v.register_id in feeds and v.get("value") not in (None, "")}
+		if "present_reading" not in given:
+			frappe.throw(_("The reading has no value for the meter's main register."))
+		r.exception_code = None
+		r.present_reading = given["present_reading"]
+		if "present_export_reading" in given and cint(r.net_metering):
+			r.present_export_reading = given["present_export_reading"]
+		if "mdi_kw" in given:
+			r.mdi_kw = given["mdi_kw"]
+	r.reading_date = taken.date()
+	r.source = "Mobile"
+	if r.status == "Re-read Requested":
+		r.status = "Pending"  # the re-read is here: it is checked afresh even when it confirms the first reading
+	r.flags.ignore_permissions = True
+	r.save()  # the reading rules decide: Valid, Flagged for review, or refused with the reason (nothing is then kept)
+
+	prop = frappe.db.get_value("Property", r.property, ["latitude", "longitude"], as_dict=True) or frappe._dict()
+	out = {"txn_id": txn, "reading": r.name, "status": r.status, "units": flt(r.units), "checks": r.checks or None,
+	       "reading_date": str(r.reading_date), "clock_note": clock_note}
+	for old in frappe.get_all("Field Reading", filters={"meter_reading": r.name, "result": "Applied"}, pluck="name"):
+		frappe.db.set_value("Field Reading", old, "result", "Superseded", update_modified=False)  # kept as history, never deleted
+	fr = frappe.get_doc({
+		"doctype": "Field Reading", "meter_reading": r.name, "connection": r.connection, "society": r.society, "meter": r.meter,
+		"reader": device.user, "device": device.name, "result": "Applied", "reading_status": r.status, "captured_at": p.captured_at and taken,
+		"received_at": now_datetime(), "clock_note": clock_note, "app_version": cstr(p.app_version)[:40] or None,
+		"meter_profile": cstr(p.profile_id)[:140] or None, "profile_version": cint(p.profile_version),
+		"serial_check": p.serial_check if p.serial_check in ("Matched", "Mismatch confirmed by reader") else "Not checked",
+		"serial_seen": cstr(p.serial_seen)[:140] or None, "exception_code": p.exception_code or None, "remarks": cstr(p.remarks)[:1000] or None,
+		"latitude": flt(p.latitude) or None, "longitude": flt(p.longitude) or None, "gps_accuracy_m": flt(p.gps_accuracy_m) or None,
+		"distance_m": _distance_m(flt(p.latitude), flt(p.longitude), flt(prop.latitude), flt(prop.longitude)),
+		"confirmations": cstr(p.confirmations)[:2000] or None, "audit": frappe.as_json(p.audit) if p.audit else None,
+		"request_hash": request_hash, "response": json.dumps(out, default=str),
+		"values": [{
+			"register_id": cstr(v.register_id)[:140], "obis": cstr(v.obis)[:140] or None, "raw_value": cstr(v.raw_value)[:140] or None,
+			"value": flt(v.value) if v.get("value") not in (None, "") else None, "unit": cstr(v.unit)[:20] or None, "decimals": cint(v.decimals),
+			"previous_value": flt(v.previous_value) if v.get("previous_value") not in (None, "") else None,
+			"consumption": flt(v.consumption) if v.get("consumption") not in (None, "") else None,
+			"source": "OCR" if v.source == "OCR" else "Manual", "confidence": flt(v.confidence) if v.get("confidence") is not None else None,
+			"ocr_value": cstr(v.ocr_value)[:140] or None, "ocr_text": cstr(v.ocr_text)[:500] or None,
+			"unavailable_reason": cstr(v.unavailable_reason)[:140] or None, "findings": cstr(v.findings)[:500] or None} for v in values],
+	})
+	fr.name = txn
+	fr.insert(ignore_permissions=True)
+	frappe.db.set_value("Meter Reading", r.name, "field_reading", fr.name, update_modified=False)
+	frappe.get_doc("Reading Cycle", r.reading_cycle).refresh_counts()
+	return out
+
+
+@endpoint
+def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=None, taken_at=None, content_b64=None):
+	"""One photograph of a reading session already submitted: multipart field `file` (JPEG or PNG). A photo already held
+	(same SHA-256) is acknowledged, not stored twice. The display photo also becomes the reading's photo, shown on the bill."""
+	if not txn_id or not frappe.db.exists("Field Reading", txn_id):
+		raise frappe.DoesNotExistError(_("Send the reading before its photographs."))
+	fr = frappe.get_doc("Field Reading", txn_id)
+	if fr.reader != device.user:
+		raise frappe.PermissionError(_("This reading belongs to another reader."))
+	upload = frappe.request.files.get("file") if getattr(frappe.local, "request", None) is not None and frappe.request.files else None
+	content = upload.stream.read() if upload else (base64.b64decode(content_b64) if content_b64 else b"")
+	if not content or len(content) > PHOTO_MAX:
+		frappe.throw(_("Send one photograph of at most {0} MB.").format(PHOTO_MAX // (1024 * 1024)))
+	png = content[:8] == b"\x89PNG\r\n\x1a\n"
+	if content[:3] != b"\xff\xd8\xff" and not png:
+		frappe.throw(_("The photograph must be a JPEG or PNG image."))
+	digest = hashlib.sha256(content).hexdigest()
+	if sha256 and cstr(sha256).lower() != digest:
+		frappe.throw(_("The photograph arrived damaged; it will be sent again."))
+	kind = kind if kind in PHOTO_KINDS else "Other"
+	held = next((row for row in fr.photos if row.sha256 == digest), None)
+	if held:
+		return {"txn_id": fr.name, "sha256": digest, "file_url": held.photo, "duplicate": True}
+	file = frappe.get_doc({"doctype": "File", "file_name": f"{fr.name}-{kind.lower()}-{digest[:8]}.{'png' if png else 'jpg'}",
+	                       "attached_to_doctype": "Field Reading", "attached_to_name": fr.name, "is_private": 1, "content": content})
+	try:
+		file.insert(ignore_permissions=True)
+	except frappe.ValidationError:
+		raise
+	except Exception:
+		frappe.throw(_("The photograph couldn't be read as an image; it will be sent again."))
+	try:
+		taken = get_datetime(taken_at) if taken_at else None
+	except Exception:
+		taken = None
+	fr.append("photos", {"kind": kind, "register_id": cstr(register_id)[:140] or None, "photo": file.file_url, "sha256": digest, "taken_at": taken})
+	fr.flags.ignore_permissions = True
+	fr.save()
+	if kind == "Display" and fr.result == "Applied" and frappe.db.get_value("Reading Cycle", frappe.db.get_value(
+			"Meter Reading", fr.meter_reading, "reading_cycle"), "status") != "Closed":
+		frappe.db.set_value("Meter Reading", fr.meter_reading, "photo", file.file_url, update_modified=False)
+	return {"txn_id": fr.name, "sha256": digest, "file_url": file.file_url, "duplicate": False}

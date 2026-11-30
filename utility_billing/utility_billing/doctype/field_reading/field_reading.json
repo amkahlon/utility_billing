@@ -1,0 +1,323 @@
+{
+ "actions": [],
+ "autoname": "prompt",
+ "creation": "2026-11-30 15:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "meter_reading",
+  "connection",
+  "society",
+  "meter",
+  "reader",
+  "device",
+  "cb1",
+  "result",
+  "reading_status",
+  "captured_at",
+  "received_at",
+  "clock_note",
+  "app_version",
+  "sb_meter",
+  "meter_profile",
+  "profile_version",
+  "serial_check",
+  "serial_seen",
+  "cb2",
+  "exception_code",
+  "remarks",
+  "sb_values",
+  "values",
+  "sb_loc",
+  "latitude",
+  "longitude",
+  "cb3",
+  "gps_accuracy_m",
+  "distance_m",
+  "sb_photos",
+  "photos",
+  "sb_audit",
+  "confirmations",
+  "audit",
+  "request_hash",
+  "response"
+ ],
+ "fields": [
+  {
+   "fieldname": "meter_reading",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "Meter Reading",
+   "options": "Meter Reading",
+   "read_only": 1
+  },
+  {
+   "fieldname": "connection",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Account",
+   "options": "Connection",
+   "read_only": 1
+  },
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "in_standard_filter": 1,
+   "label": "Society",
+   "options": "Society",
+   "read_only": 1
+  },
+  {
+   "fieldname": "meter",
+   "fieldtype": "Link",
+   "label": "Meter",
+   "options": "Meter",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reader",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Meter Reader",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "device",
+   "fieldtype": "Link",
+   "label": "Device",
+   "options": "Field Device",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "result",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Result",
+   "options": "Applied\nSuperseded",
+   "read_only": 1
+  },
+  {
+   "fieldname": "reading_status",
+   "fieldtype": "Data",
+   "label": "Reading Status After",
+   "read_only": 1
+  },
+  {
+   "fieldname": "captured_at",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Captured on the Phone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "received_at",
+   "fieldtype": "Datetime",
+   "label": "Received",
+   "read_only": 1
+  },
+  {
+   "fieldname": "clock_note",
+   "fieldtype": "Data",
+   "label": "Phone Clock",
+   "read_only": 1
+  },
+  {
+   "fieldname": "app_version",
+   "fieldtype": "Data",
+   "label": "App Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_meter",
+   "fieldtype": "Section Break",
+   "label": "Meter"
+  },
+  {
+   "fieldname": "meter_profile",
+   "fieldtype": "Data",
+   "label": "Meter Profile",
+   "read_only": 1
+  },
+  {
+   "fieldname": "profile_version",
+   "fieldtype": "Int",
+   "label": "Profile Version",
+   "read_only": 1
+  },
+  {
+   "fieldname": "serial_check",
+   "fieldtype": "Select",
+   "label": "Serial Number Check",
+   "options": "Not checked\nMatched\nMismatch confirmed by reader",
+   "read_only": 1
+  },
+  {
+   "fieldname": "serial_seen",
+   "fieldtype": "Data",
+   "label": "Serial Number Seen",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "exception_code",
+   "fieldtype": "Link",
+   "label": "Not Read: Reason",
+   "options": "Reading Exception Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "remarks",
+   "fieldtype": "Small Text",
+   "label": "Reader's Remarks",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_values",
+   "fieldtype": "Section Break",
+   "label": "Register Values (as displayed, no multiplier applied)"
+  },
+  {
+   "fieldname": "values",
+   "fieldtype": "Table",
+   "label": "Values",
+   "options": "Field Reading Value",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_loc",
+   "fieldtype": "Section Break",
+   "label": "Location"
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Latitude",
+   "precision": "7",
+   "read_only": 1
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Longitude",
+   "precision": "7",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "gps_accuracy_m",
+   "fieldtype": "Float",
+   "label": "Accuracy (m)",
+   "precision": "1",
+   "read_only": 1
+  },
+  {
+   "fieldname": "distance_m",
+   "fieldtype": "Float",
+   "label": "Distance From Property (m)",
+   "precision": "0",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sb_photos",
+   "fieldtype": "Section Break",
+   "label": "Photographs"
+  },
+  {
+   "fieldname": "photos",
+   "fieldtype": "Table",
+   "label": "Photos",
+   "options": "Field Reading Photo",
+   "read_only": 1
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sb_audit",
+   "fieldtype": "Section Break",
+   "label": "Audit"
+  },
+  {
+   "fieldname": "confirmations",
+   "fieldtype": "Small Text",
+   "label": "Warnings the Reader Confirmed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "audit",
+   "fieldtype": "Long Text",
+   "label": "Audit Trail From the Phone",
+   "read_only": 1
+  },
+  {
+   "fieldname": "request_hash",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Request Hash",
+   "read_only": 1
+  },
+  {
+   "fieldname": "response",
+   "fieldtype": "Long Text",
+   "hidden": 1,
+   "label": "Response",
+   "read_only": 1
+  }
+ ],
+ "in_create": 1,
+ "links": [],
+ "modified": "2026-11-30 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Field Reading",
+ "naming_rule": "Set by user",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Billing Manager"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Billing Officer"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Billing Auditor"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "connection",
+ "track_changes": 1
+}
