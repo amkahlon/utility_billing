@@ -119,6 +119,12 @@ class UnitTestSettlementParsing(UnitTestCase):
 		out = st.missing_from_file(receipts, {"A"}, date(2026, 11, 10), date(2026, 11, 14))
 		self.assertEqual([r["name"] for r in out], ["R2"])  # R3 is outside the file's period
 
+	def test_a_receipt_listed_in_another_file_is_not_missing(self):
+		receipts = [{"name": "R1", "channel_txn_id": "A", "payment_date": date(2026, 11, 12), "amount": 1},
+		            {"name": "R2", "channel_txn_id": "Z", "payment_date": date(2026, 11, 12), "amount": 1}]
+		out = st.missing_from_file(receipts, set(), date(2026, 11, 10), date(2026, 11, 14), listed_elsewhere={"A"})
+		self.assertEqual([r["name"] for r in out], ["R2"])
+
 
 class UnitTestRefundRule(UnitTestCase):
 	def test_a_refund_takes_credit_down_and_never_below_zero(self):

@@ -63,6 +63,17 @@ class IntegrationTestSettlement(BillingCase):
 		self.assertEqual(rows["T5"].receipt, frappe.db.get_value("Payment Receipt", {"channel_txn_id": "T5"}))
 		self.assertEqual(f.total_amount, 1000 + 600 + 700 + 300)  # the duplicate row isn't counted twice
 
+	def test_a_late_back_dated_payment_does_not_flag_receipts_matched_in_earlier_files(self):
+		"""Each day has its own file; the 12 Nov file also carries a payment made on 10 Nov that the bank sent late. Its span
+		(10-12 Nov) must not flag the 10 and 11 Nov payments already matched in their own files (month rehearsal, 2026-11-30)."""
+		self.recorded()  # T1 on 10 Nov, T2 on 11 Nov, T5 on 12 Nov
+		self.pay(400, "2026-11-11", txn="T6")  # recorded, but no file ever lists it
+		self.import_(HEADER + f"T1,{self.ref},1000,2026-11-10\n", file_date="2026-11-10")
+		self.import_(HEADER + f"T2,{self.ref},500,2026-11-11\n", file_date="2026-11-11")
+		late = self.import_(HEADER + f"T5,{self.ref},300,2026-11-12\nT7,{self.ref},250,2026-11-10\n", file_date="2026-11-12")
+		self.assertEqual({r.txn_id: r.result for r in late.rows}, {"T5": "Matched", "T7": "Not recorded", "T6": "Missing from file"})
+		self.assertEqual(late.missing_from_file, 1)
+
 	def test_a_reversed_receipt_is_flagged(self):
 		self.recorded()
 		r = frappe.db.get_value("Payment Receipt", {"channel_txn_id": "T1"})

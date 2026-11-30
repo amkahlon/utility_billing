@@ -8,7 +8,8 @@ optionally fee). Importing it matches each row to the payment receipts recorded 
 - Not recorded: the money reached the bank but no receipt exists;
 - Recorded but reversed: the receipt was reversed;
 - Duplicate in file: the same transaction ID twice in the file;
-- Missing from file: a receipt recorded for this channel in the file's period that the file does not list.
+- Missing from file: a receipt recorded for this channel in the file's period that neither this file nor another of the
+  channel's files lists.
 Rows "Not recorded" are then posted as payments when their reference number is a real account of the society, and go to the
 **Suspense Payment** list when it is not (wrong or missing reference), until someone matches them (FS-PAY-11). A file
 can be closed only when every flagged row has an action or a remark."""
@@ -122,13 +123,24 @@ def classify(rows, recorded) -> list[str]:
 	return out
 
 
-def missing_from_file(receipts, listed_txns, start, end):
+def missing_from_file(receipts, listed_txns, start, end, listed_elsewhere=frozenset()):
 	"""Receipts of the channel in [start, end] whose transaction ID the file does not list. `receipts` are dicts with
-	name, channel_txn_id, payment_date, amount."""
-	return [r for r in receipts if r["channel_txn_id"] not in listed_txns and start <= getdate(r["payment_date"]) <= end]
+	name, channel_txn_id, payment_date, amount. A transaction the bank listed in another of its files (`listed_elsewhere`) isn't
+	missing: a file that also carries late, back-dated payments spans days whose payments came in their own files (found in
+	the month rehearsal, 2026-11-30: 2,201 false rows in one file)."""
+	return [r for r in receipts if r["channel_txn_id"] not in listed_txns and r["channel_txn_id"] not in listed_elsewhere
+	        and start <= getdate(r["payment_date"]) <= end]
 
 
 # ---------------------------------------------------------------- the file's data
+def listed_in_other_files(society, mode, this_file, start, end) -> set:
+	"""Transaction IDs the bank listed in the society's other files of this channel, for payments in [start, end]."""
+	return set(frappe.db.sql_list(
+		"""select r.txn_id from `tabSettlement Row` r join `tabSettlement File` f on f.name = r.parent
+		   where f.society = %s and f.mode = %s and f.name != %s and r.result != 'Missing from file'
+		     and r.paid_on between %s and %s""", (society, mode, this_file or "", start, end)))
+
+
 def recorded_receipts(society, mode):
 	return frappe.db.sql("""select name, channel_txn_id, amount, docstatus, payment_date from `tabPayment Receipt`
 	                        where society = %s and mode = %s and payment_channel = 'Bank / Channel' and ifnull(channel_txn_id, '') != ''
@@ -167,7 +179,8 @@ def import_rows(doc, content: str | None = None):
 		                    "recorded_amount": flt(rec[1]) if rec and result != "Duplicate in file" else None})
 	listed = {r["txn_id"] for r in rows}
 	start, end = min(r["paid_on"] for r in rows), max(r["paid_on"] for r in rows)
-	for r in missing_from_file([x for x in receipts if x.docstatus == 1], listed, start, end):
+	elsewhere = listed_in_other_files(doc.society, doc.mode, doc.name, start, end)
+	for r in missing_from_file([x for x in receipts if x.docstatus == 1], listed, start, end, elsewhere):
 		doc.append("rows", {"txn_id": r["channel_txn_id"], "paid_on": r["payment_date"], "amount": 0, "result": "Missing from file",
 		                    "receipt": r["name"], "recorded_amount": flt(r["amount"])})
 	refresh_counts(doc)
