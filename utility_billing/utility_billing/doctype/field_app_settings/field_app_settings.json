@@ -1,0 +1,90 @@
+{
+ "actions": [],
+ "creation": "2026-11-30 15:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "sb1",
+  "photo_for_manual",
+  "photo_for_abnormal",
+  "cb1",
+  "gps_tolerance_m",
+  "sb2",
+  "token_days",
+  "offline_days"
+ ],
+ "fields": [
+  {
+   "fieldname": "sb1",
+   "fieldtype": "Section Break",
+   "label": "Evidence"
+  },
+  {
+   "default": "1",
+   "fieldname": "photo_for_manual",
+   "fieldtype": "Check",
+   "label": "A typed reading needs a photo of the display"
+  },
+  {
+   "default": "1",
+   "fieldname": "photo_for_abnormal",
+   "fieldtype": "Check",
+   "label": "A not-read report needs a photo"
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "150",
+   "description": "From the property's registered location. A warning only: a reading is never refused for its location.",
+   "fieldname": "gps_tolerance_m",
+   "fieldtype": "Int",
+   "label": "Warn When Further Than (metres)"
+  },
+  {
+   "fieldname": "sb2",
+   "fieldtype": "Section Break",
+   "label": "Sign-in"
+  },
+  {
+   "default": "30",
+   "fieldname": "token_days",
+   "fieldtype": "Int",
+   "label": "Sign-in Lasts (days)"
+  },
+  {
+   "default": "7",
+   "description": "How long a phone may work without reaching the server.",
+   "fieldname": "offline_days",
+   "fieldtype": "Int",
+   "label": "Offline Use Allowed (days)"
+  }
+ ],
+ "issingle": 1,
+ "links": [],
+ "modified": "2026-11-30 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Field App Settings",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "read": 1,
+   "role": "System Manager",
+   "write": 1
+  },
+  {
+   "create": 1,
+   "read": 1,
+   "role": "Billing Manager",
+   "write": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1
+}

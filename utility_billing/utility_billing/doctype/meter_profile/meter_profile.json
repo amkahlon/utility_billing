@@ -1,0 +1,191 @@
+{
+ "actions": [],
+ "autoname": "field:profile_id",
+ "creation": "2026-11-30 15:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "profile_id",
+  "manufacturer",
+  "model",
+  "category",
+  "cb1",
+  "status",
+  "version",
+  "display_technology",
+  "cycling",
+  "sb_registers",
+  "registers",
+  "sb_conf",
+  "high_confidence",
+  "cb2",
+  "medium_confidence",
+  "sb_adv",
+  "extra"
+ ],
+ "fields": [
+  {
+   "description": "Short code, for example GENERIC-1P",
+   "fieldname": "profile_id",
+   "fieldtype": "Data",
+   "label": "Profile ID",
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "manufacturer",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Manufacturer",
+   "reqd": 1
+  },
+  {
+   "fieldname": "model",
+   "fieldtype": "Data",
+   "in_list_view": 1,
+   "label": "Model / Display Variant",
+   "reqd": 1
+  },
+  {
+   "fieldname": "category",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Meter Category",
+   "options": "Single Phase\nThree Phase\nLT TOU\nBidirectional\nMultifunction",
+   "reqd": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Draft",
+   "description": "Only published profiles go to the meter readers' phones.",
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Status",
+   "options": "Draft\nPublished\nWithdrawn",
+   "reqd": 1
+  },
+  {
+   "default": "1",
+   "description": "Goes up each time a published profile is changed; phones fetch the new one.",
+   "fieldname": "version",
+   "fieldtype": "Int",
+   "label": "Version",
+   "read_only": 1
+  },
+  {
+   "default": "LCD_7SEG",
+   "fieldname": "display_technology",
+   "fieldtype": "Select",
+   "label": "Display",
+   "options": "LCD_7SEG\nLED_7SEG\nLCD_DOT_MATRIX\nMECHANICAL"
+  },
+  {
+   "fieldname": "cycling",
+   "fieldtype": "Check",
+   "label": "Display steps through its registers by itself"
+  },
+  {
+   "fieldname": "sb_registers",
+   "fieldtype": "Section Break",
+   "label": "Registers"
+  },
+  {
+   "fieldname": "registers",
+   "fieldtype": "Table",
+   "label": "Registers",
+   "options": "Meter Profile Register",
+   "reqd": 1
+  },
+  {
+   "fieldname": "sb_conf",
+   "fieldtype": "Section Break",
+   "label": "Recognition"
+  },
+  {
+   "default": "0.9",
+   "description": "At or above this, a value read by the camera needs only normal confirmation.",
+   "fieldname": "high_confidence",
+   "fieldtype": "Float",
+   "label": "High Confidence From"
+  },
+  {
+   "fieldname": "cb2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "0.7",
+   "description": "Between the two, the reader must verify the value. Below this, the photo is retaken or the value typed.",
+   "fieldname": "medium_confidence",
+   "fieldtype": "Float",
+   "label": "Medium Confidence From"
+  },
+  {
+   "collapsible": 1,
+   "fieldname": "sb_adv",
+   "fieldtype": "Section Break",
+   "label": "Advanced"
+  },
+  {
+   "description": "Optional: {\"relations\": [{\"total\": \"KWH_TOTAL\", \"parts\": [\"KWH_PEAK\", \"KWH_OFFPEAK\"], \"tolerance\": 1}], \"statusCodes\": []}",
+   "fieldname": "extra",
+   "fieldtype": "JSON",
+   "label": "Relations and Display Status Codes (JSON)"
+  }
+ ],
+ "links": [],
+ "modified": "2026-11-30 15:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Meter Profile",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Billing Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Billing Officer"
+  },
+  {
+   "read": 1,
+   "role": "Meter Reader"
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "creation",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "model",
+ "track_changes": 1
+}

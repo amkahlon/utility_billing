@@ -1,0 +1,273 @@
+# Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
+"""Increment 65: the field API for the meter readers' phone app (Universal AI Meter Reading Platform, MVP acceptance criteria).
+
+A reader signs in on a phone, downloads the route (assignments, previous readings, meter profiles), reads offline and sends each
+reading session under its own transaction ID. A session sent twice makes one reading; every value keeps its source (OCR or
+Manual); a reading belongs to the reader it is assigned to; a blocked phone is cut off."""
+
+import base64
+import hashlib
+
+import frappe
+from frappe.tests import IntegrationTestCase
+from frappe.utils import add_days, now_datetime, nowdate
+from frappe.utils.password import update_password
+
+from utility_billing.api import field_v1
+from utility_billing.install import create_default_exception_codes, create_default_meter_profiles, create_default_utilities
+from utility_billing.utility_billing import readings
+
+SOC = "TST-FLD"
+READER, OTHER_READER, CLERK = "tst.field.reader@example.com", "tst.field.reader2@example.com", "tst.field.clerk@example.com"
+PWD = "Fld-Reader-9x!Kq"
+MONTH = nowdate()[:8] + "01"
+NOT_A_JPEG = b"\xff\xd8\xff\xe0" + b"field-photo" * 20  # starts like a JPEG, isn't one
+
+
+def _jpeg() -> bytes:
+	from io import BytesIO  # noqa: PLC0415
+
+	from PIL import Image  # noqa: PLC0415
+
+	buf = BytesIO()
+	Image.new("RGB", (48, 24), (40, 90, 40)).save(buf, "JPEG")
+	return buf.getvalue()
+
+
+JPEG = _jpeg()
+
+
+class IntegrationTestFieldAPI(IntegrationTestCase):
+	def setUp(self):
+		create_default_utilities()
+		create_default_exception_codes()
+		create_default_meter_profiles()
+		for email, role in ((READER, "Meter Reader"), (OTHER_READER, "Meter Reader"), (CLERK, "Billing Officer")):
+			if not frappe.db.exists("User", email):
+				u = frappe.get_doc({"doctype": "User", "email": email, "first_name": email.split("@")[0], "send_welcome_email": 0})
+				u.insert(ignore_permissions=True)
+				u.add_roles(role)
+			update_password(email, PWD)
+		if not frappe.db.exists("Society", SOC):
+			frappe.get_doc({"doctype": "Society", "society_name": "Field Test Society", "short_name": SOC}).insert()
+		if not frappe.db.exists("Consumer Category", "Electricity-TST FLD"):
+			frappe.get_doc({"doctype": "Consumer Category", "category_name": "TST FLD", "utility": "Electricity"}).insert()
+		self.consumer = frappe.get_doc({"doctype": "Consumer", "consumer_name": "Field Consumer"}).insert().name
+		self.plain = self.account("TST-FLD-M1", "F 1", 3641)
+		self.solar = self.account("TST-FLD-N1", "F 2", 500, meter_type="Net Metering")
+		self.tou = self.account("TST-FLD-T1", "F 3", 12450, meter_type="TOU", digits=6)
+		self.theirs = self.account("TST-FLD-M2", "F 4", 100)
+		route = frappe.get_doc({"doctype": "Reading Route", "society": SOC, "utility": "Electricity", "route_code": "R1", "enabled": 1, "reader": READER,
+		                        "stops": [{"stop_type": "Connection", "connection": c} for c in (self.plain, self.solar, self.tou)]}).insert()
+		route2 = frappe.get_doc({"doctype": "Reading Route", "society": SOC, "utility": "Electricity", "route_code": "R2", "enabled": 1,
+		                         "reader": OTHER_READER, "stops": [{"stop_type": "Connection", "connection": self.theirs}]}).insert()
+		self.cycle = frappe.get_doc({"doctype": "Reading Cycle", "society": SOC, "utility": "Electricity", "billing_month": MONTH,
+		                             "route_assignments": [{"route": route.name, "reader": READER}, {"route": route2.name, "reader": OTHER_READER}]}).insert().name
+		readings.create_reading_sheet(self.cycle)
+		self.token = self.sign_in()
+
+	def tearDown(self):
+		frappe.set_user("Administrator")
+		frappe.db.rollback()
+
+	def account(self, serial, house, start, **meter):
+		m = frappe.get_doc({"doctype": "Meter", "serial_no": serial, "society": SOC, "utility": "Electricity", "digits": 5, "multiplier": 1, **meter}).insert().name
+		prop = frappe.get_doc({"doctype": "Property", "society": SOC, "property_no": house, "latitude": 31.4504, "longitude": 74.2786}).insert().name
+		return frappe.get_doc({"doctype": "Connection", "society": SOC, "property": prop, "consumer": self.consumer, "utility": "Electricity",
+		                       "consumer_category": "Electricity-TST FLD", "status": "Active",
+		                       "meters": [{"meter": m, "installed_on": add_days(MONTH, -200), "start_reading": start}]}).insert().name
+
+	def reading(self, conn):
+		return frappe.get_doc("Meter Reading", {"reading_cycle": self.cycle, "connection": conn})
+
+	def sign_in(self, user=READER, device="PHONE-1", pwd=PWD):
+		frappe.set_user("Guest")
+		try:
+			return field_v1.login(usr=user, pwd=pwd, device_id=device, device_name="Test phone", app_version="0.1.0")["token"]
+		finally:
+			frappe.set_user("Administrator")
+
+	def call(self, fn, token=None, **kw):
+		frappe.set_user("Guest")
+		try:
+			return fn(field_token=token or self.token, **kw)
+		finally:
+			frappe.set_user("Administrator")
+
+	def session(self, conn, txn, values=None, **more):
+		r = self.reading(conn)
+		return {"txn_id": txn, "reading": r.name, "captured_at": str(now_datetime()), "profile_id": "GENERIC-1P", "profile_version": 1,
+		        "values": values if values is not None else [{"register_id": "KWH_TOTAL", "raw_value": "03905.0", "value": 3905, "unit": "kWh",
+		                                                    "source": "OCR", "confidence": 0.97, "previous_value": 3641, "consumption": 264}],
+		        "latitude": 31.4505, "longitude": 74.2787, "gps_accuracy_m": 8, "app_version": "0.1.0", **more}
+
+	# ---- signing in
+	def test_only_a_meter_reader_with_the_right_password_signs_in(self):
+		self.assertRaises(frappe.AuthenticationError, self.sign_in, pwd="wrong-password")
+		self.assertRaises(frappe.AuthenticationError, self.sign_in, user="nobody@example.com")
+		self.assertRaises(frappe.PermissionError, self.sign_in, user=CLERK)
+		self.assertRaises(frappe.AuthenticationError, self.call, field_v1.sync_down, token="not-a-token")
+		device = frappe.get_doc("Field Device", {"user": READER, "device_id": "PHONE-1"})
+		self.assertEqual(device.status, "Active")
+		self.assertNotIn(self.token, frappe.as_json(device.as_dict()))  # only the token's hash is kept
+
+	def test_a_blocked_phone_is_cut_off_and_can_not_sign_in_again(self):
+		self.call(field_v1.sync_down)
+		frappe.db.set_value("Field Device", {"user": READER, "device_id": "PHONE-1"}, "status", "Revoked")
+		self.assertRaises(frappe.AuthenticationError, self.call, field_v1.sync_down)
+		self.assertRaises(frappe.PermissionError, self.sign_in)
+		self.assertTrue(self.sign_in(device="PHONE-2"))  # the reader's other phone is not affected
+
+	def test_signing_out_ends_the_token(self):
+		self.call(field_v1.logout)
+		self.assertRaises(frappe.AuthenticationError, self.call, field_v1.sync_down)
+
+	# ---- the route
+	def test_the_reader_gets_only_their_own_route_with_profiles_and_previous_readings(self):
+		out = self.call(field_v1.sync_down)
+		by_ref = {a["reference_no"]: a for a in out["assignments"]}
+		self.assertEqual(set(by_ref), {self.plain, self.solar, self.tou})
+		a = by_ref[self.plain]
+		self.assertEqual((a["meter_no"], a["previous"]["present_reading"], a["profile_id"], a["digits"], a["status"]),
+		                 ("TST-FLD-M1", 3641.0, "GENERIC-1P", 5, "Pending"))
+		self.assertEqual((by_ref[self.solar]["profile_id"], by_ref[self.tou]["profile_id"]), ("GENERIC-NET", "GENERIC-3P-TOU"))
+		self.assertEqual(a["latitude"], 31.4504)
+		profiles = {p["id"]: p for p in out["profiles"]}
+		tou = profiles["GENERIC-3P-TOU"]
+		self.assertEqual({r["id"]: r["mapsTo"] for r in tou["registers"]}["MDI_KW"], "mdi_kw")
+		self.assertEqual(tou["relations"][0]["total"], "KWH_TOTAL")
+		self.assertIn("No Access", [c["code"] for c in out["exception_codes"]])
+		self.assertIn("gps_tolerance_m", out["policy"])
+
+	def test_the_expected_range_and_earlier_registers_come_with_the_route(self):
+		"""The route is read a cycle at a time (increment 65 performance); what each meter gets must be what the reading rules say."""
+		from utility_billing.utility_billing import reading_engine as engine  # noqa: PLC0415
+
+		# last month: an actual reading of 300 units on the plain meter, and a phone session on the TOU meter with its peak register
+		prev = add_days(MONTH, -20)[:8] + "01"
+		cycle = frappe.get_doc({"doctype": "Reading Cycle", "society": SOC, "utility": "Electricity", "billing_month": prev}).insert().name
+		readings.create_reading_sheet(cycle)
+		old = frappe.get_doc("Meter Reading", {"reading_cycle": cycle, "connection": self.plain})
+		old.present_reading, old.reading_date = 3641, add_days(prev, 5)
+		old.save()
+		frappe.db.set_value("Meter Reading", old.name, {"units": 300, "status": "Valid", "consumption_type": "Actual"})
+		old_tou = frappe.get_doc("Meter Reading", {"reading_cycle": cycle, "connection": self.tou})
+		frappe.get_doc({"doctype": "Field Reading", "meter_reading": old_tou.name, "connection": self.tou, "meter": "TST-FLD-T1", "result": "Applied",
+		                "reader": READER, "captured_at": add_days(prev, 5), "values": [{"register_id": "KWH_PEAK", "value": 3200, "source": "Manual"}]}
+		               ).insert(ignore_permissions=True, set_name="ffffffff-aaaa-4bbb-8ccc-000000000001")
+		frappe.db.set_value("Reading Cycle", cycle, "status", "Closed")
+		out = {a["reference_no"]: a for a in self.call(field_v1.sync_down)["assignments"]}
+		r = self.reading(self.plain)
+		rng = engine.expected_range(readings.monthly_history(self.plain, r.billing_month, 3), readings.same_month_last_year(self.plain, r.billing_month), 50)
+		self.assertEqual(out[self.plain]["expected"], {"low": float(rng[1]), "high": float(rng[2])})
+		self.assertEqual((out[self.plain]["expected"]["low"], out[self.plain]["expected"]["high"]), (150.0, 450.0))
+		self.assertIsNone(out[self.solar]["expected"])  # no history
+		self.assertEqual(out[self.tou]["previous_registers"], {"KWH_PEAK": 3200.0})
+		self.assertEqual(out[self.plain]["previous_registers"], {})
+
+	def test_an_administrator_adds_a_profile_without_code_and_changing_it_raises_the_version(self):
+		p = frappe.get_doc({"doctype": "Meter Profile", "profile_id": "TST-ACME-X1", "manufacturer": "Acme", "model": "X1", "category": "Single Phase",
+		                    "status": "Published", "registers": [{"register_id": "kwh total", "label": "Total kWh", "unit": "kWh", "integer_digits": 6,
+		                                                          "decimals": 2, "required": 1, "maps_to": "Present Reading"}]}).insert()
+		self.assertEqual((p.registers[0].register_id, p.version), ("KWH_TOTAL", 1))
+		frappe.db.set_value("Meter", "TST-FLD-M1", "meter_profile", p.name)
+		out = self.call(field_v1.sync_down)
+		self.assertEqual({a["reference_no"]: a["profile_id"] for a in out["assignments"]}[self.plain], "TST-ACME-X1")
+		p.registers[0].decimals = 1
+		p.save()
+		self.assertEqual(p.version, 2)
+		p.append("registers", {"register_id": "KWH_2", "label": "Second", "unit": "kWh", "integer_digits": 6, "maps_to": "Present Reading"})
+		self.assertRaises(frappe.ValidationError, p.save)  # two registers can't feed one field
+
+	# ---- readings
+	def test_a_reading_is_applied_once_however_often_it_is_sent(self):
+		s = self.session(self.plain, "0f8fad5b-d9cb-469f-a165-70867728950e")
+		out = self.call(field_v1.submit_reading, reading=frappe.as_json(s))
+		self.assertEqual((out["status"], out["units"]), ("Valid", 264.0))
+		r = self.reading(self.plain)
+		self.assertEqual((r.present_reading, r.source, r.field_reading, r.owner != READER), (3905.0, "Mobile", s["txn_id"], True))
+		self.assertEqual(self.call(field_v1.submit_reading, reading=frappe.as_json(s)), out)  # the retry: same answer
+		self.assertEqual(frappe.db.count("Field Reading", {"meter_reading": r.name}), 1)
+		fr = frappe.get_doc("Field Reading", s["txn_id"])
+		self.assertEqual((fr.reader, fr.values[0].source, fr.values[0].confidence, fr.values[0].raw_value), (READER, "OCR", 0.97, "03905.0"))
+		self.assertEqual((fr.connection, fr.meter, fr.device, fr.result), (self.plain, "TST-FLD-M1", frappe.db.get_value("Field Device", {"user": READER}), "Applied"))
+		self.assertLess(fr.distance_m, 30)
+		changed = {**s, "values": [{**s["values"][0], "value": 3999}]}
+		self.assertRaises(field_v1.Conflict, self.call, field_v1.submit_reading, reading=frappe.as_json(changed))  # the ID can't carry another reading
+
+	def test_a_typed_correction_keeps_what_the_camera_read(self):
+		v = [{"register_id": "KWH_TOTAL", "raw_value": "3905", "value": 3905, "source": "Manual", "ocr_value": "3985", "confidence": 0.62}]
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "11111111-aaaa-4bbb-8ccc-000000000001", values=v))
+		row = frappe.get_doc("Field Reading", "11111111-aaaa-4bbb-8ccc-000000000001").values[0]
+		self.assertEqual((row.source, row.ocr_value, row.value), ("Manual", "3985", 3905.0))
+
+	def test_export_and_demand_go_to_their_own_fields_by_the_profile(self):
+		v = [{"register_id": "KWH_IMPORT", "value": 800, "source": "Manual"}, {"register_id": "KWH_EXPORT", "value": 1200, "source": "Manual"}]
+		out = self.call(field_v1.submit_reading, reading=self.session(self.solar, "22222222-aaaa-4bbb-8ccc-000000000002", values=v, profile_id="GENERIC-NET"))
+		r = self.reading(self.solar)
+		self.assertEqual((out["units"], r.present_export_reading, r.export_units), (300.0, 1200.0, 1200.0))  # export above import is fine
+		v = [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.95}, {"register_id": "KWH_PEAK", "value": 3350, "source": "OCR"},
+		     {"register_id": "KWH_OFFPEAK", "value": 9540, "source": "OCR"}, {"register_id": "MDI_KW", "value": 19.2, "source": "Manual"}]
+		self.call(field_v1.submit_reading, reading=self.session(self.tou, "33333333-aaaa-4bbb-8ccc-000000000003", values=v, profile_id="GENERIC-3P-TOU"))
+		r = self.reading(self.tou)
+		self.assertEqual((r.present_reading, r.mdi_kw, r.units), (12890.0, 19.2, 440.0))
+		self.assertEqual(len(frappe.get_doc("Field Reading", "33333333-aaaa-4bbb-8ccc-000000000003").values), 4)  # peak and off-peak kept as evidence
+
+	def test_a_meter_that_could_not_be_read_is_reported_with_its_reason(self):
+		s = self.session(self.plain, "44444444-aaaa-4bbb-8ccc-000000000004", values=[], exception_code="Locked", remarks="Gate locked, nobody home")
+		out = self.call(field_v1.submit_reading, reading=s)
+		r = self.reading(self.plain)
+		self.assertEqual((out["status"], r.exception_code, r.source), ("Pending", "Locked", "Mobile"))
+		self.assertRaises(frappe.ValidationError, self.call, field_v1.submit_reading,
+		                  reading=self.session(self.solar, "44444444-aaaa-4bbb-8ccc-000000000005", values=[], exception_code="No Such Reason"))
+
+	def test_a_reading_the_dial_can_not_show_is_refused_and_nothing_is_kept(self):
+		v = [{"register_id": "KWH_TOTAL", "value": 1234567, "source": "Manual"}]
+		self.assertRaises(frappe.ValidationError, self.call, field_v1.submit_reading, reading=self.session(self.plain, "55555555-aaaa-4bbb-8ccc-000000000005", values=v))
+		self.assertRaises(frappe.ValidationError, self.call, field_v1.submit_reading, reading=self.session(self.plain, "55555555-aaaa-4bbb-8ccc-000000000006", values=[]))
+
+	def test_an_unusual_reading_is_taken_and_flagged_not_refused(self):
+		v = [{"register_id": "KWH_TOTAL", "value": 3600, "source": "Manual"}]  # lower than the previous 3,641
+		out = self.call(field_v1.submit_reading, reading=self.session(self.plain, "66666666-aaaa-4bbb-8ccc-000000000006", values=v))
+		self.assertEqual(out["status"], "Flagged")
+		self.assertIn("Lower than previous reading", out["checks"])
+
+	def test_another_readers_meter_and_a_settled_reading_are_refused(self):
+		self.assertRaises(field_v1.Conflict, self.call, field_v1.submit_reading, reading=self.session(self.theirs, "77777777-aaaa-4bbb-8ccc-000000000007"))
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "77777777-aaaa-4bbb-8ccc-000000000008"))
+		frappe.db.set_value("Meter Reading", self.reading(self.plain).name, "status", "Approved")
+		self.assertRaises(field_v1.Conflict, self.call, field_v1.submit_reading, reading=self.session(self.plain, "77777777-aaaa-4bbb-8ccc-000000000009"))
+
+	def test_a_second_session_replaces_the_first_and_keeps_it_as_history(self):
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "88888888-aaaa-4bbb-8ccc-000000000001"))
+		v = [{"register_id": "KWH_TOTAL", "value": 3910, "source": "Manual"}]
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "88888888-aaaa-4bbb-8ccc-000000000002", values=v))
+		self.assertEqual(frappe.db.get_value("Field Reading", "88888888-aaaa-4bbb-8ccc-000000000001", "result"), "Superseded")
+		self.assertEqual((self.reading(self.plain).present_reading, self.reading(self.plain).field_reading), (3910.0, "88888888-aaaa-4bbb-8ccc-000000000002"))
+
+	def test_a_wrong_phone_clock_is_not_believed(self):
+		s = self.session(self.plain, "99999999-aaaa-4bbb-8ccc-000000000001", captured_at="2031-01-01 10:00:00")
+		out = self.call(field_v1.submit_reading, reading=s)
+		self.assertEqual(out["reading_date"], nowdate())
+		self.assertIn("server's time was used", out["clock_note"])
+
+	# ---- photographs
+	def test_a_photo_is_stored_once_checked_against_its_hash_and_shown_on_the_reading(self):
+		txn = "aaaaaaaa-aaaa-4bbb-8ccc-000000000001"
+		b64, digest = base64.b64encode(JPEG).decode(), hashlib.sha256(JPEG).hexdigest()
+		self.assertRaises(frappe.DoesNotExistError, self.call, field_v1.upload_photo, txn_id=txn, content_b64=b64)  # the reading comes first
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, txn))
+		self.assertRaises(frappe.ValidationError, self.call, field_v1.upload_photo, txn_id=txn, content_b64=b64, sha256="0" * 64)
+		self.assertRaises(frappe.ValidationError, self.call, field_v1.upload_photo, txn_id=txn, content_b64=base64.b64encode(b"not an image").decode())
+		self.assertRaises(frappe.ValidationError, self.call, field_v1.upload_photo, txn_id=txn, content_b64=base64.b64encode(NOT_A_JPEG).decode())
+		out = self.call(field_v1.upload_photo, txn_id=txn, kind="Display", sha256=digest, content_b64=b64)
+		self.assertEqual((out["sha256"], out["duplicate"]), (digest, False))
+		self.assertTrue(self.call(field_v1.upload_photo, txn_id=txn, kind="Display", sha256=digest, content_b64=b64)["duplicate"])
+		self.assertEqual(len(frappe.get_doc("Field Reading", txn).photos), 1)
+		self.assertEqual(self.reading(self.plain).photo, out["file_url"])
+		other = self.sign_in(user=OTHER_READER, device="PHONE-9")
+		self.assertRaises(frappe.PermissionError, self.call, field_v1.upload_photo, token=other, txn_id=txn, content_b64=b64)
+
+	def test_nobody_edits_a_field_reading_by_hand(self):
+		meta = frappe.get_meta("Field Reading")
+		self.assertFalse([p.role for p in meta.permissions if p.write or p.create or p.delete])
