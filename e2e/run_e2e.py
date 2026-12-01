@@ -1194,7 +1194,13 @@ def t_notifications(d: Desk):
 def t_modern_dashboard(d: Desk):
 	call = "utility_billing.utility_billing.dashboard.get_dashboard"
 	res = USERS["mgmt"].call(call, society=S["society"], month="2026-11-01")
-	eq(len(res["kpis"]), 9, "nine cards")
+	eq(len(res["kpis"]), 12, "twelve cards")  # increment 74: units lost, average billed rate, feeders above the loss limit
+	# increment 74: line losses lead with billed, collection efficiency and owed; without a DISCO bill they say what they need
+	eq([h["key"] for h in res["headline"]], ["billed", "efficiency", "losses", "receivable"], "headline order")
+	top = {h["key"]: h for h in res["headline"]}["losses"]
+	eq((top["value"], top["sub"]), ("—", "Needs the DISCO bill, not recorded yet"), "losses headline without a DISCO bill")
+	icons = {k["icon"]: k for k in res["kpis"]}
+	eq((icons["lost"]["value"], icons["feeders"]["value"], icons["rate"]["value"]), ("—", "—", "Rs 75.67/kWh"), "new cards")
 	cards = {k["label"]: k for k in res["kpis"]}
 	# increment 46: the first card counts the society's active connections
 	active = d.call("frappe.client.get_count", doctype="Connection", filters=json.dumps({"society": S["society"], "status": "Active"}))
