@@ -332,20 +332,33 @@ def _reg(register_id, label, label_ur, obis, digits, decimals, feeds=None, requi
 # value (OBIS code or label), never by a model; limits are wide (the meter's dial digits come from its record, decimals up to 3);
 # which registers a reading needs comes from the meter's type. Phones learn each meter's decimals from its own readings.
 UNIVERSAL = "UNIVERSAL"
+# increment 72 (user, 2026-12-01): "MDI will be recorded for every meter"; "Net metering connections have import/export peak and off
+# peak readings separately". Billing still takes the totals (import, export) and MDI; peak and off-peak are kept with the session.
+UNIVERSAL_TOU_ROWS = [
+	_reg("KWH_PEAK", "Peak kWh (import)", "پیک یونٹ (درآمد)", "1.8.1", 8, 0, direction="Import", tou_band="PEAK", display_ids="T1", max_decimals=3,
+	     required_for="TOU, Net Metering"),
+	_reg("KWH_OFFPEAK", "Off-peak kWh (import)", "آف پیک یونٹ (درآمد)", "1.8.2", 8, 0, direction="Import", tou_band="OFFPEAK", display_ids="T2",
+	     max_decimals=3, required_for="TOU, Net Metering"),
+	_reg("KWH_EXPORT_PEAK", "Peak kWh (export)", "پیک یونٹ (برآمد)", "2.8.1", 8, 0, direction="Export", tou_band="PEAK", max_decimals=3,
+	     required_for="Net Metering"),
+	_reg("KWH_EXPORT_OFFPEAK", "Off-peak kWh (export)", "آف پیک یونٹ (برآمد)", "2.8.2", 8, 0, direction="Export", tou_band="OFFPEAK", max_decimals=3,
+	     required_for="Net Metering"),
+]
+UNIVERSAL_EXTRA = ('{"relations": [{"type": "SUM", "total": "KWH_TOTAL", "parts": ["KWH_PEAK", "KWH_OFFPEAK"], "tolerance": 1.0}, '
+                   '{"type": "SUM", "total": "KWH_EXPORT", "parts": ["KWH_EXPORT_PEAK", "KWH_EXPORT_OFFPEAK"], "tolerance": 1.0}]}')
 METER_PROFILES = [
 	{"profile_id": UNIVERSAL, "manufacturer": "Any", "model": "Any meter: registers found by what the display shows", "category": "Multifunction",
-	 "cycling": 1, "extra": '{"relations": [{"type": "SUM", "total": "KWH_TOTAL", "parts": ["KWH_PEAK", "KWH_OFFPEAK"], "tolerance": 1.0}]}',
+	 "cycling": 1, "extra": UNIVERSAL_EXTRA,
 	 "registers": [
 		_reg("KWH_TOTAL", "kWh (total / import)", "کل / درآمد یونٹ", "1.8.0", 8, 0, "Present Reading", direction="Import", display_ids="IMP, kWh",
 		     max_decimals=3, required_for="All"),
-		_reg("KWH_PEAK", "Peak kWh", "پیک یونٹ", "1.8.1", 8, 0, direction="Import", tou_band="PEAK", display_ids="T1", max_decimals=3, required_for="TOU"),
-		_reg("KWH_OFFPEAK", "Off-peak kWh", "آف پیک یونٹ", "1.8.2", 8, 0, direction="Import", tou_band="OFFPEAK", display_ids="T2", max_decimals=3,
-		     required_for="TOU"),
+		*UNIVERSAL_TOU_ROWS[:2],
 		_reg("KWH_EXPORT", "Export kWh", "برآمد یونٹ", "2.8.0", 8, 0, "Export Reading", direction="Export", display_ids="EXP", max_decimals=3,
 		     required_for="Net Metering"),
+		*UNIVERSAL_TOU_ROWS[2:],
 		_reg("KVARH_TOTAL", "kVArh", "kVArh", "3.8.0", 8, 0, required=0, unit="kVArh", display_ids="kVArh", max_decimals=3),
 		_reg("MDI_KW", "MDI (kW)", "ایم ڈی آئی", "1.6.0", 4, 0, "Maximum Demand (kW)", unit="kW", kind="Demand", display_ids="MD, kW", max_decimals=3,
-		     required_for="TOU")]},
+		     required_for="All")]},
 	{"profile_id": "GENERIC-1P", "manufacturer": "Generic", "model": "Single-phase static meter, one kWh register", "category": "Single Phase",
 	 "registers": [_reg("KWH_TOTAL", "Total kWh", "کل یونٹ", "1.8.0", 5, 1, "Present Reading", direction="Import")]},
 	{"profile_id": "GENERIC-3P-TOU", "manufacturer": "Generic", "model": "Three-phase LT TOU meter with OBIS identifiers", "category": "LT TOU", "cycling": 1,
