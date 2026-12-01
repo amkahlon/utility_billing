@@ -47,7 +47,7 @@ class IntegrationTestDashboard(BillingCase):
 		self.assertEqual((k["Collected so far"]["value"], k["Collected so far"]["note"], k["Collected so far"]["tone"]),
 		                 ("Rs 58,366", "249.8% collection efficiency", "green"))
 		self.assertEqual((k["Units billed"]["value"], k["Units billed"]["note"]), ("264 kWh", "1 connection billed"))
-		self.assertEqual(len(d["kpis"]), 9)
+		self.assertEqual(len(d["kpis"]), 12)
 		self.assertEqual([c["label"] for c in d["kpis"]][:2], ["Active connections", "Billed this cycle"])
 
 	def test_the_active_connections_card_counts_as_at_the_day(self):
@@ -242,10 +242,10 @@ class IntegrationTestOverview(BillingCase):
 		self.october_posted()
 		d = self.get(month="2026-10-01")
 		h = {x["key"]: x for x in d["headline"]}
-		self.assertEqual([x["key"] for x in d["headline"]], ["billed", "collected", "efficiency", "receivable"])
+		self.assertEqual([x["key"] for x in d["headline"]], ["billed", "efficiency", "losses", "receivable"])
 		self.assertEqual((h["billed"]["value"], h["billed"]["sub"], h["billed"]["delta"]),
 		                 ("Rs 22,260", "1 bill", {"text": "−62.6%", "dir": "down", "good": False}))
-		self.assertEqual((h["collected"]["value"], h["collected"]["sub"]), ("Rs 58,366", "of Rs 23,364 payable"))
+		self.assertEqual(h["efficiency"]["sub"], "Rs 58,366 collected of Rs 23,364 payable")  # increment 74: collected folded in
 		self.assertEqual((h["efficiency"]["value"], h["efficiency"]["tone"], h["efficiency"]["target"]), ("249.8%", "green", 85))
 		self.assertEqual(len(h["efficiency"]["spark"]), 12)
 		self.assertEqual(h["receivable"]["value"], "Rs 1,104")  # on 31 October: September's unpaid part (October's bill is issued 1 November)

@@ -213,6 +213,54 @@ class IntegrationTestLosses(BillingCase):
 		self.assertEqual((c["label"], c["value"], c["note"], c.get("drill")), ("Line losses (AT&C)", "12.0%", "−88.0 pts vs. last month", None))
 		self.assertIsNone(dashboard.collection_due(SOC, "2026-08-01", due))  # no posted run that month
 
+	# ----- increment 74: line losses in the headline row -----
+	def test_losses_lead_the_dashboard_with_the_units_and_money_lost(self):
+		"""User, 2026-12-01: "Losses should also be displayed on top". October: 300 kWh in, 264 billed; the DISCO charged
+		energy 20,000 + FPA 1,500 for 300 kWh = Rs 71.67 a unit, so the 36 kWh lost cost about Rs 2,580."""
+		self.both_months()
+		d = dashboard.get_dashboard(society=SOC, month="2026-10-01")
+		self.assertEqual([h["key"] for h in d["headline"]], ["billed", "efficiency", "losses", "receivable"])
+		h = {x["key"]: x for x in d["headline"]}["losses"]
+		self.assertEqual((h["label"], h["value"], h["raw"], h["sub"]), ("Line losses (AT&C)", "12.0%", 12.0, "36 kWh lost · about Rs 2,580 at the DISCO's rate"))
+		self.assertEqual((h["status"], h["delta"]), ({"tone": "red", "text": "High loss"}, {"text": "−88.0 pts", "dir": "down", "good": True}))
+		self.assertEqual((h["drill"], h["percent"], len(h["spark"])), ("AT&C Losses", True, 12))
+		self.assertEqual(h["spark"][-2:], [4.6, 12.0])  # September 850 in, 811 billed; October
+		self.assertEqual(h["spark"][:10], [None] * 10)  # no DISCO bill: no figure, not 0%
+		k = {c["icon"]: c for c in d["kpis"]}
+		self.assertEqual((k["lost"]["value"], k["lost"]["note"], k["lost"]["tone"]), ("36 kWh", "of 300 kWh received", "red"))
+		self.assertEqual((k["rate"]["value"], k["rate"]["note"], k["rate"]["tone"]), ("Rs 84.32/kWh", "DISCO charges Rs 71.67/kWh", "green"))
+		self.assertEqual((k["feeders"]["value"], k["feeders"]["note"], k["feeders"]["tone"]), ("1", "of 1 with input recorded", "red"))
+
+	def test_before_the_due_date_the_loss_card_compares_line_loss_and_efficiency_waits(self):
+		self.both_months()
+		due = frappe.utils.getdate(frappe.db.get_value("Bill Run", {"society": SOC, "billing_month": "2026-10-01", "docstatus": 1}, "due_date"))
+		with patch.object(dashboard, "nowdate", return_value=str(due)):
+			h = {x["key"]: x for x in dashboard.get_dashboard(society=SOC, month="2026-10-01")["headline"]}
+		self.assertEqual((h["losses"]["label"], h["losses"]["delta"]["text"]), ("Line losses", "+7.4 pts"))  # 4.6% to 12.0%
+		self.assertEqual(h["efficiency"]["status"], {"tone": "slate", "text": f"Bills due {due.day} {due.strftime('%b')}"})
+		self.assertEqual(h["efficiency"]["tone"], "slate")
+
+	def test_without_a_disco_bill_the_loss_cards_say_what_they_need(self):
+		self.october_posted()
+		d = dashboard.get_dashboard(society=SOC, month="2026-10-01")
+		h = {x["key"]: x for x in d["headline"]}["losses"]
+		self.assertEqual((h["value"], h["sub"], h["status"], h["delta"], h["spark"]), ("—", "Needs the DISCO bill, not recorded yet", None, None, None))
+		k = {c["icon"]: c for c in d["kpis"]}
+		self.assertEqual((k["lost"]["value"], k["lost"]["raw"]), ("—", None))
+		self.assertEqual((k["rate"]["value"], k["rate"]["note"], k["rate"]["tone"]), ("Rs 84.32/kWh", "Billed per unit, all charges", "slate"))
+		self.assertEqual((k["feeders"]["value"], k["feeders"]["note"]), ("—", "No feeder input recorded"))
+
+	def test_a_disco_bill_without_feeder_inputs_asks_for_them(self):
+		self.october_posted()
+		bill = self.disco("2026-10-01", 300, energy_amount=20_000)
+		titles = {i["title"]: i for i in dashboard.get_dashboard(society=SOC, month="2026-10-01")["attention"]}
+		item = titles["Record feeder input units to see which feeder is losing"]
+		self.assertEqual(item["route"], ["Form", "DISCO Bill", bill.name])
+		bill.append("inputs", {"feeder": self.feeder, "input_kwh": 300})
+		bill.save()
+		titles = [i["title"] for i in dashboard.get_dashboard(society=SOC, month="2026-10-01")["attention"]]
+		self.assertNotIn("Record feeder input units to see which feeder is losing", titles)
+
 	def test_rights(self):
 		self.october_posted()
 		for user in (CASHIER, BILLING_OFFICER):
