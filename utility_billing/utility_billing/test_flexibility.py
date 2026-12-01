@@ -104,7 +104,12 @@ class IntegrationTestFlexibility(BillingCase):
 		self.assertIsNone(billing.contract_tariff(self.conn, "2026-11-01"))
 		renewing = frappe.get_doc({"doctype": "Service Agreement", "connection": self.conn, "start_date": "2026-11-01", "end_date": "2026-11-30",
 		                           "auto_renew": 1, "renewal_months": 12}).insert()
-		renewing.submit()
+		from unittest.mock import patch  # noqa: PLC0415
+
+		from utility_billing.utility_billing.doctype.service_agreement import service_agreement  # noqa: PLC0415
+
+		with patch.object(service_agreement, "nowdate", return_value="2026-11-15"):  # submitted while in force, whatever today is
+			renewing.submit()
 		daily("2026-12-01")
 		self.assertEqual(str(frappe.db.get_value("Service Agreement", renewing.name, "end_date")), "2027-11-30")
 

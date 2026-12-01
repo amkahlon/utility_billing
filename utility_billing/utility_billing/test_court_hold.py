@@ -185,7 +185,8 @@ class IntegrationTestCourtHold(BillingCase):
 		self.assertFalse(reg("2026-11-30", status="Held")["data"])
 		self.assertFalse(reg("2026-11-09")["data"])  # not yet held
 		# the corrections register: the court hold and its release
-		cr = mis.corrections_register(frappe._dict(society=SOC, from_date="2026-11-01", to_date="2026-11-30"))["data"]
+		# the register dates a court hold by when it was entered, which in a test is the real day: reach up to today
+		cr = mis.corrections_register(frappe._dict(society=SOC, from_date="2026-11-01", to_date=max("2026-11-30", frappe.utils.nowdate())))["data"]
 		self.assertEqual(sorted((x["kind"], x["amount"]) for x in cr if x["kind"] in ("Court hold", "Hold released")),
 		                 [("Court hold", -1_000), ("Hold released", 1_000)])
 		# the consumer statement: held, beside what is owed on all accounts, while it is held
