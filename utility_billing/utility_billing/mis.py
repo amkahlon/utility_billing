@@ -229,12 +229,25 @@ def aging_for(society, as_of, category=None, block=None, rows=None, detail=False
 	return [(r, allocate_age(comps.get(r.connection, []), r.balance, as_of, detail)) for r in rows]
 
 
-LEGACY_DUE_DAY = 20  # Claude's assumption (2026-11-30), to confirm: the previous system's bills fell due on the 20th of their month
+LEGACY_DUE_DAY = 20  # the default; each society sets its own day and the months that differed (increment 69)
 
 
-def legacy_due_date(billing_month):
-	"""When a bill of the previous system fell due: its records carry no due date (see LEGACY_DUE_DAY)."""
-	return add_days(month_start(billing_month), LEGACY_DUE_DAY - 1)
+def legacy_due_date(billing_month, day=LEGACY_DUE_DAY, by_month=None):
+	"""When a bill of the previous system fell due: its records carry no due date. The date set for its month on the society, else the
+	society's day of the month (default the 20th)."""
+	month = month_start(billing_month)
+	if by_month and month in by_month:
+		return getdate(by_month[month])
+	return add_days(month, (cint(day) or LEGACY_DUE_DAY) - 1)
+
+
+def legacy_due_settings(society):
+	"""(day, {month: due date}) as set on the society (user, 2026-12-01: "due date should be configurable for each cycle with a
+	default date")."""
+	day = cint(frappe.db.get_value("Society", society, "old_bill_due_day")) or LEGACY_DUE_DAY
+	by_month = {month_start(r.billing_month): r.due_date for r in frappe.get_all(
+		"Old Bill Due Date", filters={"parent": society, "parenttype": "Society"}, fields=["billing_month", "due_date"])}
+	return day, by_month
 
 
 def legacy_charges(society, connections=None) -> dict:
@@ -251,10 +264,11 @@ def legacy_charges(society, connections=None) -> dict:
 	rows = frappe.db.sql(f"""select connection, billing_month, current_amount, surcharge from `tabLegacy Bill`
 	                         where society = %(s)s and billing_month < %(f)s{cond}""",
 	                     {"s": society, "f": first or "9999-12-31", "c": tuple(connections or ())})
+	day, by_month = legacy_due_settings(society)
 	due_of, out = {}, defaultdict(list)
 	for conn, month, amount, surcharge in rows:
 		if month not in due_of:  # a dozen months, not one date sum per bill
-			due = legacy_due_date(month)
+			due = legacy_due_date(month, day, by_month)
 			due_of[month] = (due, add_days(due, 1))
 		due, day_after = due_of[month]
 		if flt(amount) > 0:
@@ -897,7 +911,7 @@ def arrears_ageing(f):
 	                   [money(l, k) for l, k in labels] + [money("Total Owed", "total"), money("Held by Court Order", "held"),
 	                                                        money("Total Receivable", "receivable")], "data": data, "chart": chart,
 	        "message": _("Age = days past the bill's due date (surcharge and fees from the day they were charged). Payments are taken to clear the oldest charges first, so what is still owed is aged from the newest charges.")
-	        + " " + _("Debt brought over at go-live is aged from the previous system's bills (taken as due on the 20th of their month); anything older than those bills counts as over 180 days.")
+	        + " " + _("Debt brought over at go-live is aged from the previous system's bills (each due on the date set on the Society, by default the 20th of its month); anything older than those bills counts as over 180 days.")
 	        + " " + _("Held by court order: set aside by a court, part of the receivable but not payable until released, so not aged. Total Receivable = Total Owed + Held.")}
 
 

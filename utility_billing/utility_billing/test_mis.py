@@ -287,6 +287,39 @@ class IntegrationTestMIS(BillingCase):
 		d = self.rows("defaulters", as_of="2026-12-20")
 		self.assertEqual((d[0]["owed"], d[0]["overdue"], d[0]["oldest"]), (3000, 3000, 183))  # was 0 days old before increment 67
 
+	def test_the_old_bills_due_dates_are_set_on_the_society(self):
+		"""Increment 69 (user, 2026-12-01: "due date should be configurable for each cycle with a default date")."""
+		self.old_bill("2026-06-01", 1000)
+		self.old_bill("2026-07-01", 1500, surcharge=150)
+		self.old_bill("2026-08-01", 1000)
+		account.lock(self.conn)
+		account.post(self.conn, "Opening", {"current": 0, "arrears": 3000, "surcharge": 0, "fees": 0, "credit": 0},
+		             "Connection", self.conn, posting_date="2026-08-31")
+		s = frappe.get_doc("Society", SOC)
+		s.old_bill_due_day = 5
+		s.set("old_bill_due_dates", [{"billing_month": "2026-08-14", "due_date": "2026-09-10"}])  # August's bill fell due late
+		s.save()
+		self.assertEqual(str(s.old_bill_due_dates[0].billing_month), "2026-08-01")  # kept as the month's 1st
+		# Aug (due 10-09) 1,000 at 101 days, Jul's surcharge (06-07) 150 at 167, Jul (05-07) 1,500 at 168, 350 of Jun (05-06) at 198
+		parts = next(p for r, p in mis.aging_for(SOC, "2026-12-20") if r.connection == self.conn)
+		self.assertEqual(parts, [(101, 1000.0), (167, 150.0), (168, 1500.0), (198, 350.0)])
+		self.assertEqual(self.rows("defaulters", as_of="2026-12-20")[0]["oldest"], 198)
+
+	def test_the_society_checks_the_old_bills_due_dates(self):
+		def saved(day=20, rows=()):
+			s = frappe.get_doc("Society", SOC)  # afresh each time: a refused save leaves the form's timestamp moved on
+			s.old_bill_due_day = day
+			s.set("old_bill_due_dates", list(rows))
+			s.save()
+			return s
+
+		for day in (0, 29):
+			self.assertRaises(frappe.ValidationError, saved, day)
+		self.assertRaises(frappe.ValidationError, saved, 20, [{"billing_month": "2026-08-01", "due_date": "2026-08-25"},
+		                                                     {"billing_month": "2026-08-20", "due_date": "2026-08-28"}])  # one month twice
+		self.assertRaises(frappe.ValidationError, saved, 20, [{"billing_month": "2026-08-01", "due_date": "2026-07-25"}])  # before its month
+		self.assertEqual(saved(None).old_bill_due_day, 20)  # left empty: the default
+
 	def test_old_bills_from_the_first_billed_month_on_are_left_out(self):
 		self.october_posted()  # the society's first bill here is September 2026
 		self.old_bill("2026-08-01", 1000)

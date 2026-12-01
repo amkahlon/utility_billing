@@ -7,7 +7,7 @@ import re
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, getdate
 
 from utility_billing.utility_billing import recovery_engine
 
@@ -45,12 +45,30 @@ class Society(Document):
 		watch, high = flt(self.loss_watch_percent), flt(self.loss_high_percent)
 		if not 0 < watch < high <= 100:
 			frappe.throw(_("Line loss alert levels: Watch must be above 0 and below High loss, and High loss at most 100%."))
+		self.validate_old_bill_due_dates()
 		self.validate_recovery_rules()
 		self.validate_notifications()
 		self.validate_logo()
 		from utility_billing.utility_billing import branding  # signatories and branding history (FS-CLT-07, 09)
 
 		branding.validate_society(self)
+
+	def validate_old_bill_due_dates(self):
+		"""The previous system's due day, and the months that differed (increment 69; user, 2026-12-01: "due date should be configurable
+		for each cycle with a default date")."""
+		if self.old_bill_due_day in (None, ""):
+			self.old_bill_due_day = 20
+		if not 1 <= cint(self.old_bill_due_day) <= 28:
+			frappe.throw(_("Old Bills Fell Due On Day: a day from 1 to 28 (every month has it)."))
+		seen = set()
+		for r in self.get("old_bill_due_dates") or []:
+			month = getdate(r.billing_month).replace(day=1)
+			r.billing_month = month  # kept as the 1st, whatever day was picked
+			if month in seen:
+				frappe.throw(_("Old bills' due dates: {0} is listed twice.").format(month.strftime("%B %Y")))
+			seen.add(month)
+			if getdate(r.due_date) < month:
+				frappe.throw(_("Old bills' due dates: the {0} bill can't fall due before its month.").format(month.strftime("%B %Y")))
 
 	def validate_notifications(self):
 		seen = set()

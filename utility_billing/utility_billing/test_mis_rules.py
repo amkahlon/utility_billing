@@ -32,6 +32,15 @@ class UnitTestMISRules(UnitTestCase):
 		self.assertEqual(str(mis.legacy_due_date("2026-07-01")), "2026-07-20")
 		self.assertEqual(str(mis.legacy_due_date("2026-02-14")), "2026-02-20")
 
+	def test_the_old_bills_due_date_follows_the_societys_settings(self):
+		# increment 69: the society's day of the month, and a date set for a month wins over it
+		from datetime import date
+
+		self.assertEqual(str(mis.legacy_due_date("2026-07-01", day=5)), "2026-07-05")
+		by_month = {date(2026, 8, 1): date(2026, 9, 10)}
+		self.assertEqual(str(mis.legacy_due_date("2026-08-01", day=5, by_month=by_month)), "2026-09-10")
+		self.assertEqual(str(mis.legacy_due_date("2026-06-01", day=5, by_month=by_month)), "2026-06-05")
+
 	def test_nothing_owed_nothing_aged(self):
 		self.assertEqual(mis.allocate_age([("2026-10-15", 100)], 0, "2026-12-01"), [])
 		self.assertEqual(mis.allocate_age([("2026-10-15", 100)], -50, "2026-12-01"), [])

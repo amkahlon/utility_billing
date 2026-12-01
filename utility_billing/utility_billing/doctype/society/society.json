@@ -172,6 +172,8 @@
   "cb_golive",
   "go_live_date",
   "old_numbers_until",
+  "old_bill_due_day",
+  "old_bill_due_dates",
   "defective_section",
   "defective_billing_method",
   "defective_average_months",
@@ -1223,13 +1225,28 @@
    "default": "Stop from the disconnection date",
    "options": "Stop from the disconnection date\nContinue",
    "description": "Continue: disconnected accounts are billed their fixed and per-area charges every month (no energy, no minimum charge)."
+  },
+  {
+   "fieldname": "old_bill_due_day",
+   "fieldtype": "Int",
+   "label": "Old Bills Fell Due On Day",
+   "default": "20",
+   "non_negative": 1,
+   "description": "The previous system's bills carry no due date. Debt brought over at go-live is aged from those bills, each taken as due on this day of its month (1 to 28) unless the month is listed below."
+  },
+  {
+   "fieldname": "old_bill_due_dates",
+   "fieldtype": "Table",
+   "label": "Old Bills' Due Dates by Month",
+   "options": "Old Bill Due Date",
+   "description": "Only the months whose bills fell due on another day."
   }
  ],
  "grid_page_length": 50,
  "image_field": "logo",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 23:30:00.000000",
+ "modified": "2026-12-01 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Society",
