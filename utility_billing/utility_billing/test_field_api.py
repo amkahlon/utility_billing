@@ -366,8 +366,10 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		out = self.call(field_v1.sync_down, token=token)
 		by_ref = {a["reference_no"]: a for a in out["assignments"]}
 		self.assertEqual({by_ref[c]["profile_id"] for c in (self.plain, self.solar, self.tou)}, {"UNIVERSAL"})
-		self.assertEqual(by_ref[self.plain]["required_registers"], ["KWH_TOTAL"])
-		self.assertEqual(by_ref[self.solar]["required_registers"], ["KWH_TOTAL", "KWH_EXPORT"])
+		# increment 72: MDI on every meter; a net meter's import and export each by peak and off-peak
+		self.assertEqual(by_ref[self.plain]["required_registers"], ["KWH_TOTAL", "MDI_KW"])
+		self.assertEqual(by_ref[self.solar]["required_registers"],
+		                 ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "KWH_EXPORT", "KWH_EXPORT_PEAK", "KWH_EXPORT_OFFPEAK", "MDI_KW"])
 		self.assertEqual(by_ref[self.tou]["required_registers"], ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "MDI_KW"])
 		u = {p["id"]: p for p in out["profiles"]}["UNIVERSAL"]
 		total = next(r for r in u["registers"] if r["id"] == "KWH_TOTAL")
@@ -413,6 +415,48 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		p.registers[4].required_for = "Three Phase,TOU"
 		p.save()
 		self.assertEqual((p.version, p.registers[4].required_for), (before + 1, "Three Phase, TOU"))
+
+	# ---- increment 72
+	def test_a_net_meter_reading_keeps_import_and_export_by_peak_and_off_peak_and_bills_the_totals(self):
+		token = self.new_app()
+		v = [{"register_id": rid, "raw_value": raw, "value": float(raw), "source": "Manual"} for rid, raw in (
+			("KWH_TOTAL", "650.5"), ("KWH_PEAK", "150.25"), ("KWH_OFFPEAK", "500.25"),
+			("KWH_EXPORT", "20.5"), ("KWH_EXPORT_PEAK", "15.5"), ("KWH_EXPORT_OFFPEAK", "5.0"), ("MDI_KW", "4.2"))]
+		out = self.call(field_v1.submit_reading, token=token, reading=self.session(self.solar, "txn-net-tou-0001", values=v, profile_id="UNIVERSAL"))
+		self.assertEqual(out["status"], "Valid")
+		r = self.reading(self.solar)
+		self.assertEqual((r.present_reading, r.present_export_reading, r.mdi_kw), (650.5, 20.5, 4.2))  # billing takes the totals and MDI
+		kept = {x.register_id: x.value for x in frappe.get_doc("Phone Reading Session", "txn-net-tou-0001").values}
+		self.assertEqual((kept["KWH_EXPORT_PEAK"], kept["KWH_EXPORT_OFFPEAK"], kept["KWH_PEAK"]), (15.5, 5.0, 150.25))
+		# next month the phone gets every register's previous value, peak and off-peak included
+		frappe.db.set_value("Meter Reading", r.name, "status", "Re-read Requested")
+		a = {x["reference_no"]: x for x in self.call(field_v1.sync_down, token=token)["assignments"]}[self.solar]
+		self.assertEqual(a["display_format"]["KWH_EXPORT_PEAK"], 1)
+
+	def test_the_profile_for_every_meter_is_brought_up_to_date_on_an_existing_site(self):
+		from utility_billing.patches.v0_1 import universal_profile_mdi_and_net_tou as patch  # noqa: PLC0415
+
+		p = frappe.get_doc("Meter Profile", "UNIVERSAL")
+		# the shape increment 71 left on a site: no export peak/off-peak, MDI for TOU only, peak/off-peak for TOU only
+		p.registers = [r for r in p.registers if r.register_id not in ("KWH_EXPORT_PEAK", "KWH_EXPORT_OFFPEAK")]
+		for r in p.registers:
+			if r.register_id in ("KWH_PEAK", "KWH_OFFPEAK", "MDI_KW"):
+				r.required_for = "TOU"
+		p.extra = '{"relations": [{"type": "SUM", "total": "KWH_TOTAL", "parts": ["KWH_PEAK", "KWH_OFFPEAK"], "tolerance": 1.0}]}'
+		p.registers[0].label = "My own label"  # an administrator's change stays
+		p.save()
+		version = p.version
+		patch.execute()
+		p.reload()
+		self.assertEqual([r.register_id for r in p.registers][:6],
+		                 ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "KWH_EXPORT", "KWH_EXPORT_PEAK", "KWH_EXPORT_OFFPEAK"])
+		req = {r.register_id: r.required_for for r in p.registers}
+		self.assertEqual((req["MDI_KW"], req["KWH_PEAK"], req["KWH_EXPORT_OFFPEAK"]), ("All", "TOU, Net Metering", "Net Metering"))
+		self.assertEqual(len(frappe.parse_json(p.extra)["relations"]), 2)
+		self.assertEqual((p.registers[0].label, p.version), ("My own label", version + 1))
+		patch.execute()  # a second run changes nothing
+		p.reload()
+		self.assertEqual((len(p.registers), p.version), (8, version + 1))
 
 	def test_nobody_edits_a_field_reading_by_hand(self):
 		meta = frappe.get_meta("Phone Reading Session")
