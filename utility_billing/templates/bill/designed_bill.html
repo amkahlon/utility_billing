@@ -211,15 +211,14 @@
 {%- elif kind == "solar" %}
 	{%- set steps = solar_steps(bill, reading) if bill.nm_method and o.style == "Calculation" else None %}
 	{%- if steps %}
-	{#- increment 77: how the billed units were worked out, each line with its own sum under its label (so the block reads the same in
-	    a narrow column as across the page); "Solar" (the old default heading) gives the step-by-step title #}
+	{#- increment 77: the net-metering credit worked out line by line (label, its sum, the units); the readings stay in the reading
+	    block. "Solar" (the old default heading) gives the title "Solar credit" #}
 	<div class="{{ 'box' if o.boxed else '' }}">
-		<div class="box-h"{{ ed("heading") }}>{% if o.heading and o.heading != "Solar" %}{{ T(o.heading) }}{% else %}{{ lb(o, T, "How your units were worked out") }}{% endif %}</div>
+		<div class="box-h"{{ ed("heading") }}>{% if o.heading and o.heading != "Solar" %}{{ T(o.heading) }}{% else %}{{ lb(o, T, "Solar credit") }}{% endif %}</div>
 		<table class="kv solar-steps">
 			{%- for st in steps.rows %}
-			<tr{% if st.strong %} class="strong"{% endif %}><td class="k">{% if st.own_label %}{{ st.label | e }}{% else %}{{ lb(o, T, st.label) }}{% endif %}
-				{%- if st.sum %}<div class="note">{{ st.sum | e }}</div>{% endif %}</td>
-				<td class="right" style="white-space: nowrap; vertical-align: top;">{{ st.value | e }}</td></tr>
+			<tr{% if st.strong %} class="strong"{% endif %}><td class="k" style="white-space: nowrap;">{{ lb(o, T, st.label) }}</td>
+				<td class="note">{{ st.sum | e }}</td><td class="right" style="white-space: nowrap;">{{ st.value | e }}</td></tr>
 			{%- endfor %}
 		</table>
 		{%- if steps.footnote %}<div class="note pad">{{ steps.footnote | e }}</div>{% endif %}

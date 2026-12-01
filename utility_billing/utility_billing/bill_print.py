@@ -228,62 +228,46 @@ def percent(factor) -> str:
 
 
 def solar_steps(bill, reading=None) -> dict | None:
-	"""How a solar consumer's billed units were worked out, one line per step with its own sum, so the bill can be checked with a
-	calculator (increment 77, user 2026-12-01: "units calculation for solar consumers should be more user friendly").
+	"""How a solar consumer's credit and billed units were worked out, one line per step with its own sum, so the bill can be checked
+	with a calculator (increment 77, user 2026-12-01: "units calculation for solar consumers should be more user friendly" and
+	"reading should be in the same pattern/format ... just need more user friendly presentation of net metering credit"). The readings
+	stay in the bill's reading table; these lines only explain the credit.
 
-	{"rows": [{"label", "sum", "value", "strong"}], "footnote"}: labels are English keys for the bill's labeller; a step that is
-	zero and changes nothing (credit brought forward, credit carried forward) is left out. None for a bill without net metering."""
+	{"rows": [{"label", "sum", "value", "strong"}], "footnote"}: labels are English keys for the bill's labeller; a step that is zero
+	and changes nothing (credit brought forward, credit carried forward) is left out. None for a bill without net metering."""
 	method = bill.get("nm_method")
 	if not method:
 		return None
 	from utility_billing.utility_billing import netmeter  # noqa: PLC0415
 
-	r = reading or {}
-	mult = flt(r.get("multiplier")) or 1
-
-	def diff(present, previous):
-		if present in (None, "") or previous in (None, ""):
-			return ""
-		return f"{qty(present)} − {qty(previous)}" + (f" × {qty(mult)}" if mult != 1 else "")
-
 	imp, exp = flt(bill.get("import_units")), flt(bill.get("export_units"))
-	rows = [{"label": "Units you took from the grid", "sum": diff(r.get("present_reading"), r.get("previous_reading")), "value": qty(imp), "strong": 0},
-	        {"label": "Units your solar sent to the grid", "sum": diff(r.get("present_export_reading"), r.get("previous_export_reading")),
-	         "value": qty(exp), "strong": 0}]
-	footnote = ""
+	rows, footnote = [], ""
 	if method == netmeter.BUYBACK:
-		rows.append({"label": "Units billed", "sum": "", "value": qty(bill.get("units")), "strong": 1})
-		rows.append({"label": "Solar export credit", "sum": f"{qty(exp)} × Rs {rate(bill.get('buyback_rate'))}",
+		rows.append({"label": "Solar credit", "sum": _("{0} exported × Rs {1}").format(qty(exp), rate(bill.get("buyback_rate"))),
 		             "value": f"Rs {money(bill.get('buyback_credit'))}", "strong": 1})
+		return {"rows": rows, "footnote": footnote}
+	credited, cin, out = flt(bill.get("credited_units")), flt(bill.get("units_carried_in")), flt(bill.get("units_carried_out"))
+	if method == netmeter.POOL:
+		pct = percent(bill.get("nm_credit_factor"))
+		exact = exp * flt(bill.get("nm_credit_factor"))
+		credit_sum = _("{0} exported × {1}%").format(qty(exp), pct)
+		if credited == int(credited) and round(exact, 2) != credited:  # the share before rounding, so the rounding is seen
+			credit_sum += " = " + f"{exact:,.1f}".rstrip("0").rstrip(".")
+		pool = frappe.db.get_value("Solar Rebate Pool", bill.get("solar_pool"), ["pool_units", "residents_export_units"], as_dict=True) \
+			if bill.get("solar_pool") else None
+		if pool and flt(pool.residents_export_units):
+			footnote = _("{0}% is this month's society rebate: the {1} units the DISCO did not bill the society, shared over the {2} units "
+			             "all solar houses exported.").format(pct, qty(pool.pool_units), qty(pool.residents_export_units))
 	else:
-		credited, cin, out = flt(bill.get("credited_units")), flt(bill.get("units_carried_in")), flt(bill.get("units_carried_out"))
-		if method == netmeter.POOL:
-			pct = percent(bill.get("nm_credit_factor"))
-			exact = exp * flt(bill.get("nm_credit_factor"))
-			shown = f"{exact:,.1f}".rstrip("0").rstrip(".")
-			credit_sum = f"{qty(exp)} × {pct}%" + (f" = {shown}, rounded" if credited == int(credited) and round(exact, 2) != credited else "")
-			pool = frappe.db.get_value("Solar Rebate Pool", bill.get("solar_pool"), ["pool_units", "residents_export_units"], as_dict=True) \
-				if bill.get("solar_pool") else None
-			if pool and flt(pool.residents_export_units):
-				footnote = _("{0}% is this month's society rebate: the {1} units the DISCO did not bill the society, shared over the {2} units "
-				             "all solar houses sent to the grid.").format(pct, qty(pool.pool_units), qty(pool.residents_export_units))
-		else:
-			credit_sum = _("all the units you sent to the grid")
-		rows.append({"label": "Solar credit this month", "sum": credit_sum, "value": qty(credited), "strong": 0})
-		if cin:
-			rows.append({"label": "Credit from your last bill", "sum": "", "value": f"+ {qty(cin)}", "strong": 0})
-		billed_sum = f"{qty(imp)} − {qty(credited + cin)}" + (_(", not below 0") if credited + cin > imp else "")
-		rows.append({"label": "Units billed", "sum": billed_sum, "value": qty(bill.get("units")), "strong": 1})
-		if out:
-			rows.append({"label": "Credit carried to your next bill", "sum": f"{qty(credited + cin)} − {qty(imp)}",
-			             "value": _("{0} units").format(qty(out)), "strong": 1})
-	# the energy line, when one line carries it (a flat rate); slabs are left to the charges table
-	energy_type = frappe.get_cached_value("Society", bill.get("society"), "energy_charge_type") if bill.get("society") else None
-	energy = [l for l in bill.get("lines") or [] if energy_type and l.get("charge_type") == energy_type]
-	if len(energy) == 1 and flt(energy[0].get("rate")):
-		e = energy[0]
-		rows.append({"label": e.get("label") or "Energy", "sum": f"{qty(e.get('quantity'))} × Rs {rate(e.get('rate'))}",
-		             "value": f"Rs {money(e.get('amount'))}", "strong": 1, "own_label": 1})
+		credit_sum = _("all {0} exported").format(qty(exp))
+	rows.append({"label": "Units credited", "sum": credit_sum, "value": qty(credited), "strong": 0})
+	if cin:
+		rows.append({"label": "Credit from your last bill", "sum": "", "value": f"+ {qty(cin)}", "strong": 0})
+	credit = _("{0} credited").format(qty(credited)) if not cin else _("{0} credit").format(qty(credited + cin))
+	billed_sum = _("{0} imported − {1}").format(qty(imp), credit) + (_(", not below 0") if credited + cin > imp else "")
+	rows.append({"label": "Units billed", "sum": billed_sum, "value": qty(bill.get("units")), "strong": 1})
+	if out:
+		rows.append({"label": "Credit carried forward", "sum": f"{qty(credited + cin)} − {qty(imp)}", "value": qty(out), "strong": 1})
 	return {"rows": rows, "footnote": footnote}
 
 

@@ -59,29 +59,27 @@ class UnitTestSolarSteps(UnitTestCase):
 	def test_rebate_pool_59c(self):
 		self.assertEqual(self.steps(nm_method=netmeter.POOL, import_units=979, export_units=908, credited_units=281, nm_credit_factor=0.308921,
 		                            units_carried_in=0, units_carried_out=0, units=698), [
-			("Units you took from the grid", "17,517 − 16,538", "979"),
-			("Units your solar sent to the grid", "21,019 − 20,111", "908"),
-			("Solar credit this month", "908 × 30.892% = 280.5, rounded", "281"),
-			("Units billed", "979 − 281", "698")])
+			("Units credited", "908 exported × 30.892% = 280.5", "281"),
+			("Units billed", "979 imported − 281 credited", "698")])
 
 	def test_credit_more_than_used_is_carried(self):
 		rows = self.steps(nm_method=netmeter.POOL, import_units=300, export_units=1200, credited_units=371, nm_credit_factor=0.308921,
 		                  units_carried_in=50, units_carried_out=121, units=0)
-		self.assertEqual(rows[2:], [("Solar credit this month", "1,200 × 30.892% = 370.7, rounded", "371"),
-		                            ("Credit from your last bill", "", "+ 50"),
-		                            ("Units billed", "300 − 421, not below 0", "0"),
-		                            ("Credit carried to your next bill", "421 − 300", "121 units")])
+		self.assertEqual(rows, [("Units credited", "1,200 exported × 30.892% = 370.7", "371"),
+		                        ("Credit from your last bill", "", "+ 50"),
+		                        ("Units billed", "300 imported − 421 credit, not below 0", "0"),
+		                        ("Credit carried forward", "421 − 300", "121")])
 
 	def test_net_units_and_buyback(self):
-		self.assertEqual(self.steps(nm_method=netmeter.NET, import_units=979, export_units=908, credited_units=908, units=71)[2:],
-		                 [("Solar credit this month", "all the units you sent to the grid", "908"), ("Units billed", "979 − 908", "71")])
+		self.assertEqual(self.steps(nm_method=netmeter.NET, import_units=979, export_units=908, credited_units=908, units=71),
+		                 [("Units credited", "all 908 exported", "908"), ("Units billed", "979 imported − 908 credited", "71")])
 		self.assertEqual(self.steps(nm_method=netmeter.BUYBACK, import_units=979, export_units=908, units=979, buyback_rate=20,
-		                            buyback_credit=18_160)[2:],
-		                 [("Units billed", "", "979"), ("Solar export credit", "908 × Rs 20", "Rs 18,160")])
+		                            buyback_credit=18_160),
+		                 [("Solar credit", "908 exported × Rs 20", "Rs 18,160")])
 
 	def test_whole_share_needs_no_rounding_note_and_plain_bills_get_none(self):
 		rows = self.steps(nm_method=netmeter.POOL, import_units=500, export_units=400, credited_units=100, nm_credit_factor=0.25, units=400)
-		self.assertEqual(rows[2], ("Solar credit this month", "400 × 25%", "100"))
+		self.assertEqual(rows[0], ("Units credited", "400 exported × 25%", "100"))
 		self.assertIsNone(self.steps(import_units=500, units=500))
 		from utility_billing.utility_billing import bill_print  # noqa: PLC0415
 
@@ -291,14 +289,14 @@ class IntegrationTestNetMetering(NetMeteringCase):
 		pool = self.pool()
 		run = self.post(self.make_run("2026-09-01", "2026-10-11"))
 		b = self.bill(run)
-		html = bill_print.bill_html(b.name)  # the fixed layout: the units worked out step by step (increment 77)
-		for text in ("Export (solar)", "How your units were worked out", "17,517 − 16,538", "21,019 − 20,111", "908 × 30.892% = 280.5, rounded",
-		             "979 − 281", "Units billed", "698 × Rs 67", "Rs 46,766", "30.892% is this month&#39;s society rebate", "126,089", "408,159"):
+		html = bill_print.bill_html(b.name)  # the fixed layout: the reading table, then the credit step by step (increment 77)
+		for text in ("Export (solar)", "17,517", "16,538", "21,019", "20,111", "Solar credit", "908 exported × 30.892% = 280.5",
+		             "979 imported − 281 credited", "Units billed", "698 × 67", "46,766", "30.892% is this month&#39;s society rebate", "126,089", "408,159"):
 			self.assertIn(text, html, text)
 		self.assertNotIn("set against imports", html)  # the old one-line summary is gone
 		calc = bill_designer.render_bill(b, bill_designer._settings_from({}, {"sections": [{"rows": [{"cells": [{"width": 100, "blocks": [
 			{"type": "solar"}]}]}]}]}))  # a new solar block: the Calculation style by default
-		for text in ("How your units were worked out", "908 × 30.892% = 280.5, rounded", "979 − 281", "698 × Rs 67"):
+		for text in ("Solar credit", "908 exported × 30.892% = 280.5", "979 imported − 281 credited"):
 			self.assertIn(text, calc, text)
 		self.assertNotIn("Carried forward", calc)  # nothing carried: the step is left out
 		# a designed template: the reading block's export row and the solar block
