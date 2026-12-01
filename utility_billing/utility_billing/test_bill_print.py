@@ -176,6 +176,21 @@ class IntegrationTestBillPrint(BillingCase):
 		bill2.db_set("print_snapshot", None)  # the society setting is taken into the snapshot
 		self.assertNotIn('class="meter-photo"', bill_print.bill_html(bill.name))
 
+	def test_a_net_meter_bill_prints_the_import_and_the_export_snap(self):
+		from PIL import Image
+
+		urls = []
+		for colour in ((40, 90, 160), (160, 90, 40)):
+			buf = io.BytesIO()
+			Image.new("RGB", (800, 600), colour).save(buf, "JPEG")
+			urls.append(frappe.get_doc({"doctype": "File", "file_name": "snap.jpg", "content": buf.getvalue(), "is_private": 1}).insert().file_url)
+		bill = frappe._dict(meter_reading=None)
+		net = {"reading": {"photo": urls[0], "export_photo": urls[1], "net_metering": 1}}
+		self.assertTrue(bill_print.meter_photo_of(bill, net).startswith("data:image/jpeg"))
+		self.assertTrue(bill_print.meter_photo_of(bill, net, "export_photo").startswith("data:image/jpeg"))
+		plain = {"reading": {"photo": urls[0], "export_photo": urls[1], "net_metering": 0}}
+		self.assertIsNone(bill_print.meter_photo_of(bill, plain, "export_photo"))  # only a net meter's bill shows an export snap
+
 	def test_history_months_must_be_1_to_24(self):
 		soc = frappe.get_doc("Society", SOC)
 		for bad in (0, 25):

@@ -507,10 +507,31 @@ def submit_reading(device, reading=None):
 	return out
 
 
+# the meter's total registers whose snaps go on the bill (user, 2026-12-01): the total (import) reading always, the total export of
+# a net meter; peak, off-peak and MDI snaps are kept on the Phone Reading Session for the record
+BILL_PHOTO = {"Present Reading": "photo", "Export Reading": "export_photo"}
+LEGACY_TOTALS = {"KWH_TOTAL": "photo", "KWH_IMPORT": "photo", "KWH_EXPORT": "export_photo"}
+
+
+def _bill_photo_field(fr, register_id):
+	"""Which of the reading's photos a display photo is: "photo" (total / import), "export_photo", or None (a register that isn't
+	billed). A photo with no register (an app that doesn't say, a meter with one register) is the reading's photo."""
+	register_id = cstr(register_id).strip()
+	if not register_id:
+		return "photo"
+	feeds = {}
+	if fr.meter_profile and frappe.db.exists("Meter Profile", fr.meter_profile):
+		feeds = {r.register_id: r.maps_to for r in frappe.get_doc("Meter Profile", fr.meter_profile).registers}
+	if register_id in feeds:
+		return BILL_PHOTO.get(feeds[register_id])
+	return LEGACY_TOTALS.get(register_id)
+
+
 @endpoint
 def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=None, taken_at=None, content_b64=None):
 	"""One photograph of a reading session already submitted: multipart field `file` (JPEG or PNG). A photo already held
-	(same SHA-256) is acknowledged, not stored twice. The display photo also becomes the reading's photo, shown on the bill."""
+	(same SHA-256) is acknowledged, not stored twice. The display photo of the total (import) register becomes the reading's photo,
+	that of a net meter's total export its export photo; both are printed on the bill. A retaken photo replaces the earlier one."""
 	if not txn_id or not frappe.db.exists("Phone Reading Session", txn_id):
 		raise frappe.DoesNotExistError(_("Send the reading before its photographs."))
 	fr = frappe.get_doc("Phone Reading Session", txn_id)
@@ -545,7 +566,8 @@ def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=N
 	fr.append("photos", {"kind": kind, "register_id": cstr(register_id)[:140] or None, "photo": file.file_url, "sha256": digest, "taken_at": taken})
 	fr.flags.ignore_permissions = True
 	fr.save()
-	if kind == "Display" and fr.result == "Applied" and frappe.db.get_value("Reading Cycle", frappe.db.get_value(
+	target = _bill_photo_field(fr, register_id) if kind == "Display" else None
+	if target and fr.result == "Applied" and frappe.db.get_value("Reading Cycle", frappe.db.get_value(
 			"Meter Reading", fr.meter_reading, "reading_cycle"), "status") != "Closed":
-		frappe.db.set_value("Meter Reading", fr.meter_reading, "photo", file.file_url, update_modified=False)
+		frappe.db.set_value("Meter Reading", fr.meter_reading, target, file.file_url, update_modified=False)
 	return {"txn_id": fr.name, "sha256": digest, "file_url": file.file_url, "duplicate": False}

@@ -36,6 +36,7 @@
   "smart_meter",
   "smart_meter_mute",
   "photo",
+  "export_photo",
   "field_reading",
   "result_section",
   "units",
@@ -241,7 +242,8 @@
   {
    "fieldname": "photo",
    "fieldtype": "Attach Image",
-   "label": "Photo"
+   "label": "Photo",
+   "description": "The snap of the total (import) reading. Printed on the bill."
   },
   {
    "fieldname": "result_section",
@@ -417,12 +419,19 @@
    "label": "From the Phone",
    "read_only": 1,
    "description": "What the reader's phone reported that a reviewer should look at."
+  },
+  {
+   "fieldname": "export_photo",
+   "fieldtype": "Attach Image",
+   "label": "Export Reading Photo",
+   "depends_on": "net_metering",
+   "description": "The snap of the total export reading of a net meter. Printed on the bill beside the import snap."
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-01 21:00:00.000000",
+ "modified": "2026-12-02 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter Reading",
