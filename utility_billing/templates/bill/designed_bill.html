@@ -34,6 +34,7 @@
 	.ubd .kv td { padding: .55mm 1.6mm; border-bottom: 1px solid #edf0f2; }
 	.ubd .kv td.k { color: #5b6670; }
 	.ubd .solar-steps tr.strong td { font-weight: 700; color: inherit; }
+	.ubd .solar-steps td .note { font-weight: 400; }
 	.ubd .ref { font-size: {{ base_size + 6 }}pt; font-weight: 700; letter-spacing: 1px; color: {{ c }}; }
 	.ubd .ref.normal { font-size: {{ base_size + 2 }}pt; }
 	.ubd .grid th { background: #eef2f5; font-size: {{ base_size - 1.5 }}pt; font-weight: 700; color: #3b4650; padding: 1mm 1.5mm; text-align: left; border-bottom: 1px solid #c9d1d8; }
@@ -210,14 +211,15 @@
 {%- elif kind == "solar" %}
 	{%- set steps = solar_steps(bill, reading) if bill.nm_method and o.style == "Calculation" else None %}
 	{%- if steps %}
-	{#- increment 77: how the billed units were worked out, each line with its own sum; "Solar" (the old default heading) gives the
-	    step-by-step title #}
+	{#- increment 77: how the billed units were worked out, each line with its own sum under its label (so the block reads the same in
+	    a narrow column as across the page); "Solar" (the old default heading) gives the step-by-step title #}
 	<div class="{{ 'box' if o.boxed else '' }}">
 		<div class="box-h"{{ ed("heading") }}>{% if o.heading and o.heading != "Solar" %}{{ T(o.heading) }}{% else %}{{ lb(o, T, "How your units were worked out") }}{% endif %}</div>
 		<table class="kv solar-steps">
 			{%- for st in steps.rows %}
-			<tr{% if st.strong %} class="strong"{% endif %}><td class="k">{% if st.own_label %}{{ st.label | e }}{% else %}{{ lb(o, T, st.label) }}{% endif %}</td>
-				<td class="note right" style="white-space: nowrap;">{{ st.sum | e }}</td><td class="right" style="white-space: nowrap;">{{ st.value | e }}</td></tr>
+			<tr{% if st.strong %} class="strong"{% endif %}><td class="k">{% if st.own_label %}{{ st.label | e }}{% else %}{{ lb(o, T, st.label) }}{% endif %}
+				{%- if st.sum %}<div class="note">{{ st.sum | e }}</div>{% endif %}</td>
+				<td class="right" style="white-space: nowrap; vertical-align: top;">{{ st.value | e }}</td></tr>
 			{%- endfor %}
 		</table>
 		{%- if steps.footnote %}<div class="note pad">{{ steps.footnote | e }}</div>{% endif %}
