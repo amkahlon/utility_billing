@@ -178,8 +178,15 @@ def removal_date(c):
 
 
 def _delete_files(file_url: str):
+	"""The file's records, and the file on disk once no record points at it. A file registered as it stood (the archive ZIP)
+	has no content hash, and the file manager then leaves the disk file behind (found 2026-12-01)."""
+	path = None
 	for name in frappe.get_all("File", filters={"file_url": file_url}, pluck="name"):
+		doc = frappe.get_doc("File", name)
+		path = path or doc.get_full_path()
 		frappe.delete_doc("File", name, ignore_permissions=True, force=True)
+	if path and os.path.exists(path) and not frappe.db.exists("File", {"file_url": file_url}):
+		os.remove(path)
 
 
 def remove_photos(cycle: str) -> int:

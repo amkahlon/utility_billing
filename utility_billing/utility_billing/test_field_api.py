@@ -583,7 +583,9 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		# a week later the ZIP goes; years later the photographs
 		frappe.db.set_value("Reading Cycle", self.cycle, {"archive_saved_on": add_days(now_datetime(), -8), "billing_month": add_days(MONTH, -1000)})
 		before = [p.photo for p in frappe.get_doc("Phone Reading Session", "txn-archive-0001").photos]
+		paths = [frappe.get_doc("File", {"file_url": u}).get_full_path() for u in [out["file_url"], *before]]
 		photo_archive.daily()
+		self.assertEqual([p for p in paths if os.path.exists(p)], [])  # off the disk, the ZIP included
 		c = frappe.get_doc("Reading Cycle", self.cycle)
 		self.assertEqual((c.archive_status, c.archive_file), ("Photos Removed", None))
 		self.assertTrue(c.archive_sha256)  # kept, to check the office copy
