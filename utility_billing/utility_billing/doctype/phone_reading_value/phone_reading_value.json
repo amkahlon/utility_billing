@@ -16,6 +16,7 @@
   "source",
   "confidence",
   "ocr_value",
+  "ocr_confidence",
   "ocr_text",
   "unavailable_reason",
   "findings"
@@ -111,11 +112,19 @@
    "fieldname": "findings",
    "fieldtype": "Small Text",
    "label": "Checks on the Phone"
+  },
+  {
+   "fieldname": "ocr_confidence",
+   "fieldtype": "Float",
+   "label": "Camera Confidence",
+   "precision": "3",
+   "read_only": 1,
+   "description": "How sure the camera was of what it read (Camera Value). For a typed value this is not the confidence of the value."
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-01 09:00:00.000000",
+ "modified": "2026-12-01 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Phone Reading Value",

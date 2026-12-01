@@ -15,6 +15,15 @@ frappe.ui.form.on("Reading Cycle", {
 				frm.reload_doc();
 			})
 		);
+		// increment 70: one step for the phones. The reading sheet is what a phone fetches; the dialog shows which phones have it.
+		frm.add_custom_button(__("Send to Readers' Phones"), () =>
+			utility_billing.run_job("reading_sheet", { cycle: frm.doc.name }, __("Preparing the meter lists")).then((r) => {
+				frappe.show_alert({ message: __("{0} readings added ({1} in total)", [r.created, r.total]), indicator: "green" });
+				frm.reload_doc();
+				phone_delivery(frm);
+			})
+		);
+		frm.add_custom_button(__("Phones' Status"), () => phone_delivery(frm));
 		// increment 47: every account of the cycle on one screen, only the reading typed
 		frm.add_custom_button(__("Reading Entry"), () => {
 			frappe.route_options = { society: frm.doc.society, cycle: frm.doc.name };
@@ -100,5 +109,33 @@ function upload_readings(frm, source) {
 					frm.reload_doc();
 				});
 		},
+	});
+}
+
+function phone_delivery(frm) {
+	frappe.call({ method: "utility_billing.utility_billing.phone_app.delivery", args: { cycle: frm.doc.name } }).then((res) => {
+		const d = res.message;
+		const e = frappe.utils.escape_html;
+		const when = (t) => (t ? frappe.datetime.str_to_user(t) : "");
+		const rows = d.readers.map((r) => {
+			const phones = r.phones.length
+				? r.phones.map((p) => `${e(p.device_name)}${p.last_list_at ? " · " + when(p.last_list_at) + " · " + __("{0} meters on the phone, all open cycles", [p.last_list_count]) : " · " + __("not fetched yet")}`).join("<br>")
+				: `<span class="text-danger">${__("No phone signed in")}</span>`;
+			const state = r.has_list
+				? `<span class="indicator-pill green">${__("On the phone")}</span>`
+				: `<span class="indicator-pill orange">${r.phones.length ? __("Waiting for the phone") : __("Reader must sign in")}</span>`;
+			return `<tr><td>${e(r.reader_name)}</td><td class="text-right">${r.meters}</td><td class="text-right">${r.done}</td><td>${phones}</td><td>${state}</td></tr>`;
+		});
+		const none = `<tr><td colspan="5" class="text-muted">${__("No meter of this cycle is given to a reader. Set readers on the reading routes, then send again.")}</td></tr>`;
+		frappe.msgprint({
+			title: __("Readers' phones"),
+			wide: true,
+			message:
+				`<table class="table table-bordered"><thead><tr><th>${__("Reader")}</th><th class="text-right">${__("Meters")}</th><th class="text-right">${__("Read")}</th><th>${__("Phone, list fetched")}</th><th></th></tr></thead><tbody>${rows.join("") || none}</tbody></table>` +
+				(d.unassigned ? `<p class="text-danger">${d.unassigned === 1 ? __("1 meter has no reader: no phone will get it.") : __("{0} meters have no reader: no phone will get them.", [d.unassigned])}</p>` : "") +
+				`<p class="text-muted">${d.refresh_hours
+					? __("A phone fetches its list by itself: when the app is opened, after it sends readings, and every {0} hours. A phone that is off or out of coverage gets it when it is next online.", [d.refresh_hours])
+					: __("A phone fetches its list when the app is opened and after it sends readings. A phone that is off or out of coverage gets it when it is next online.")}</p>`,
+		});
 	});
 }

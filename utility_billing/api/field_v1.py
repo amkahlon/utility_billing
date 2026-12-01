@@ -31,7 +31,7 @@ from frappe.utils.password import check_password
 from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 ROLE = "Meter Reader"
 FEEDS = {"Present Reading": "present_reading", "Export Reading": "present_export_reading", "Maximum Demand (kW)": "mdi_kw"}
 CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT TOU": "LT_TOU", "Bidirectional": "BIDIRECTIONAL",
@@ -55,10 +55,48 @@ class RateLimited(frappe.ValidationError):
 
 
 # ---------------------------------------------------------------- policy
+def settings() -> frappe._dict:
+	"""Phone App Settings, with each value that was never saved taken as the field's default. A site upgraded to a version with
+	new settings has no value for them until someone saves the form, and a Single then answers 0, which would switch a new rule
+	off or set a size to nothing."""
+	doc = frappe.get_cached_doc("Phone App Settings")
+	saved = {r[0] for r in frappe.db.sql("select field from `tabSingles` where doctype = 'Phone App Settings'")}
+	out = frappe._dict()
+	for f in frappe.get_meta("Phone App Settings").fields:
+		if f.fieldtype in ("Check", "Int"):
+			out[f.fieldname] = cint(doc.get(f.fieldname) if f.fieldname in saved else f.default)
+	return out
+
+
 def policy() -> dict:
-	s = frappe.get_cached_doc("Phone App Settings")
-	return {"photo_for_manual": bool(cint(s.photo_for_manual)), "photo_for_abnormal": bool(cint(s.photo_for_abnormal)),
-	        "gps_tolerance_m": cint(s.gps_tolerance_m) or 150, "offline_days": cint(s.offline_days) or 7}
+	s = settings()
+
+	def within(field, low, high, default):
+		return min(max(s[field], low), high) if s[field] else default
+
+	return {"photo_for_manual": bool(s.photo_for_manual), "photo_for_abnormal": bool(s.photo_for_abnormal),
+	        "gps_tolerance_m": s.gps_tolerance_m or 150, "offline_days": s.offline_days or 7,
+	        # increment 70: what the phone does by itself. An app that doesn't know a key ignores it.
+	        "serial_check_required": bool(s.serial_check_required),
+	        "refresh_hours": min(max(s.refresh_hours, 0), 168),      # 0: only when the reader asks
+	        "photo_keep_days": min(max(s.photo_keep_days, 0), 3650),  # 0: keep them
+	        "photo_max_side": within("photo_max_side", 800, 4000, 1600), "photo_quality": within("photo_quality", 50, 95, 88),
+	        "photos_wifi_only": bool(s.photos_wifi_only)}
+
+
+def _phone_notes(p, prop) -> list[str]:
+	"""What a session reports that a reviewer should see, by the rules in Phone App Settings. The reading is taken either way."""
+	s = settings()
+	notes = []
+	if s.flag_serial_mismatch and p.serial_check == "Mismatch confirmed by reader":
+		notes.append(_("Phone: the number on the meter ({0}) differs from the assigned meter; the reader went on.").format(cstr(p.serial_seen)[:60] or "?"))
+	if s.flag_far_from_property:
+		d = _distance_m(flt(p.latitude), flt(p.longitude), flt(prop.latitude), flt(prop.longitude))
+		limit = s.gps_tolerance_m or 150
+		# the fix's own uncertainty is given the benefit of the doubt, as on the phone
+		if d is not None and d - flt(p.gps_accuracy_m) > limit:
+			notes.append(_("Phone: read {0} m from the property's registered location (limit {1} m).").format(d, limit))
+	return notes
 
 
 # ---------------------------------------------------------------- the phone's sign-in
@@ -129,7 +167,7 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 	if existing and existing.status == "Revoked":
 		raise frappe.PermissionError(_("This phone has been blocked. Ask your supervisor."))
 	token = frappe.generate_hash(length=48)
-	days = cint(frappe.get_cached_doc("Phone App Settings").token_days) or 30
+	days = settings().token_days or 30
 	values = {"device_name": cstr(device_name)[:140] or None, "app_version": cstr(app_version)[:40] or None, "status": "Active",
 	          "token_hash": _hash(token), "last_seen": now_datetime(), "expires_on": add_days(now_datetime(), days)}
 	if existing:
@@ -263,6 +301,7 @@ def sync_down(device):
 			"done": {"reading_date": str(r.reading_date), "present_reading": flt(r.present_reading), "exception_code": r.exception_code,
 			         "source": r.source, "txn_id": r.field_reading} if (r.reading_date or r.exception_code) else None,
 		})
+	frappe.db.set_value("Reader Phone", device.name, {"last_list_at": now_datetime(), "last_list_count": len(assignments)}, update_modified=False)
 	return {
 		"server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "assignments": assignments,
 		"profiles": [profile_view(p) for p in profiles],
@@ -297,6 +336,11 @@ def _distance_m(lat1, lon1, lat2, lon2):
 	dlat, dlon = radians(lat2 - lat1), radians(lon2 - lon1)
 	a = sin(dlat / 2) ** 2 + cos(radians(lat1)) * cos(radians(lat2)) * sin(dlon / 2) ** 2
 	return round(6371000 * 2 * asin(sqrt(a)))
+
+
+def _camera_confidence(v):
+	c = v.get("ocr_confidence") if v.get("ocr_confidence") is not None else (v.get("confidence") if v.get("ocr_value") else None)
+	return flt(c) if c is not None else None
 
 
 @endpoint
@@ -347,12 +391,13 @@ def submit_reading(device, reading=None):
 			r.mdi_kw = given["mdi_kw"]
 	r.reading_date = taken.date()
 	r.source = "Mobile"
+	prop = frappe.db.get_value("Property", r.property, ["latitude", "longitude"], as_dict=True) or frappe._dict()
+	r.phone_review_note = "\n".join(_phone_notes(p, prop)) or None  # each session's own: a re-read without the problem clears it
 	if r.status == "Re-read Requested":
 		r.status = "Pending"  # the re-read is here: it is checked afresh even when it confirms the first reading
 	r.flags.ignore_permissions = True
 	r.save()  # the reading rules decide: Valid, Flagged for review, or refused with the reason (nothing is then kept)
 
-	prop = frappe.db.get_value("Property", r.property, ["latitude", "longitude"], as_dict=True) or frappe._dict()
 	out = {"txn_id": txn, "reading": r.name, "status": r.status, "units": flt(r.units), "checks": r.checks or None,
 	       "reading_date": str(r.reading_date), "clock_note": clock_note}
 	for old in frappe.get_all("Phone Reading Session", filters={"meter_reading": r.name, "result": "Applied"}, pluck="name"):
@@ -373,7 +418,10 @@ def submit_reading(device, reading=None):
 			"value": flt(v.value) if v.get("value") not in (None, "") else None, "unit": cstr(v.unit)[:20] or None, "decimals": cint(v.decimals),
 			"previous_value": flt(v.previous_value) if v.get("previous_value") not in (None, "") else None,
 			"consumption": flt(v.consumption) if v.get("consumption") not in (None, "") else None,
-			"source": "OCR" if v.source == "OCR" else "Manual", "confidence": flt(v.confidence) if v.get("confidence") is not None else None,
+			"source": "OCR" if v.source == "OCR" else "Manual",
+			# a typed value has no confidence of its own; what the camera made of the display keeps its own (increment 70)
+			"confidence": flt(v.confidence) if v.get("confidence") is not None and v.source == "OCR" else None,
+			"ocr_confidence": _camera_confidence(v),
 			"ocr_value": cstr(v.ocr_value)[:140] or None, "ocr_text": cstr(v.ocr_text)[:500] or None,
 			"unavailable_reason": cstr(v.unavailable_reason)[:140] or None, "findings": cstr(v.findings)[:500] or None} for v in values],
 	})

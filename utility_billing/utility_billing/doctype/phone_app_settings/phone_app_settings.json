@@ -7,11 +7,23 @@
   "sb1",
   "photo_for_manual",
   "photo_for_abnormal",
+  "serial_check_required",
   "cb1",
   "gps_tolerance_m",
   "sb2",
   "token_days",
-  "offline_days"
+  "offline_days",
+  "sb_review",
+  "flag_serial_mismatch",
+  "cb_review",
+  "flag_far_from_property",
+  "sb_phone",
+  "refresh_hours",
+  "photo_keep_days",
+  "cb_phone",
+  "photo_max_side",
+  "photo_quality",
+  "photos_wifi_only"
  ],
  "fields": [
   {
@@ -59,11 +71,83 @@
    "fieldname": "offline_days",
    "fieldtype": "Int",
    "label": "Offline Use Allowed (days)"
+  },
+  {
+   "fieldname": "serial_check_required",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "The meter number must be checked before a reading",
+   "description": "The reader scans or types the number on the meter; the app compares it with the assigned meter."
+  },
+  {
+   "fieldname": "sb_review",
+   "fieldtype": "Section Break",
+   "label": "Sent to the Review Queue"
+  },
+  {
+   "fieldname": "flag_serial_mismatch",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "The number on the meter differs from the assigned meter",
+   "description": "The reader saw the warning and went on. The reading is taken and a reviewer looks at it."
+  },
+  {
+   "fieldname": "cb_review",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "flag_far_from_property",
+   "fieldtype": "Check",
+   "default": "1",
+   "label": "The reading was taken further away than the distance above",
+   "description": "Only when the property has a registered location and the phone gave one."
+  },
+  {
+   "fieldname": "sb_phone",
+   "fieldtype": "Section Break",
+   "label": "On the Phone"
+  },
+  {
+   "fieldname": "refresh_hours",
+   "fieldtype": "Int",
+   "default": "4",
+   "label": "Fetch the Meter List Every (hours)",
+   "description": "The app also fetches it when it is opened and after it sends readings. 0: only when the reader asks."
+  },
+  {
+   "fieldname": "photo_keep_days",
+   "fieldtype": "Int",
+   "default": "60",
+   "label": "Keep Photos on the Phone (days)",
+   "description": "Counted from the day the photo was taken. Only photos the server holds are removed; one not yet sent never is. A phone short of space removes the oldest sooner. 0: keep them."
+  },
+  {
+   "fieldname": "cb_phone",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "photo_max_side",
+   "fieldtype": "Int",
+   "default": "1600",
+   "label": "Photo Size (longest side, pixels)"
+  },
+  {
+   "fieldname": "photo_quality",
+   "fieldtype": "Int",
+   "default": "88",
+   "label": "Photo Quality (50 to 95)"
+  },
+  {
+   "fieldname": "photos_wifi_only",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Send photos on Wi-Fi only",
+   "description": "Readings always go at once; their photos wait for Wi-Fi."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-01 09:00:00.000000",
+ "modified": "2026-12-01 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Phone App Settings",

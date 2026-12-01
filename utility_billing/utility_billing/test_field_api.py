@@ -15,7 +15,7 @@ from frappe.utils.password import update_password
 
 from utility_billing.api import field_v1
 from utility_billing.install import create_default_exception_codes, create_default_meter_profiles, create_default_utilities
-from utility_billing.utility_billing import readings
+from utility_billing.utility_billing import phone_app, readings
 
 SOC = "TST-FLD"
 READER, OTHER_READER, CLERK = "tst.field.reader@example.com", "tst.field.reader2@example.com", "tst.field.clerk@example.com"
@@ -284,6 +284,74 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		self.assertEqual(field_v1.profile_view(p)["display"]["technology"], "MECHANICAL")
 		for old in ("Field Reading", "Field Device", "Field App Settings", "Field Reading Value", "Field Reading Photo"):
 			self.assertFalse(frappe.db.exists("DocType", old), old)
+
+	# ---- increment 70: hands-off operation
+	def settings(self, **values):
+		s = frappe.get_doc("Phone App Settings")
+		s.update(values)
+		s.save(ignore_permissions=True)
+
+	def test_a_confirmed_meter_number_mismatch_goes_to_the_review_queue(self):
+		out = self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-mismatch-0001", serial_check="Mismatch confirmed by reader",
+		                                                           serial_seen="XX-999"))
+		self.assertEqual(out["status"], "Flagged")
+		r = self.reading(self.plain)
+		self.assertIn("XX-999", r.checks)
+		self.assertEqual(r.units, 264)  # the reading is taken; a person looks at it
+		# a re-read without the problem clears the note
+		frappe.db.set_value("Meter Reading", r.name, "status", "Re-read Requested")
+		out = self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-mismatch-0002", serial_check="Matched", serial_seen="TST-FLD-M1"))
+		self.assertEqual(out["status"], "Valid")
+		self.assertFalse(self.reading(self.plain).phone_review_note)
+
+	def test_the_review_rules_are_the_societys_choice(self):
+		self.settings(flag_serial_mismatch=0, flag_far_from_property=0)
+		out = self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-rules-000001", serial_check="Mismatch confirmed by reader",
+		                                                           serial_seen="XX-999", latitude=31.4604, longitude=74.2786))
+		self.assertEqual(out["status"], "Valid")
+		self.assertEqual(frappe.db.get_value("Phone Reading Session", "txn-rules-000001", "serial_check"), "Mismatch confirmed by reader")  # still on record
+
+	def test_a_reading_taken_far_from_the_property_goes_to_the_review_queue(self):
+		far = self.session(self.plain, "txn-far-00000001", latitude=31.4604, longitude=74.2786, gps_accuracy_m=10)  # about 1.1 km north
+		out = self.call(field_v1.submit_reading, reading=far)
+		self.assertEqual(out["status"], "Flagged")
+		self.assertIn("m from the property", self.reading(self.plain).checks)
+		# near enough, and no location at all, are both ordinary readings
+		self.assertEqual(self.call(field_v1.submit_reading, reading=self.session(self.solar, "txn-near-0000001", profile_id="GENERIC-NET", values=[
+			{"register_id": "KWH_IMPORT", "value": 650, "source": "Manual"}, {"register_id": "KWH_EXPORT", "value": 20, "source": "Manual"}]))["status"], "Valid")
+		nowhere = self.session(self.tou, "txn-nogps-000001", profile_id="GENERIC-3P-TOU", latitude=None, longitude=None,
+		                       values=[{"register_id": "KWH_TOTAL", "value": 12890, "source": "Manual"}])
+		self.assertEqual(self.call(field_v1.submit_reading, reading=nowhere)["status"], "Valid")
+
+	def test_the_phone_gets_its_settings_and_the_office_sees_which_phones_have_the_list(self):
+		self.settings(refresh_hours=2, photo_keep_days=45, photos_wifi_only=1, photo_max_side=99999)
+		p = self.call(field_v1.sync_down)["policy"]
+		self.assertEqual((p["refresh_hours"], p["photo_keep_days"], p["photos_wifi_only"], p["serial_check_required"]), (2, 45, True, False))
+		self.assertEqual((p["photo_max_side"], p["photo_quality"]), (4000, 88))  # kept within what a phone can do; never saved = the default
+		phone = frappe.db.get_value("Reader Phone", {"user": READER}, ["last_list_at", "last_list_count"], as_dict=True)
+		self.assertTrue(phone.last_list_at)
+		self.assertEqual(phone.last_list_count, 3)
+		d = phone_app.delivery(self.cycle)
+		by = {r["reader"]: r for r in d["readers"]}
+		self.assertTrue(by[READER]["has_list"])
+		self.assertEqual((by[READER]["meters"], by[READER]["done"]), (3, 0))
+		self.assertFalse(by[OTHER_READER]["has_list"])  # that reader has never signed in on a phone
+		self.assertEqual(by[OTHER_READER]["phones"], [])
+		frappe.set_user(READER)
+		self.assertRaises(frappe.PermissionError, phone_app.delivery, self.cycle)  # the office's view, not a reader's
+		frappe.set_user("Administrator")
+
+	def test_a_typed_value_has_no_confidence_of_its_own(self):
+		typed = [{"register_id": "KWH_TOTAL", "raw_value": "3905", "value": 3905, "source": "Manual", "confidence": 0.52, "ocr_value": "3906"}]
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-typed-conf-01", values=typed))
+		v = frappe.get_doc("Phone Reading Session", "txn-typed-conf-01").values[0]
+		self.assertFalse(v.confidence)
+		self.assertEqual(v.ocr_confidence, 0.52)  # an app before 0.2 sends the camera's confidence in `confidence`
+		read = [{"register_id": "KWH_IMPORT", "value": 650, "source": "OCR", "confidence": 0.97, "ocr_value": "650"},
+		        {"register_id": "KWH_EXPORT", "value": 20, "source": "Manual", "ocr_confidence": 0.4, "ocr_value": "28"}]
+		self.call(field_v1.submit_reading, reading=self.session(self.solar, "txn-typed-conf-02", profile_id="GENERIC-NET", values=read))
+		a, b = frappe.get_doc("Phone Reading Session", "txn-typed-conf-02").values
+		self.assertEqual((a.confidence, a.ocr_confidence, b.confidence, b.ocr_confidence), (0.97, 0.97, 0.0, 0.4))
 
 	def test_nobody_edits_a_field_reading_by_hand(self):
 		meta = frappe.get_meta("Phone Reading Session")

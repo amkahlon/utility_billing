@@ -209,6 +209,7 @@ def after_migrate():
 	create_default_flags()
 	create_default_reason_codes()
 	create_default_meter_profiles()  # the meter readers' app (increment 65)
+	save_phone_app_defaults()  # increment 70
 	from utility_billing.utility_billing import servicereq  # noqa: PLC0415
 
 	for society in frappe.get_all("Society", pluck="name"):
@@ -342,6 +343,15 @@ METER_PROFILES = [
 	 "registers": [_reg("KWH_IMPORT", "Import kWh", "درآمد یونٹ", "1.8.0", 6, 1, "Present Reading", direction="Import", display_ids="IMP"),
 	               _reg("KWH_EXPORT", "Export kWh", "برآمد یونٹ", "2.8.0", 6, 1, "Export Reading", direction="Export", display_ids="EXP")]},
 ]
+
+
+def save_phone_app_defaults():
+	"""Phone App Settings: a setting added by an upgrade, never saved on this site, is saved with its default, so the form shows
+	what the phones are actually told (field_v1.settings already treats a never-saved value as its default)."""
+	saved = {r[0] for r in frappe.db.sql("select field from `tabSingles` where doctype = 'Phone App Settings'")}
+	for f in frappe.get_meta("Phone App Settings").fields:
+		if f.fieldtype in ("Check", "Int") and f.default not in (None, "") and f.fieldname not in saved:
+			frappe.db.set_single_value("Phone App Settings", f.fieldname, f.default, update_modified=False)
 
 
 def create_default_meter_profiles():
