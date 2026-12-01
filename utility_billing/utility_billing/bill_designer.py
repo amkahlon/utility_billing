@@ -132,7 +132,7 @@ BLOCKS = {
 		              ["units", "Units"], ["type", "Reading type"]]),
 	]},
 	"solar": {"label": "Solar / net metering", "description": "Exported units and the solar credit (net-metering accounts only).", "options": [
-		_opt("style", "Style", "select", "Summary line", choices=["Summary line", "Table"]),
+		_opt("style", "Style", "select", "Calculation", choices=["Calculation", "Summary line", "Table"]),  # increment 77: the step-by-step sum
 		_opt("heading", "Heading", "text", "Solar"),
 		_opt("notice", "The month's solar rebate notice", "check", 1),
 		_opt("boxed", "Boxed", "check", 0),

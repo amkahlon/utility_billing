@@ -132,23 +132,31 @@
 		<td class="right strong">{{ qty(bill.import_units if bill.nm_method else bill.units) }}</td>
 		<td>{% if bill.nm_method %}{{ t("Import") }} · {% endif %}{{ (bill.consumption_type or reading.consumption_type or "") | e }}</td>
 	</tr>
-	{#- net metering (increment 28): the export register, and the units billed after the solar credit #}
+	{#- net metering (increment 28): the export register #}
 	{%- if bill.nm_method %}
 	<tr>
 		<td>{{ qty(reading.previous_export_reading) }}</td><td>{{ qty(reading.present_export_reading) }}</td>
 		<td class="right">{{ qty(reading.multiplier or 1) }}</td><td class="right strong">{{ qty(bill.export_units) }}</td><td>{{ t("Export (solar)") }}</td>
 	</tr>
-	<tr class="tot"><td colspan="3" class="strong">{{ t("Units billed") }}</td><td class="right strong">{{ qty(bill.units) }}</td><td class="note">{{ bill.nm_method | e }}</td></tr>
 	{%- endif %}
 </table>
-{%- if bill.nm_method %}
+{%- set steps = solar_steps(bill, reading) %}
+{%- if steps %}
+{#- increment 77: how the billed units were worked out, each line with its own sum (it replaces a one-line summary that only
+    listed the figures) #}
+<table class="kv box solar-steps" style="margin-top: 1.2mm;">
+	<tr><td colspan="3" class="box-h">{{ t("How your units were worked out") }}</td></tr>
+	{%- for st in steps.rows %}
+	<tr><td class="k{{ ' strong' if st.strong else '' }}">{% if st.own_label %}{{ st.label | e }}{% else %}{{ t(st.label) }}{% endif %}</td>
+		<td class="note right">{{ st.sum | e }}</td><td class="right{{ ' strong' if st.strong else '' }}" style="width: 22mm;">{{ st.value | e }}</td></tr>
+	{%- endfor %}
+</table>
+{%- if steps.footnote or snap.solar_notice %}
 <div class="note" style="margin-top: 1mm;">
-	{%- if bill.nm_method == "Buyback rate" %}{{ _("Solar: {0} exported units credited at Rs {1} = Rs {2}.").format(qty(bill.export_units), bill.buyback_rate, money(bill.buyback_credit)) }}
-	{%- else %}{{ _("Solar: {0} exported, {1} credited{2}; {3} brought forward, {4} set against imports, {5} carried forward.").format(
-		qty(bill.export_units), qty(bill.credited_units), (" (" ~ _("factor") ~ " " ~ "%.4f" | format(bill.nm_credit_factor) ~ ")") if bill.nm_method == "Society rebate pool" else "",
-		qty(bill.units_carried_in), qty(bill.units_set_off), qty(bill.units_carried_out)) }}{% endif %}
+	{%- if steps.footnote %}{{ steps.footnote | e }}{% endif %}
 	{%- if snap.solar_notice %}<div style="margin-top: .8mm;">{{ snap.solar_notice | e }}</div>{% endif %}
 </div>
+{%- endif %}
 {%- endif %}
 </td>
 {%- if meter_photo or export_photo %}

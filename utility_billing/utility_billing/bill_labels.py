@@ -13,6 +13,11 @@ LABELS = {
 		"Month": "مہینہ", "Bill": "بل", "Paid on": "ادائیگی کی تاریخ", "Paid": "ادا شدہ", "Notices": "اطلاعات", "How to pay": "ادائیگی کا طریقہ",
 		"Office copy": "دفتری کاپی", "Within due date": "آخری تاریخ تک", "After due date": "آخری تاریخ کے بعد",
 		"Bank / cashier stamp": "بینک / کیشیئر کی مہر",
+		# increment 77: how a solar consumer's units were worked out
+		"How your units were worked out": "آپ کے یونٹس کا حساب", "Units you took from the grid": "گرڈ سے لیے گئے یونٹس",
+		"Units your solar sent to the grid": "سولر سے گرڈ کو بھیجے گئے یونٹس", "Solar credit this month": "اس ماہ کا سولر کریڈٹ",
+		"Credit from your last bill": "پچھلے بل سے کریڈٹ", "Units billed": "بل کیے گئے یونٹس",
+		"Credit carried to your next bill": "اگلے بل میں منتقل کریڈٹ", "Solar export credit": "سولر برآمد کا کریڈٹ",
 	},
 	"Arabic": {
 		"Consumer copy": "نسخة المشترك", "Bill No": "رقم الفاتورة", "Consumer": "المشترك", "Name": "الاسم", "Property": "العقار", "Category": "الفئة",
@@ -23,6 +28,11 @@ LABELS = {
 		"Month": "الشهر", "Bill": "الفاتورة", "Paid on": "تاريخ الدفع", "Paid": "المدفوع", "Notices": "إشعارات", "How to pay": "طريقة الدفع",
 		"Office copy": "نسخة المكتب", "Within due date": "قبل تاريخ الاستحقاق", "After due date": "بعد تاريخ الاستحقاق",
 		"Bank / cashier stamp": "ختم البنك / أمين الصندوق",
+		# increment 77
+		"How your units were worked out": "كيف حُسبت وحداتك", "Units you took from the grid": "الوحدات المأخوذة من الشبكة",
+		"Units your solar sent to the grid": "الوحدات المرسلة من الطاقة الشمسية إلى الشبكة", "Solar credit this month": "رصيد الطاقة الشمسية لهذا الشهر",
+		"Credit from your last bill": "الرصيد من فاتورتك السابقة", "Units billed": "الوحدات المفوترة",
+		"Credit carried to your next bill": "الرصيد المرحّل إلى فاتورتك التالية", "Solar export credit": "رصيد التصدير الشمسي",
 	},
 }
 LANG_CODE = {"Urdu": "ur", "Arabic": "ar"}
