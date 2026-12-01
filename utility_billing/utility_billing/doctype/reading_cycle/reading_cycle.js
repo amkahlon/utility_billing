@@ -119,7 +119,7 @@ function phone_delivery(frm) {
 		const when = (t) => (t ? frappe.datetime.str_to_user(t) : "");
 		const rows = d.readers.map((r) => {
 			const phones = r.phones.length
-				? r.phones.map((p) => `${e(p.device_name)}${p.last_list_at ? " · " + when(p.last_list_at) + " · " + __("{0} meters", [p.last_list_count]) : " · " + __("not fetched yet")}`).join("<br>")
+				? r.phones.map((p) => `${e(p.device_name)}${p.last_list_at ? " · " + when(p.last_list_at) + " · " + __("{0} meters on the phone, all open cycles", [p.last_list_count]) : " · " + __("not fetched yet")}`).join("<br>")
 				: `<span class="text-danger">${__("No phone signed in")}</span>`;
 			const state = r.has_list
 				? `<span class="indicator-pill green">${__("On the phone")}</span>`
