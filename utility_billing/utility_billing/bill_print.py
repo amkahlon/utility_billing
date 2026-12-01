@@ -103,7 +103,7 @@ def build_snapshot(bill) -> dict:
 	consumer = (group.consumers.get(g("consumer") or conn.consumer) if group else None) or frappe.db.get_value(
 		"Consumer", g("consumer") or conn.consumer, ["consumer_name", "mobile_no", "address", "id_number", "tax_no", "tax_status"], as_dict=True) or {}
 	reading_fields = ["meter", "previous_reading", "previous_reading_date", "present_reading", "reading_date", "multiplier",
-	                  "consumption_type", "status", "photo", "net_metering", "previous_export_reading", "present_export_reading", "export_units"]
+	                  "consumption_type", "status", "photo", "export_photo", "net_metering", "previous_export_reading", "present_export_reading", "export_units"]
 	cycle = runcache.tariff(("cycle", g("bill_run")), lambda: frappe.db.get_value("Bill Run", g("bill_run"), "reading_cycle")) \
 		if g("bill_run") and runcache.active() else None
 	run_readings = runcache.bulk(("snapshot readings", cycle), lambda: {
@@ -246,12 +246,16 @@ def logo_data_uri(file_url):
 	return f"data:{mime};base64,{base64.b64encode(content).decode()}"
 
 
-def meter_photo_of(bill, snap):
-	"""The reading's photo, scaled down and embedded (a phone photo of several MB would swell every bill PDF). Bills issued before
-	the photo was kept in the snapshot take it from their reading."""
-	url = (snap.get("reading") or {}).get("photo")
-	if not url and bill.get("meter_reading"):
-		url = frappe.db.get_value("Meter Reading", bill.meter_reading, "photo")
+def meter_photo_of(bill, snap, field="photo"):
+	"""The reading's photo (field "photo": the total / import snap; "export_photo": a net meter's total export snap), scaled down
+	and embedded (a phone photo of several MB would swell every bill PDF). Bills issued before the photo was kept in the snapshot
+	take it from their reading."""
+	reading = snap.get("reading") or {}
+	if field == "export_photo" and not cint(reading.get("net_metering")):
+		return None
+	url = reading.get(field)
+	if not url and field not in reading and bill.get("meter_reading"):
+		url = frappe.db.get_value("Meter Reading", bill.meter_reading, field)
 	return image_data_uri(url, max_px=480) if url else None
 
 
@@ -396,6 +400,7 @@ def bill_context(bill, duplicate=0) -> dict:
 		"qr": qr_data_uri(qr_text(soc, bill, ref)) if soc.get("show_qr") and ref else None,
 		"barcode": barcode.png_data_uri(ref) if soc.get("show_barcode") and ref else None,
 		"meter_photo": meter_photo_of(bill, snap) if soc.get("show_meter_photo", True) else None,
+		"export_photo": meter_photo_of(bill, snap, "export_photo") if soc.get("show_meter_photo", True) else None,
 		"t": labeller(language), "lang2": bill_labels.LANG_CODE.get(language or ""), "rtl": rtl_text,
 		"notices_second": soc.get("notices_second") or [], "payment_instructions_second": soc.get("payment_instructions_second"),
 		"watermark": watermark_of(bill, duplicate),

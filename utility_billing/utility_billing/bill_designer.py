@@ -137,7 +137,7 @@ BLOCKS = {
 		_opt("notice", "The month's solar rebate notice", "check", 1),
 		_opt("boxed", "Boxed", "check", 0),
 	]},
-	"meter_photo": {"label": "Meter photo", "description": "The photo taken with the reading.", "options": [
+	"meter_photo": {"label": "Meter photo", "description": "The snap of the total reading; for a net meter, the import and export snaps side by side.", "options": [
 		_opt("width", "Width (mm)", "int", 30, min=15, max=90),
 		_opt("caption", "Caption", "check", 1),
 	]},
@@ -398,6 +398,11 @@ def render_bill(bill, settings, duplicate=0, ctx=None, designer=False) -> str:
 			ctx["meter_photo"] = sample_meter_photo()
 		elif bill.get("meter_reading") is not None:
 			ctx["meter_photo"] = bill_print.meter_photo_of(bill, ctx["snap"])
+	if _has_block(layout, "meter_photo") and not ctx.get("export_photo"):
+		if bill.get("name") == SAMPLE_BILL:
+			ctx["export_photo"] = sample_meter_photo() if bill.get("nm_method") else None  # a net-metering sample shows both snaps
+		elif bill.get("meter_reading") is not None:
+			ctx["export_photo"] = bill_print.meter_photo_of(bill, ctx["snap"], "export_photo")
 
 	def field(key):
 		try:

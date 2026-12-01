@@ -458,6 +458,46 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		p.reload()
 		self.assertEqual((len(p.registers), p.version), (8, version + 1))
 
+	# ---- increment 73: the bill's snaps
+	def jpeg(self, colour):
+		from io import BytesIO  # noqa: PLC0415
+
+		from PIL import Image  # noqa: PLC0415
+
+		buf = BytesIO()
+		Image.new("RGB", (48, 24), colour).save(buf, "JPEG")
+		return buf.getvalue()
+
+	def upload(self, token, txn, register, colour):
+		content = self.jpeg(colour)
+		return self.call(field_v1.upload_photo, token=token, txn_id=txn, kind="Display", register_id=register,
+		                 sha256=hashlib.sha256(content).hexdigest(), content_b64=base64.b64encode(content).decode())
+
+	def test_the_bill_gets_the_snaps_of_total_import_and_total_export_and_the_rest_are_kept(self):
+		token = self.new_app()
+		v = [{"register_id": rid, "raw_value": raw, "value": float(raw), "source": "Manual"} for rid, raw in (
+			("KWH_TOTAL", "650"), ("KWH_PEAK", "150"), ("KWH_OFFPEAK", "500"), ("KWH_EXPORT", "20"), ("KWH_EXPORT_PEAK", "15"),
+			("KWH_EXPORT_OFFPEAK", "5"), ("MDI_KW", "4.2"))]
+		self.call(field_v1.submit_reading, token=token, reading=self.session(self.solar, "txn-snaps-000001", values=v, profile_id="UNIVERSAL"))
+		urls = {reg: self.upload(token, "txn-snaps-000001", reg, colour)["file_url"] for reg, colour in (
+			("KWH_TOTAL", (200, 10, 10)), ("KWH_EXPORT", (10, 200, 10)), ("MDI_KW", (10, 10, 200)), ("KWH_PEAK", (200, 200, 10)))}
+		r = self.reading(self.solar)
+		self.assertEqual((r.photo, r.export_photo), (urls["KWH_TOTAL"], urls["KWH_EXPORT"]))  # MDI, taken last, isn't the bill's snap
+		self.assertEqual(len(frappe.get_doc("Phone Reading Session", "txn-snaps-000001").photos), 4)  # every snap kept for the record
+		# a retake of the total replaces the bill's snap
+		again = self.upload(token, "txn-snaps-000001", "KWH_TOTAL", (120, 10, 10))["file_url"]
+		self.assertEqual(self.reading(self.solar).photo, again)
+
+	def test_a_photo_without_a_register_or_from_a_model_profile_still_goes_on_the_bill(self):
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-snaps-000002"))  # old app, GENERIC-1P
+		url = self.upload(self.token, "txn-snaps-000002", None, (90, 90, 90))["file_url"]
+		self.assertEqual(self.reading(self.plain).photo, url)
+		v = [{"register_id": "KWH_IMPORT", "value": 800, "source": "Manual"}, {"register_id": "KWH_EXPORT", "value": 900, "source": "Manual"}]
+		self.call(field_v1.submit_reading, reading=self.session(self.solar, "txn-snaps-000003", values=v, profile_id="GENERIC-NET"))
+		imp = self.upload(self.token, "txn-snaps-000003", "KWH_IMPORT", (91, 90, 90))["file_url"]
+		exp = self.upload(self.token, "txn-snaps-000003", "KWH_EXPORT", (92, 90, 90))["file_url"]
+		self.assertEqual((self.reading(self.solar).photo, self.reading(self.solar).export_photo), (imp, exp))
+
 	def test_nobody_edits_a_field_reading_by_hand(self):
 		meta = frappe.get_meta("Phone Reading Session")
 		self.assertFalse([p.role for p in meta.permissions if p.write or p.create or p.delete])

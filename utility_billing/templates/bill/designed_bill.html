@@ -237,8 +237,13 @@
 	</div>
 	{%- endif %}
 {%- elif kind == "meter_photo" %}
-	{%- if meter_photo %}<img class="meter-photo" src="{{ meter_photo }}" style="width: {{ o.width }}mm; height: {{ (o.width * 2 / 3) | round(1) }}mm;" alt="">
-		{%- if o.caption %}<div class="note">{{ lb(o, T, "Meter photo") }}</div>{% endif %}{% endif %}
+	{#- the snaps of the billed registers: total (import), and a net meter's total export beside it (increment 73) #}
+	{%- if meter_photo or export_photo %}<table style="width: auto;"><tr>
+		{%- if meter_photo %}<td style="padding: 0 1mm 0 0; vertical-align: top;"><img class="meter-photo" src="{{ meter_photo }}" style="width: {{ o.width }}mm; height: {{ (o.width * 2 / 3) | round(1) }}mm;" alt="">
+			{%- if o.caption %}<div class="note">{{ T("Import") if export_photo else lb(o, T, "Meter photo") }}</div>{% endif %}</td>{% endif %}
+		{%- if export_photo %}<td style="padding: 0; vertical-align: top;"><img class="meter-photo" src="{{ export_photo }}" style="width: {{ o.width }}mm; height: {{ (o.width * 2 / 3) | round(1) }}mm;" alt="">
+			{%- if o.caption %}<div class="note">{{ T("Export") }}</div>{% endif %}</td>{% endif %}
+	</tr></table>{% endif %}
 {%- elif kind == "charges" %}
 	{%- set measured = o.style == "Table" %}
 	<table class="{{ 'grid box' if o.style == 'Table' else 'tlist box' }}">

@@ -151,9 +151,13 @@
 </div>
 {%- endif %}
 </td>
-{%- if meter_photo %}
-<td style="width: 32mm; vertical-align: top; padding: 0 0 0 2mm;"><img class="meter-photo" src="{{ meter_photo }}" alt="">
-	<div class="note" style="text-align: center;">{{ t("Meter photo") }}</div></td>
+{%- if meter_photo or export_photo %}
+<td style="width: 32mm; vertical-align: top; padding: 0 0 0 2mm;">
+	{#- the snaps of the billed registers: the total (import) reading, and a net meter's total export (increment 73) #}
+	{%- if meter_photo %}<img class="meter-photo" src="{{ meter_photo }}" alt="">
+	<div class="note" style="text-align: center;">{{ t("Import") if export_photo else t("Meter photo") }}</div>{% endif %}
+	{%- if export_photo %}<img class="meter-photo" src="{{ export_photo }}" alt="" style="margin-top: 1mm;">
+	<div class="note" style="text-align: center;">{{ t("Export") }}</div>{% endif %}</td>
 {%- endif %}
 </tr></table>
 <div class="sp"></div>
