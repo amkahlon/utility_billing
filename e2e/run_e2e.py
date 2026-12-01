@@ -2380,7 +2380,8 @@ def t_net_metering_pool(d: Desk):
 	eq((float(b["current_amount"]), float(b["surcharge_amount"]), float(b["payable_after_due"])), (51616.0, 5162.0, 56778.0), "test case 2 amounts")
 	run = bm.workflow(bo.workflow(bo.get("Bill Run", run["name"]), "Submit for Approval"), "Approve")
 	reader, text = get_pdf(USERS["cashier"], "download_bill", name=b["name"])
-	eq((len(reader.pages), "Export (solar)" in text, "281 credited" in text, "56,778" in text), (1, True, True, True), "the bill PDF shows the solar credit")
+	eq((len(reader.pages), "Export (solar)" in text, "Units credited" in text and "280.5" in text, "56,778" in text), (1, True, True, True),
+	   "the bill PDF shows how the units were worked out")  # increment 77: the steps in place of the old one-line summary
 	data = d.call("frappe.desk.query_report.run", report_name="Net Metering Register", filters=json.dumps({"society": s, "month": "2026-09-01"}))
 	row = [x for x in data["result"] if isinstance(x, dict) and x.get("connection") == conn][0]
 	eq((row["credited_units"], row["units_billed"]), (281, 698), "the register")

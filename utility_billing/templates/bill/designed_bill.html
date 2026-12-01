@@ -33,6 +33,8 @@
 	.ubd .box-h { background: #eef2f5; font-weight: 700; padding: 1mm 2mm; font-size: {{ base_size - 1 }}pt; text-transform: uppercase; letter-spacing: .4px; color: #3b4650; }
 	.ubd .kv td { padding: .55mm 1.6mm; border-bottom: 1px solid #edf0f2; }
 	.ubd .kv td.k { color: #5b6670; }
+	.ubd .solar-steps tr.strong td { font-weight: 700; color: inherit; }
+	.ubd .solar-steps td .note { font-weight: 400; }
 	.ubd .ref { font-size: {{ base_size + 6 }}pt; font-weight: 700; letter-spacing: 1px; color: {{ c }}; }
 	.ubd .ref.normal { font-size: {{ base_size + 2 }}pt; }
 	.ubd .grid th { background: #eef2f5; font-size: {{ base_size - 1.5 }}pt; font-weight: 700; color: #3b4650; padding: 1mm 1.5mm; text-align: left; border-bottom: 1px solid #c9d1d8; }
@@ -207,7 +209,22 @@
 	{%- endif %}
 	{%- endif %}
 {%- elif kind == "solar" %}
-	{%- if bill.nm_method and o.style == "Summary line" %}
+	{%- set steps = solar_steps(bill, reading) if bill.nm_method and o.style == "Calculation" else None %}
+	{%- if steps %}
+	{#- increment 77: the net-metering credit worked out line by line (label, its sum, the units); the readings stay in the reading
+	    block. "Solar" (the old default heading) gives the title "Solar credit" #}
+	<div class="{{ 'box' if o.boxed else '' }}">
+		<div class="box-h"{{ ed("heading") }}>{% if o.heading and o.heading != "Solar" %}{{ T(o.heading) }}{% else %}{{ lb(o, T, "Solar credit") }}{% endif %}</div>
+		<table class="kv solar-steps">
+			{%- for st in steps.rows %}
+			<tr{% if st.strong %} class="strong"{% endif %}><td class="k" style="white-space: nowrap;">{{ lb(o, T, st.label) }}</td>
+				<td class="note">{{ st.sum | e }}</td><td class="right" style="white-space: nowrap;">{{ st.value | e }}</td></tr>
+			{%- endfor %}
+		</table>
+		{%- if steps.footnote %}<div class="note pad">{{ steps.footnote | e }}</div>{% endif %}
+		{%- if o.notice and snap.solar_notice %}<div class="note pad">{{ snap.solar_notice | e }}</div>{% endif %}
+	</div>
+	{%- elif bill.nm_method and o.style == "Summary line" %}
 	{#- one line: what was exported and what became of it #}
 	<div class="small{{ ' box pad' if o.boxed else '' }}">
 		{%- if o.heading %}<span class="strong"{{ ed("heading") }}>{{ T(o.heading) }}:</span> {% endif %}

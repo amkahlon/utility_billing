@@ -13,6 +13,9 @@ LABELS = {
 		"Month": "مہینہ", "Bill": "بل", "Paid on": "ادائیگی کی تاریخ", "Paid": "ادا شدہ", "Notices": "اطلاعات", "How to pay": "ادائیگی کا طریقہ",
 		"Office copy": "دفتری کاپی", "Within due date": "آخری تاریخ تک", "After due date": "آخری تاریخ کے بعد",
 		"Bank / cashier stamp": "بینک / کیشیئر کی مہر",
+		# increment 77: the net-metering credit, step by step
+		"Solar credit": "سولر کریڈٹ", "Units credited": "کریڈٹ شدہ یونٹس", "Units billed": "بل کیے گئے یونٹس",
+		"Credit from your last bill": "پچھلے بل سے کریڈٹ", "Credit carried forward": "آگے منتقل کریڈٹ",
 	},
 	"Arabic": {
 		"Consumer copy": "نسخة المشترك", "Bill No": "رقم الفاتورة", "Consumer": "المشترك", "Name": "الاسم", "Property": "العقار", "Category": "الفئة",
@@ -23,6 +26,9 @@ LABELS = {
 		"Month": "الشهر", "Bill": "الفاتورة", "Paid on": "تاريخ الدفع", "Paid": "المدفوع", "Notices": "إشعارات", "How to pay": "طريقة الدفع",
 		"Office copy": "نسخة المكتب", "Within due date": "قبل تاريخ الاستحقاق", "After due date": "بعد تاريخ الاستحقاق",
 		"Bank / cashier stamp": "ختم البنك / أمين الصندوق",
+		# increment 77
+		"Solar credit": "الرصيد الشمسي", "Units credited": "الوحدات المضافة رصيدًا", "Units billed": "الوحدات المفوترة",
+		"Credit from your last bill": "الرصيد من فاتورتك السابقة", "Credit carried forward": "الرصيد المرحّل",
 	},
 }
 LANG_CODE = {"Urdu": "ur", "Arabic": "ar"}

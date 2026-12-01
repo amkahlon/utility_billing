@@ -219,6 +219,58 @@ def date(v):
 	return formatdate(v) if v else ""
 
 
+def percent(factor) -> str:
+	"""A credit factor as a percentage with three decimals, trailing zeros dropped: 0.308921 → "30.892". Three decimals, not two,
+	so that exports × the printed percentage gives the credit the bill shows (908 × 30.89% = 280.48 would round to 280; the
+	credit is 908 × 126,089 ÷ 408,159 = 280.50 → 281)."""
+	text = f"{flt(factor) * 100:.3f}".rstrip("0").rstrip(".")
+	return text or "0"
+
+
+def solar_steps(bill, reading=None) -> dict | None:
+	"""How a solar consumer's credit and billed units were worked out, one line per step with its own sum, so the bill can be checked
+	with a calculator (increment 77, user 2026-12-01: "units calculation for solar consumers should be more user friendly" and
+	"reading should be in the same pattern/format ... just need more user friendly presentation of net metering credit"). The readings
+	stay in the bill's reading table; these lines only explain the credit.
+
+	{"rows": [{"label", "sum", "value", "strong"}], "footnote"}: labels are English keys for the bill's labeller; a step that is zero
+	and changes nothing (credit brought forward, credit carried forward) is left out. None for a bill without net metering."""
+	method = bill.get("nm_method")
+	if not method:
+		return None
+	from utility_billing.utility_billing import netmeter  # noqa: PLC0415
+
+	imp, exp = flt(bill.get("import_units")), flt(bill.get("export_units"))
+	rows, footnote = [], ""
+	if method == netmeter.BUYBACK:
+		rows.append({"label": "Solar credit", "sum": _("{0} exported × Rs {1}").format(qty(exp), rate(bill.get("buyback_rate"))),
+		             "value": f"Rs {money(bill.get('buyback_credit'))}", "strong": 1})
+		return {"rows": rows, "footnote": footnote}
+	credited, cin, out = flt(bill.get("credited_units")), flt(bill.get("units_carried_in")), flt(bill.get("units_carried_out"))
+	if method == netmeter.POOL:
+		pct = percent(bill.get("nm_credit_factor"))
+		exact = exp * flt(bill.get("nm_credit_factor"))
+		credit_sum = _("{0} exported × {1}%").format(qty(exp), pct)
+		if credited == int(credited) and round(exact, 2) != credited:  # the share before rounding, so the rounding is seen
+			credit_sum += " = " + f"{exact:,.1f}".rstrip("0").rstrip(".")
+		pool = frappe.db.get_value("Solar Rebate Pool", bill.get("solar_pool"), ["pool_units", "residents_export_units"], as_dict=True) \
+			if bill.get("solar_pool") else None
+		if pool and flt(pool.residents_export_units):
+			footnote = _("{0}% is this month's society rebate: the {1} units the DISCO did not bill the society, shared over the {2} units "
+			             "all solar houses exported.").format(pct, qty(pool.pool_units), qty(pool.residents_export_units))
+	else:
+		credit_sum = _("all {0} exported").format(qty(exp))
+	rows.append({"label": "Units credited", "sum": credit_sum, "value": qty(credited), "strong": 0})
+	if cin:
+		rows.append({"label": "Credit from your last bill", "sum": "", "value": f"+ {qty(cin)}", "strong": 0})
+	credit = _("{0} credited").format(qty(credited)) if not cin else _("{0} credit").format(qty(credited + cin))
+	billed_sum = _("{0} imported − {1}").format(qty(imp), credit) + (_(", not below 0") if credited + cin > imp else "")
+	rows.append({"label": "Units billed", "sum": billed_sum, "value": qty(bill.get("units")), "strong": 1})
+	if out:
+		rows.append({"label": "Credit carried forward", "sum": f"{qty(credited + cin)} − {qty(imp)}", "value": qty(out), "strong": 1})
+	return {"rows": rows, "footnote": footnote}
+
+
 def month_name(v, short=False):
 	return getdate(v).strftime("%b %Y" if short else "%B %Y") if v else ""
 
@@ -410,6 +462,7 @@ def bill_context(bill, duplicate=0) -> dict:
 		# reprinted on its own leaves it out and still matches what was issued (QA-90)
 		"walk": walk_label(bill) if frappe.flags.get("ub_walk_print") else "",
 		"money": money, "qty": qty, "date": date, "month_name": month_name,
+		"solar_steps": solar_steps,  # increment 77: called in the template, after a preview has made its sample bill a solar one
 	}
 
 
