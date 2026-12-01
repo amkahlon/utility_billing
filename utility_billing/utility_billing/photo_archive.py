@@ -128,9 +128,13 @@ def build(cycle: str) -> dict:
 			            p["session"] or "", p["source"], actual or p["sha256"] or "", check])
 		z.writestr(f"{top}/index.csv", index.getvalue())
 		z.writestr(f"{top}/README.txt", _readme(c, len(photos), problems))
+	# a transaction rolled back (a failure, or a test) takes its archive file with it
+	frappe.db.after_rollback.add(lambda: os.path.exists(target) and os.remove(target))
 	zsha = _sha(target)
 	f = frappe.get_doc({"doctype": "File", "file_name": name, "file_url": f"/private/files/{name}", "is_private": 1,
-	                    "attached_to_doctype": "Reading Cycle", "attached_to_name": c.name}).insert(ignore_permissions=True)
+	                    "attached_to_doctype": "Reading Cycle", "attached_to_name": c.name})
+	f.flags.copy_from_existing_file = True  # the ZIP is already in place: register it, don't copy it (a second copy was left, 2026-12-01)
+	f.insert(ignore_permissions=True)
 	old = c.get("archive_file")
 	frappe.db.set_value("Reading Cycle", c.name, {
 		"archive_status": "Built", "archive_file": f.file_url, "archive_built_on": now_datetime(), "archive_photos": len(photos),

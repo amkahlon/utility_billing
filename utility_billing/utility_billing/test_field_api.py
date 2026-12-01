@@ -7,6 +7,7 @@ Manual); a reading belongs to the reader it is assigned to; a blocked phone is c
 
 import base64
 import io
+import os
 import hashlib
 
 import frappe
@@ -544,8 +545,11 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 			self.assertEqual(h.sha256(z.read(r["archive_path"])).hexdigest(), r["sha256"])
 		c = frappe.get_doc("Reading Cycle", self.cycle)
 		self.assertEqual((c.archive_status, c.archive_photos, c.archive_problems), ("Built", 5, 0))
-		with open(frappe.get_doc("File", {"file_url": out["file_url"]}).get_full_path(), "rb") as f:
+		path = frappe.get_doc("File", {"file_url": out["file_url"]}).get_full_path()
+		with open(path, "rb") as f:
 			self.assertEqual(h.sha256(f.read()).hexdigest(), c.archive_sha256)
+		folder = os.path.dirname(path)  # one archive file on the server, not a copy beside it
+		self.assertEqual([n for n in os.listdir(folder) if n.startswith(os.path.basename(path)[:-4])], [os.path.basename(path)])
 		frappe.set_user(READER)
 		self.assertRaises(frappe.PermissionError, photo_archive.build, self.cycle)  # the office's work
 		frappe.set_user("Administrator")
