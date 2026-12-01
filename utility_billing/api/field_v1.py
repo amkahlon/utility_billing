@@ -31,7 +31,7 @@ from frappe.utils.password import check_password
 from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 ROLE = "Meter Reader"
 FEEDS = {"Present Reading": "present_reading", "Export Reading": "present_export_reading", "Maximum Demand (kW)": "mdi_kw"}
 CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT TOU": "LT_TOU", "Bidirectional": "BIDIRECTIONAL",
@@ -40,6 +40,8 @@ CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT 
 DISPLAY_CODES = {"LCD seven-segment": "LCD_7SEG", "LED seven-segment": "LED_7SEG", "LCD dot matrix": "LCD_DOT_MATRIX", "Mechanical dial": "MECHANICAL"}
 DEFAULT_PROFILE = {"Net Metering": "GENERIC-NET", "TOU": "GENERIC-3P-TOU"}  # by Meter.meter_type, for a meter with no profile of its own
 FALLBACK_PROFILE = "GENERIC-1P"
+UNIVERSAL = "UNIVERSAL"  # increment 71: for a meter without a profile of its own, on an app that fits it to the meter (0.3.0 on)
+UNIVERSAL_FROM_APP = (0, 3, 0)
 PHOTO_KINDS = ("Display", "Meter", "Serial", "Abnormal", "Other")
 PHOTO_MAX = 6 * 1024 * 1024
 RATE_PER_MINUTE = 240
@@ -107,7 +109,7 @@ def _hash(token: str) -> str:
 def _device(token):
 	"""The active Reader Phone of this token, or an AuthenticationError (the app then asks the reader to sign in again)."""
 	d = token and frappe.db.get_value("Reader Phone", {"token_hash": _hash(cstr(token))},
-	                                  ["name", "user", "status", "expires_on", "last_seen", "device_id"], as_dict=True)
+	                                  ["name", "user", "status", "expires_on", "last_seen", "device_id", "app_version"], as_dict=True)
 	if not d or d.status != "Active":
 		raise frappe.AuthenticationError(_("Sign in again."))
 	if d.expires_on and get_datetime(d.expires_on) < now_datetime():
@@ -138,6 +140,12 @@ def endpoint(fn):
 		if not _rate_ok(device.name):
 			raise RateLimited(_("Too many calls from this phone; it will try again shortly."))
 		frappe.set_user(device.user)
+		# the app says its version on every call (0.3.0 on): a phone updated without signing in again is served what it understands
+		version = cstr(frappe.get_request_header("X-App-Version") if in_request else kwargs.pop("app_version_header", None)).strip()[:40]
+		kwargs.pop("app_version_header", None)
+		if version and version != device.app_version:
+			frappe.db.set_value("Reader Phone", device.name, "app_version", version, update_modified=False)
+			device.app_version = version
 		if not device.last_seen or get_datetime(device.last_seen) < now_datetime() - timedelta(minutes=5):
 			frappe.db.set_value("Reader Phone", device.name, "last_seen", now_datetime(), update_modified=False)
 		return fn(device, **kwargs)
@@ -196,19 +204,77 @@ def profile_view(p) -> dict:
 			"id": r.register_id, "label": r.label, "labelUr": r.label_ur or "", "obis": r.obis or None,
 			"displayIds": [x.strip() for x in cstr(r.display_ids).split(",") if x.strip()], "unit": r.unit,
 			"kind": (r.kind or "Cumulative").upper(), "direction": (r.direction or "NONE").upper(), "touBand": r.tou_band or None,
-			"integerDigits": cint(r.integer_digits), "decimals": cint(r.decimals), "required": bool(cint(r.required)),
+			"integerDigits": cint(r.integer_digits), "decimals": cint(r.decimals),
+			"maxDecimals": cint(r.max_decimals) if cint(r.max_decimals) > cint(r.decimals) else None,
+			"required": bool(cint(r.required) or r.required_for),
 			"mapsTo": FEEDS.get(r.maps_to)} for r in p.registers],
 		"relations": extra.get("relations") or [], "statusCodes": extra.get("statusCodes") or [],
 		"thresholds": {"high": flt(p.high_confidence) or 0.9, "medium": flt(p.medium_confidence) or 0.7},
 	}
 
 
-def _profile_of(meter, published: set):
+def _app_version(text) -> tuple:
+	try:
+		return tuple(int(x) for x in re.findall(r"\d+", cstr(text))[:3])
+	except ValueError:
+		return ()
+
+
+def _profile_of(meter, published: set, universal: bool = False):
+	"""A meter's own profile if it has a published one; else, for an app that can fit it, the profile for every meter; else the
+	generic profile of its type (what apps before 0.3.0 understand)."""
 	own = meter.get("meter_profile")
 	if own and own in published:
 		return own
+	if universal and UNIVERSAL in published:
+		return UNIVERSAL
 	default = DEFAULT_PROFILE.get(meter.get("meter_type"), FALLBACK_PROFILE)
 	return default if default in published else None
+
+
+def _types(meter, row) -> set:
+	"""The meter types an account counts as, for "Required For Meter Types": its meter's type, and Net Metering when it is."""
+	return {t for t in (meter.get("meter_type"), "Net Metering" if cint(row.net_metering) else None) if t}
+
+
+def _required(profile, types: set) -> list:
+	"""The registers this account's reading needs, by the profile's rows: "Required For Meter Types" when set, else the tick."""
+	out = []
+	for r in profile.registers:
+		if r.required_for:
+			wanted = {t.strip() for t in r.required_for.split(",")}
+			if "All" in wanted or wanted & types:
+				out.append(r.register_id)
+		elif cint(r.required):
+			out.append(r.register_id)
+	return out
+
+
+def _learned(meter) -> dict:
+	try:
+		data = json.loads(meter.get("display_format") or "{}")
+	except ValueError:
+		return {}
+	return {k: cint(v) for k, v in data.items() if isinstance(v, int | float | str) and 0 <= cint(v) <= 6}
+
+
+def _learn_display(meter: str, values) -> None:
+	"""What this meter's display showed, kept on the Meter: the decimals of each value read or typed with a point. A value without
+	a point says nothing (a reader may leave the decimals off). The latest sighting wins."""
+	if not meter:
+		return
+	seen = {}
+	for v in values:
+		raw = cstr(v.get("raw_value")).strip()
+		if "." in raw and raw.replace(".", "", 1).isdigit():
+			seen[cstr(v.register_id)[:140]] = len(raw.split(".", 1)[1])
+	if not seen:
+		return
+	learned = _learned(frappe._dict(display_format=frappe.db.get_value("Meter", meter, "display_format")))
+	if all(learned.get(k) == d for k, d in seen.items()):
+		return
+	learned.update(seen)
+	frappe.db.set_value("Meter", meter, "display_format", json.dumps(learned, sort_keys=True), update_modified=False)
 
 
 def _expected(row):
@@ -267,8 +333,10 @@ def sync_down(device):
 		   order by r.reading_cycle, r.route, r.route_sequence, r.name""", device.user, as_dict=True)
 	profiles = [frappe.get_doc("Meter Profile", n) for n in frappe.get_all("Meter Profile", filters={"status": "Published"}, pluck="name")]
 	published = {p.name for p in profiles}
+	by_name = {p.name: p for p in profiles}
+	universal = _app_version(device.get("app_version")) >= UNIVERSAL_FROM_APP
 	meters = {m.name: m for m in frappe.get_all("Meter", filters={"name": ["in", list({r.meter for r in rows if r.meter}) or [""]]},
-	                                            fields=["name", "serial_no", "make", "meter_type", "meter_profile"])}
+	                                            fields=["name", "serial_no", "make", "meter_type", "meter_profile", "display_format"])}
 	props = {p.name: p for p in frappe.get_all("Property", filters={"name": ["in", list({r.property for r in rows if r.property}) or [""]]},
 	                                           fields=["name", "property_no", "sector", "block", "latitude", "longitude"])}
 	previous_registers = _previous_registers(rows)
@@ -286,17 +354,22 @@ def sync_down(device):
 	for r in rows:
 		meter, prop = meters.get(r.meter) or frappe._dict(), props.get(r.property) or frappe._dict()
 		registers = previous_registers.get(r.name, {})
+		profile_id = _profile_of(meter, published, universal)
 		assignments.append({
 			"reading": r.name, "cycle": r.reading_cycle, "billing_month": str(r.billing_month)[:7], "society": r.society,
 			"reference_no": r.connection, "consumer_name": r.consumer_name,
 			"address": " ".join(x for x in (prop.get("property_no"), prop.get("block"), prop.get("sector")) if x),
 			"latitude": flt(prop.get("latitude")) or None, "longitude": flt(prop.get("longitude")) or None,
 			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"),
-			"profile_id": _profile_of(meter, published), "digits": cint(r.digits) or engine.DEFAULT_DIGITS, "multiplier": flt(r.multiplier) or 1,
+			"profile_id": profile_id, "digits": cint(r.digits) or engine.DEFAULT_DIGITS, "multiplier": flt(r.multiplier) or 1,
 			"net_metering": bool(cint(r.net_metering)), "status": r.status,
 			"previous": {"present_reading": flt(r.previous_reading), "present_export_reading": flt(r.previous_export_reading)},
 			"previous_registers": registers, "previous_reading_date": str(r.previous_reading_date) if r.previous_reading_date else None,
-			"expected": expected.get(r.name), "route": r.route or None, "sequence": cint(r.route_sequence),
+			"expected": expected.get(r.name),
+			# increment 71: what this account's reading needs, and what this meter's display showed before
+			"required_registers": _required(by_name[profile_id], _types(meter, r)) if profile_id else None,
+			"display_format": _learned(meter),
+			"route": r.route or None, "sequence": cint(r.route_sequence),
 			"note": r.review_note if r.status == "Re-read Requested" else None,
 			"done": {"reading_date": str(r.reading_date), "present_reading": flt(r.present_reading), "exception_code": r.exception_code,
 			         "source": r.source, "txn_id": r.field_reading} if (r.reading_date or r.exception_code) else None,
@@ -428,6 +501,8 @@ def submit_reading(device, reading=None):
 	fr.name = txn
 	fr.insert(ignore_permissions=True)
 	frappe.db.set_value("Meter Reading", r.name, "field_reading", fr.name, update_modified=False)
+	if not p.exception_code:
+		_learn_display(r.meter, values)
 	frappe.get_doc("Reading Cycle", r.reading_cycle).refresh_counts()
 	return out
 

@@ -353,6 +353,67 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		a, b = frappe.get_doc("Phone Reading Session", "txn-typed-conf-02").values
 		self.assertEqual((a.confidence, a.ocr_confidence, b.confidence, b.ocr_confidence), (0.97, 0.97, 0.0, 0.4))
 
+	# ---- increment 71: any meter, no model to choose
+	def new_app(self):
+		frappe.set_user("Guest")
+		try:
+			return field_v1.login(usr=READER, pwd=PWD, device_id="PHONE-NEW", device_name="New phone", app_version="0.3.0")["token"]
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_a_meter_without_a_profile_gets_the_one_for_every_meter_with_what_its_type_needs(self):
+		token = self.new_app()
+		out = self.call(field_v1.sync_down, token=token)
+		by_ref = {a["reference_no"]: a for a in out["assignments"]}
+		self.assertEqual({by_ref[c]["profile_id"] for c in (self.plain, self.solar, self.tou)}, {"UNIVERSAL"})
+		self.assertEqual(by_ref[self.plain]["required_registers"], ["KWH_TOTAL"])
+		self.assertEqual(by_ref[self.solar]["required_registers"], ["KWH_TOTAL", "KWH_EXPORT"])
+		self.assertEqual(by_ref[self.tou]["required_registers"], ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "MDI_KW"])
+		u = {p["id"]: p for p in out["profiles"]}["UNIVERSAL"]
+		total = next(r for r in u["registers"] if r["id"] == "KWH_TOTAL")
+		self.assertEqual((total["decimals"], total["maxDecimals"], total["mapsTo"]), (0, 3, "present_reading"))
+		# a phone with the older app keeps the generic profile of the meter's type, which it understands
+		old = {a["reference_no"]: a["profile_id"] for a in self.call(field_v1.sync_down)["assignments"]}
+		self.assertEqual((old[self.plain], old[self.tou]), ("GENERIC-1P", "GENERIC-3P-TOU"))
+		# ...until it is updated: the new version comes with its next call, no new sign-in
+		updated = {a["reference_no"]: a["profile_id"] for a in self.call(field_v1.sync_down, app_version_header="0.3.0")["assignments"]}
+		self.assertEqual(updated[self.plain], "UNIVERSAL")
+		self.assertEqual(frappe.db.get_value("Reader Phone", {"user": READER, "device_id": "PHONE-1"}, "app_version"), "0.3.0")
+
+	def test_two_decimals_are_taken_and_the_meter_remembers_what_it_showed(self):
+		token = self.new_app()
+		v = [{"register_id": "KWH_TOTAL", "raw_value": "04180.55", "value": 4180.55, "source": "OCR", "confidence": 0.97, "ocr_value": "04180.55"}]
+		out = self.call(field_v1.submit_reading, token=token, reading=self.session(self.plain, "txn-any-meter-001", values=v, profile_id="UNIVERSAL"))
+		self.assertEqual(out["status"], "Valid")
+		self.assertEqual(self.reading(self.plain).present_reading, 4180.55)
+		self.assertEqual(frappe.parse_json(frappe.db.get_value("Meter", "TST-FLD-M1", "display_format")), {"KWH_TOTAL": 2})
+		a = {x["reference_no"]: x for x in self.call(field_v1.sync_down, token=token)["assignments"]}[self.plain]
+		self.assertEqual(a["display_format"], {"KWH_TOTAL": 2})
+		# a value typed without decimals says nothing about the display; one with a point updates it
+		frappe.db.set_value("Meter Reading", self.reading(self.plain).name, "status", "Re-read Requested")
+		self.call(field_v1.submit_reading, token=token, reading=self.session(self.plain, "txn-any-meter-002", profile_id="UNIVERSAL",
+		                                                                values=[{"register_id": "KWH_TOTAL", "raw_value": "4181", "value": 4181, "source": "Manual"}]))
+		self.assertEqual(frappe.parse_json(frappe.db.get_value("Meter", "TST-FLD-M1", "display_format")), {"KWH_TOTAL": 2})
+
+	def test_the_profile_for_every_meter_feeds_export_and_demand_by_identifier(self):
+		token = self.new_app()
+		v = [{"register_id": "KWH_TOTAL", "raw_value": "650.5", "value": 650.5, "source": "Manual"},
+		     {"register_id": "KWH_EXPORT", "raw_value": "20.25", "value": 20.25, "source": "Manual"}]
+		self.call(field_v1.submit_reading, token=token, reading=self.session(self.solar, "txn-any-meter-003", values=v, profile_id="UNIVERSAL"))
+		r = self.reading(self.solar)
+		self.assertEqual((r.present_reading, r.present_export_reading), (650.5, 20.25))
+		self.assertEqual(frappe.parse_json(frappe.db.get_value("Meter", "TST-FLD-N1", "display_format")), {"KWH_EXPORT": 2, "KWH_TOTAL": 1})
+
+	def test_required_for_meter_types_is_checked_and_versions_the_profile(self):
+		p = frappe.get_doc("Meter Profile", "UNIVERSAL")
+		p.registers[1].required_for = "TOU, Bogus"
+		self.assertRaises(frappe.ValidationError, p.save)
+		p.reload()
+		before = p.version
+		p.registers[4].required_for = "Three Phase,TOU"
+		p.save()
+		self.assertEqual((p.version, p.registers[4].required_for), (before + 1, "Three Phase, TOU"))
+
 	def test_nobody_edits_a_field_reading_by_hand(self):
 		meta = frappe.get_meta("Phone Reading Session")
 		self.assertFalse([p.role for p in meta.permissions if p.write or p.create or p.delete])

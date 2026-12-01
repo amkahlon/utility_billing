@@ -22,8 +22,15 @@ class MeterProfile(Document):
 			if r.register_id in seen:
 				frappe.throw(_("Register ID {0} is used twice.").format(r.register_id))
 			seen.add(r.register_id)
-			if not 1 <= cint(r.integer_digits) <= 12 or not 0 <= cint(r.decimals) <= 6:
+			if not 1 <= cint(r.integer_digits) <= 12 or not 0 <= cint(r.decimals) <= 6 or not 0 <= cint(r.max_decimals) <= 6:
 				frappe.throw(_("Row {0}: digits must be 1 to 12 and decimals 0 to 6.").format(r.idx))
+			if r.required_for:
+				types = [t.strip() for t in r.required_for.split(",") if t.strip()]
+				known = set(frappe.get_meta("Meter").get_field("meter_type").options.split("\n"))
+				wrong = [t for t in types if t != "All" and t not in known]
+				if wrong:
+					frappe.throw(_("Row {0}: {1} isn't a meter type. Use All, or: {2}.").format(r.idx, ", ".join(wrong), ", ".join(sorted(known))))
+				r.required_for = ", ".join(types)
 			if r.maps_to:
 				if r.maps_to in feeds:
 					frappe.throw(_("Two registers feed {0}; only one can.").format(r.maps_to))
@@ -46,6 +53,6 @@ class MeterProfile(Document):
 		if before.status != "Published":
 			return
 		rows = lambda d: [[r.get(k) for k in ("register_id", "label", "label_ur", "obis", "display_ids", "unit", "kind", "direction", "tou_band",  # noqa: E731
-		                                     "integer_digits", "decimals", "required", "maps_to")] for d_ in [d] for r in d_.registers]
+		                                     "integer_digits", "decimals", "max_decimals", "required", "required_for", "maps_to")] for d_ in [d] for r in d_.registers]
 		if any(before.get(k) != self.get(k) for k in CONTENT) or rows(before) != rows(self):
 			self.version = cint(before.version) + 1

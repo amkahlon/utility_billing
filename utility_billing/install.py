@@ -328,7 +328,24 @@ def _reg(register_id, label, label_ur, obis, digits, decimals, feeds=None, requi
 	        "integer_digits": digits, "decimals": decimals, "required": required, "maps_to": feeds, **more}
 
 
+# Increment 71: the profile for every meter that has none of its own. Registers are found by what the display shows beside the
+# value (OBIS code or label), never by a model; limits are wide (the meter's dial digits come from its record, decimals up to 3);
+# which registers a reading needs comes from the meter's type. Phones learn each meter's decimals from its own readings.
+UNIVERSAL = "UNIVERSAL"
 METER_PROFILES = [
+	{"profile_id": UNIVERSAL, "manufacturer": "Any", "model": "Any meter: registers found by what the display shows", "category": "Multifunction",
+	 "cycling": 1, "extra": '{"relations": [{"type": "SUM", "total": "KWH_TOTAL", "parts": ["KWH_PEAK", "KWH_OFFPEAK"], "tolerance": 1.0}]}',
+	 "registers": [
+		_reg("KWH_TOTAL", "kWh (total / import)", "کل / درآمد یونٹ", "1.8.0", 8, 0, "Present Reading", direction="Import", display_ids="IMP, kWh",
+		     max_decimals=3, required_for="All"),
+		_reg("KWH_PEAK", "Peak kWh", "پیک یونٹ", "1.8.1", 8, 0, direction="Import", tou_band="PEAK", display_ids="T1", max_decimals=3, required_for="TOU"),
+		_reg("KWH_OFFPEAK", "Off-peak kWh", "آف پیک یونٹ", "1.8.2", 8, 0, direction="Import", tou_band="OFFPEAK", display_ids="T2", max_decimals=3,
+		     required_for="TOU"),
+		_reg("KWH_EXPORT", "Export kWh", "برآمد یونٹ", "2.8.0", 8, 0, "Export Reading", direction="Export", display_ids="EXP", max_decimals=3,
+		     required_for="Net Metering"),
+		_reg("KVARH_TOTAL", "kVArh", "kVArh", "3.8.0", 8, 0, required=0, unit="kVArh", display_ids="kVArh", max_decimals=3),
+		_reg("MDI_KW", "MDI (kW)", "ایم ڈی آئی", "1.6.0", 4, 0, "Maximum Demand (kW)", unit="kW", kind="Demand", display_ids="MD, kW", max_decimals=3,
+		     required_for="TOU")]},
 	{"profile_id": "GENERIC-1P", "manufacturer": "Generic", "model": "Single-phase static meter, one kWh register", "category": "Single Phase",
 	 "registers": [_reg("KWH_TOTAL", "Total kWh", "کل یونٹ", "1.8.0", 5, 1, "Present Reading", direction="Import")]},
 	{"profile_id": "GENERIC-3P-TOU", "manufacturer": "Generic", "model": "Three-phase LT TOU meter with OBIS identifiers", "category": "LT TOU", "cycling": 1,

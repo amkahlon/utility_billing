@@ -28,6 +28,7 @@
   "cb_reg",
   "registers",
   "meter_profile",
+  "display_format",
   "seal_no",
   "start_reading",
   "migration_batch"
@@ -189,12 +190,19 @@
    "label": "Meter Profile",
    "options": "Meter Profile",
    "description": "How this model shows its registers, for the meter readers' app. Empty: the generic profile of the meter's type."
+  },
+  {
+   "fieldname": "display_format",
+   "fieldtype": "Small Text",
+   "label": "Display Learned from Readings",
+   "read_only": 1,
+   "description": "Decimals this meter showed in its phone readings, per register. Set by the system; the phone uses it to put back a decimal point the camera missed."
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-30 15:00:00.000000",
+ "modified": "2026-12-02 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter",
