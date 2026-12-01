@@ -107,13 +107,13 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		self.assertRaises(frappe.AuthenticationError, self.sign_in, user="nobody@example.com")
 		self.assertRaises(frappe.PermissionError, self.sign_in, user=CLERK)
 		self.assertRaises(frappe.AuthenticationError, self.call, field_v1.sync_down, token="not-a-token")
-		device = frappe.get_doc("Field Device", {"user": READER, "device_id": "PHONE-1"})
+		device = frappe.get_doc("Reader Phone", {"user": READER, "device_id": "PHONE-1"})
 		self.assertEqual(device.status, "Active")
 		self.assertNotIn(self.token, frappe.as_json(device.as_dict()))  # only the token's hash is kept
 
 	def test_a_blocked_phone_is_cut_off_and_can_not_sign_in_again(self):
 		self.call(field_v1.sync_down)
-		frappe.db.set_value("Field Device", {"user": READER, "device_id": "PHONE-1"}, "status", "Revoked")
+		frappe.db.set_value("Reader Phone", {"user": READER, "device_id": "PHONE-1"}, "status", "Revoked")
 		self.assertRaises(frappe.AuthenticationError, self.call, field_v1.sync_down)
 		self.assertRaises(frappe.PermissionError, self.sign_in)
 		self.assertTrue(self.sign_in(device="PHONE-2"))  # the reader's other phone is not affected
@@ -152,7 +152,7 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		old.save()
 		frappe.db.set_value("Meter Reading", old.name, {"units": 300, "status": "Valid", "consumption_type": "Actual"})
 		old_tou = frappe.get_doc("Meter Reading", {"reading_cycle": cycle, "connection": self.tou})
-		frappe.get_doc({"doctype": "Field Reading", "meter_reading": old_tou.name, "connection": self.tou, "meter": "TST-FLD-T1", "result": "Applied",
+		frappe.get_doc({"doctype": "Phone Reading Session", "meter_reading": old_tou.name, "connection": self.tou, "meter": "TST-FLD-T1", "result": "Applied",
 		                "reader": READER, "captured_at": add_days(prev, 5), "values": [{"register_id": "KWH_PEAK", "value": 3200, "source": "Manual"}]}
 		               ).insert(ignore_permissions=True, set_name="ffffffff-aaaa-4bbb-8ccc-000000000001")
 		frappe.db.set_value("Reading Cycle", cycle, "status", "Closed")
@@ -187,10 +187,10 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		r = self.reading(self.plain)
 		self.assertEqual((r.present_reading, r.source, r.field_reading, r.owner != READER), (3905.0, "Mobile", s["txn_id"], True))
 		self.assertEqual(self.call(field_v1.submit_reading, reading=frappe.as_json(s)), out)  # the retry: same answer
-		self.assertEqual(frappe.db.count("Field Reading", {"meter_reading": r.name}), 1)
-		fr = frappe.get_doc("Field Reading", s["txn_id"])
+		self.assertEqual(frappe.db.count("Phone Reading Session", {"meter_reading": r.name}), 1)
+		fr = frappe.get_doc("Phone Reading Session", s["txn_id"])
 		self.assertEqual((fr.reader, fr.values[0].source, fr.values[0].confidence, fr.values[0].raw_value), (READER, "OCR", 0.97, "03905.0"))
-		self.assertEqual((fr.connection, fr.meter, fr.device, fr.result), (self.plain, "TST-FLD-M1", frappe.db.get_value("Field Device", {"user": READER}), "Applied"))
+		self.assertEqual((fr.connection, fr.meter, fr.device, fr.result), (self.plain, "TST-FLD-M1", frappe.db.get_value("Reader Phone", {"user": READER}), "Applied"))
 		self.assertLess(fr.distance_m, 30)
 		changed = {**s, "values": [{**s["values"][0], "value": 3999}]}
 		self.assertRaises(field_v1.Conflict, self.call, field_v1.submit_reading, reading=frappe.as_json(changed))  # the ID can't carry another reading
@@ -198,7 +198,7 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 	def test_a_typed_correction_keeps_what_the_camera_read(self):
 		v = [{"register_id": "KWH_TOTAL", "raw_value": "3905", "value": 3905, "source": "Manual", "ocr_value": "3985", "confidence": 0.62}]
 		self.call(field_v1.submit_reading, reading=self.session(self.plain, "11111111-aaaa-4bbb-8ccc-000000000001", values=v))
-		row = frappe.get_doc("Field Reading", "11111111-aaaa-4bbb-8ccc-000000000001").values[0]
+		row = frappe.get_doc("Phone Reading Session", "11111111-aaaa-4bbb-8ccc-000000000001").values[0]
 		self.assertEqual((row.source, row.ocr_value, row.value), ("Manual", "3985", 3905.0))
 
 	def test_export_and_demand_go_to_their_own_fields_by_the_profile(self):
@@ -211,7 +211,7 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		self.call(field_v1.submit_reading, reading=self.session(self.tou, "33333333-aaaa-4bbb-8ccc-000000000003", values=v, profile_id="GENERIC-3P-TOU"))
 		r = self.reading(self.tou)
 		self.assertEqual((r.present_reading, r.mdi_kw, r.units), (12890.0, 19.2, 440.0))
-		self.assertEqual(len(frappe.get_doc("Field Reading", "33333333-aaaa-4bbb-8ccc-000000000003").values), 4)  # peak and off-peak kept as evidence
+		self.assertEqual(len(frappe.get_doc("Phone Reading Session", "33333333-aaaa-4bbb-8ccc-000000000003").values), 4)  # peak and off-peak kept as evidence
 
 	def test_a_meter_that_could_not_be_read_is_reported_with_its_reason(self):
 		s = self.session(self.plain, "44444444-aaaa-4bbb-8ccc-000000000004", values=[], exception_code="Locked", remarks="Gate locked, nobody home")
@@ -242,7 +242,7 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		self.call(field_v1.submit_reading, reading=self.session(self.plain, "88888888-aaaa-4bbb-8ccc-000000000001"))
 		v = [{"register_id": "KWH_TOTAL", "value": 3910, "source": "Manual"}]
 		self.call(field_v1.submit_reading, reading=self.session(self.plain, "88888888-aaaa-4bbb-8ccc-000000000002", values=v))
-		self.assertEqual(frappe.db.get_value("Field Reading", "88888888-aaaa-4bbb-8ccc-000000000001", "result"), "Superseded")
+		self.assertEqual(frappe.db.get_value("Phone Reading Session", "88888888-aaaa-4bbb-8ccc-000000000001", "result"), "Superseded")
 		self.assertEqual((self.reading(self.plain).present_reading, self.reading(self.plain).field_reading), (3910.0, "88888888-aaaa-4bbb-8ccc-000000000002"))
 
 	def test_a_wrong_phone_clock_is_not_believed(self):
@@ -263,11 +263,28 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		out = self.call(field_v1.upload_photo, txn_id=txn, kind="Display", sha256=digest, content_b64=b64)
 		self.assertEqual((out["sha256"], out["duplicate"]), (digest, False))
 		self.assertTrue(self.call(field_v1.upload_photo, txn_id=txn, kind="Display", sha256=digest, content_b64=b64)["duplicate"])
-		self.assertEqual(len(frappe.get_doc("Field Reading", txn).photos), 1)
+		self.assertEqual(len(frappe.get_doc("Phone Reading Session", txn).photos), 1)
 		self.assertEqual(self.reading(self.plain).photo, out["file_url"])
 		other = self.sign_in(user=OTHER_READER, device="PHONE-9")
 		self.assertRaises(frappe.PermissionError, self.call, field_v1.upload_photo, token=other, txn_id=txn, content_b64=b64)
 
+	def test_the_screens_read_plainly(self):
+		"""Increment 68: a session shows the phone by its name, a profile's display type is in words (the phone still gets the code),
+		and a session shows its photographs."""
+		self.assertEqual(frappe.get_meta("Reader Phone").show_title_field_in_link, 1)
+		self.assertEqual(frappe.get_meta("Reader Phone").title_field, "device_name")
+		self.assertTrue(frappe.get_meta("Phone Reading Session").get_field("photos_preview"))
+		options = frappe.get_meta("Meter Profile").get_field("display_technology").options.split("\n")
+		self.assertEqual(options, ["LCD seven-segment", "LED seven-segment", "LCD dot matrix", "Mechanical dial"])
+		profiles = {p["id"]: p for p in self.call(field_v1.sync_down)["profiles"]}
+		self.assertEqual(profiles["GENERIC-1P"]["display"]["technology"], "LCD_7SEG")
+		p = frappe.get_doc("Meter Profile", "GENERIC-1P")
+		p.display_technology = "Mechanical dial"
+		p.save()
+		self.assertEqual(field_v1.profile_view(p)["display"]["technology"], "MECHANICAL")
+		for old in ("Field Reading", "Field Device", "Field App Settings", "Field Reading Value", "Field Reading Photo"):
+			self.assertFalse(frappe.db.exists("DocType", old), old)
+
 	def test_nobody_edits_a_field_reading_by_hand(self):
-		meta = frappe.get_meta("Field Reading")
+		meta = frappe.get_meta("Phone Reading Session")
 		self.assertFalse([p.role for p in meta.permissions if p.write or p.create or p.delete])

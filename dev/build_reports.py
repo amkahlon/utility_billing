@@ -119,8 +119,8 @@ GROUPS = [
 	               ("DocType", "Security Deposit")]),
 	("Meter Readings", [("Page", "ub-readings", "Reading Dashboard"), ("Page", "ub-reading-entry", "Reading Entry"), ("Page", "ub-review", "Reading Review"), ("DocType", "Reading Cycle"), ("DocType", "Check Meter Reading"), ("DocType", "Meter Reading"), ("DocType", "Reading Route"),
 	                    # the meter readers' phone app (increment 65): each phone session's evidence, the phones, the app's rules
-	                    ("DocType", "Field Reading", "Phone Reading Sessions"), ("DocType", "Field Device", "Readers' Phones"),
-	                    ("DocType", "Field App Settings", "Phone App Settings")]),
+	                    ("DocType", "Phone Reading Session", "Phone Reading Sessions"), ("DocType", "Reader Phone", "Reader Phones"),
+	                    ("DocType", "Phone App Settings")]),
 	# Bill Designer and templates (increment 27); the monthly solar rebate pool (increment 28)
 	("Billing", [("DocType", "Bill Run"), ("DocType", "Utility Bill"), ("Page", "ub-bill-designer", "Bill Designer"), ("DocType", "Bill Template"),
 	             ("DocType", "Solar Rebate Pool"), ("DocType", "Combined Bill"), ("DocType", "Tariff Adjustment"),

@@ -2,7 +2,7 @@
 """Field API, version 1: what the meter readers' phone app talks to. Path: /api/method/utility_billing.api.field_v1.<method>.
 
 A reader signs in once with `login` (user ID, password and the phone's ID) and gets a token for that phone; every other call
-sends it in the X-Field-Token header. A phone is a Field Device record: set it to Revoked and it is cut off at once.
+sends it in the X-Field-Token header. A phone is a Reader Phone record: set it to Revoked and it is cut off at once.
 
 The app works offline, so the API is built for retries: `sync_down` gives everything a route needs in one call (assignments,
 previous readings, meter profiles, not-read reasons, policy); `submit_reading` takes one reading session under the phone's own
@@ -10,7 +10,7 @@ transaction ID and answers the same way however often it is sent; `upload_photo`
 
 A reading goes to the reader's Meter Reading of the open cycle through the same checks as any other reading (source Mobile),
 and the whole session (every register as displayed, OCR confidence, corrections, location, photographs) is kept beside it as a
-Field Reading, which nobody can edit. Values arrive as displayed: the multiplier is applied here, once, by the reading rules.
+Phone Reading Session, which nobody can edit. Values arrive as displayed: the multiplier is applied here, once, by the reading rules.
 
 Changes stay backward compatible within v1; a breaking change gets field_v2 beside it."""
 
@@ -36,6 +36,8 @@ ROLE = "Meter Reader"
 FEEDS = {"Present Reading": "present_reading", "Export Reading": "present_export_reading", "Maximum Demand (kW)": "mdi_kw"}
 CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT TOU": "LT_TOU", "Bidirectional": "BIDIRECTIONAL",
               "Multifunction": "MULTIFUNCTION"}
+# Meter Profile.display_technology, as office staff read it -> the code the phone's recognition engine reads
+DISPLAY_CODES = {"LCD seven-segment": "LCD_7SEG", "LED seven-segment": "LED_7SEG", "LCD dot matrix": "LCD_DOT_MATRIX", "Mechanical dial": "MECHANICAL"}
 DEFAULT_PROFILE = {"Net Metering": "GENERIC-NET", "TOU": "GENERIC-3P-TOU"}  # by Meter.meter_type, for a meter with no profile of its own
 FALLBACK_PROFILE = "GENERIC-1P"
 PHOTO_KINDS = ("Display", "Meter", "Serial", "Abnormal", "Other")
@@ -54,7 +56,7 @@ class RateLimited(frappe.ValidationError):
 
 # ---------------------------------------------------------------- policy
 def policy() -> dict:
-	s = frappe.get_cached_doc("Field App Settings")
+	s = frappe.get_cached_doc("Phone App Settings")
 	return {"photo_for_manual": bool(cint(s.photo_for_manual)), "photo_for_abnormal": bool(cint(s.photo_for_abnormal)),
 	        "gps_tolerance_m": cint(s.gps_tolerance_m) or 150, "offline_days": cint(s.offline_days) or 7}
 
@@ -65,8 +67,8 @@ def _hash(token: str) -> str:
 
 
 def _device(token):
-	"""The active Field Device of this token, or an AuthenticationError (the app then asks the reader to sign in again)."""
-	d = token and frappe.db.get_value("Field Device", {"token_hash": _hash(cstr(token))},
+	"""The active Reader Phone of this token, or an AuthenticationError (the app then asks the reader to sign in again)."""
+	d = token and frappe.db.get_value("Reader Phone", {"token_hash": _hash(cstr(token))},
 	                                  ["name", "user", "status", "expires_on", "last_seen", "device_id"], as_dict=True)
 	if not d or d.status != "Active":
 		raise frappe.AuthenticationError(_("Sign in again."))
@@ -99,7 +101,7 @@ def endpoint(fn):
 			raise RateLimited(_("Too many calls from this phone; it will try again shortly."))
 		frappe.set_user(device.user)
 		if not device.last_seen or get_datetime(device.last_seen) < now_datetime() - timedelta(minutes=5):
-			frappe.db.set_value("Field Device", device.name, "last_seen", now_datetime(), update_modified=False)
+			frappe.db.set_value("Reader Phone", device.name, "last_seen", now_datetime(), update_modified=False)
 		return fn(device, **kwargs)
 
 	return frappe.whitelist(allow_guest=True, methods=["POST"])(guarded)
@@ -123,24 +125,24 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 	tracker.add_success_attempt()
 	if not cint(frappe.db.get_value("User", user, "enabled")) or ROLE not in frappe.get_roles(user):
 		raise frappe.PermissionError(_("This user isn't a meter reader."))
-	existing = frappe.db.get_value("Field Device", {"user": user, "device_id": device_id}, ["name", "status"], as_dict=True)
+	existing = frappe.db.get_value("Reader Phone", {"user": user, "device_id": device_id}, ["name", "status"], as_dict=True)
 	if existing and existing.status == "Revoked":
 		raise frappe.PermissionError(_("This phone has been blocked. Ask your supervisor."))
 	token = frappe.generate_hash(length=48)
-	days = cint(frappe.get_cached_doc("Field App Settings").token_days) or 30
+	days = cint(frappe.get_cached_doc("Phone App Settings").token_days) or 30
 	values = {"device_name": cstr(device_name)[:140] or None, "app_version": cstr(app_version)[:40] or None, "status": "Active",
 	          "token_hash": _hash(token), "last_seen": now_datetime(), "expires_on": add_days(now_datetime(), days)}
 	if existing:
-		frappe.db.set_value("Field Device", existing.name, values)
+		frappe.db.set_value("Reader Phone", existing.name, values)
 	else:
-		frappe.get_doc({"doctype": "Field Device", "user": user, "device_id": device_id, **values}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Reader Phone", "user": user, "device_id": device_id, **values}).insert(ignore_permissions=True)
 	return {"token": token, "user": user, "full_name": frappe.db.get_value("User", user, "full_name"), "expires_on": str(values["expires_on"]),
 	        "server_time": str(now_datetime()), "api_version": VERSION, "policy": policy()}
 
 
 @endpoint
 def logout(device):
-	frappe.db.set_value("Field Device", device.name, {"status": "Signed Out", "token_hash": None})
+	frappe.db.set_value("Reader Phone", device.name, {"status": "Signed Out", "token_hash": None})
 	return {"signed_out": True}
 
 
@@ -151,7 +153,7 @@ def profile_view(p) -> dict:
 	return {
 		"id": p.name, "version": cint(p.version) or 1, "manufacturer": p.manufacturer, "model": p.model,
 		"category": CATEGORIES.get(p.category, "SINGLE_PHASE"),
-		"display": {"technology": p.display_technology or "LCD_7SEG", "cycling": bool(cint(p.cycling))},
+		"display": {"technology": DISPLAY_CODES.get(p.display_technology, p.display_technology or "LCD_7SEG"), "cycling": bool(cint(p.cycling))},
 		"registers": [{
 			"id": r.register_id, "label": r.label, "labelUr": r.label_ur or "", "obis": r.obis or None,
 			"displayIds": [x.strip() for x in cstr(r.display_ids).split(",") if x.strip()], "unit": r.unit,
@@ -194,7 +196,7 @@ def _previous_registers(rows) -> dict:
 	if not rows:
 		return {}
 	sessions = frappe.db.sql(
-		"""select name, connection, meter, meter_reading from `tabField Reading`
+		"""select name, connection, meter, meter_reading from `tabPhone Reading Session`
 		   where result = 'Applied' and connection in %s order by captured_at desc""", ([r.connection for r in rows],), as_dict=True)
 	by_meter = {}
 	for s in sessions:  # newest first
@@ -207,8 +209,8 @@ def _previous_registers(rows) -> dict:
 	if not last:
 		return {}
 	values = {}
-	for v in frappe.db.sql("""select parent, register_id, value from `tabField Reading Value`
-	                          where parenttype = 'Field Reading' and parent in %s""", (list(set(last.values())),), as_dict=True):
+	for v in frappe.db.sql("""select parent, register_id, value from `tabPhone Reading Value`
+	                          where parenttype = 'Phone Reading Session' and parent in %s""", (list(set(last.values())),), as_dict=True):
 		values.setdefault(v.parent, {})[v.register_id] = flt(v.value)
 	return {reading: values.get(session, {}) for reading, session in last.items()}
 
@@ -308,7 +310,7 @@ def submit_reading(device, reading=None):
 	if not TXN.fullmatch(txn):
 		frappe.throw(_("The reading has no valid transaction ID."))
 	request_hash = _request_hash(p)
-	earlier = frappe.db.get_value("Field Reading", txn, ["request_hash", "response", "reader"], as_dict=True)
+	earlier = frappe.db.get_value("Phone Reading Session", txn, ["request_hash", "response", "reader"], as_dict=True)
 	if earlier:
 		if earlier.reader != device.user or earlier.request_hash != request_hash:
 			raise Conflict(_("Transaction {0} was already used for a different reading.").format(txn))
@@ -353,10 +355,10 @@ def submit_reading(device, reading=None):
 	prop = frappe.db.get_value("Property", r.property, ["latitude", "longitude"], as_dict=True) or frappe._dict()
 	out = {"txn_id": txn, "reading": r.name, "status": r.status, "units": flt(r.units), "checks": r.checks or None,
 	       "reading_date": str(r.reading_date), "clock_note": clock_note}
-	for old in frappe.get_all("Field Reading", filters={"meter_reading": r.name, "result": "Applied"}, pluck="name"):
-		frappe.db.set_value("Field Reading", old, "result", "Superseded", update_modified=False)  # kept as history, never deleted
+	for old in frappe.get_all("Phone Reading Session", filters={"meter_reading": r.name, "result": "Applied"}, pluck="name"):
+		frappe.db.set_value("Phone Reading Session", old, "result", "Superseded", update_modified=False)  # kept as history, never deleted
 	fr = frappe.get_doc({
-		"doctype": "Field Reading", "meter_reading": r.name, "connection": r.connection, "society": r.society, "meter": r.meter,
+		"doctype": "Phone Reading Session", "meter_reading": r.name, "connection": r.connection, "society": r.society, "meter": r.meter,
 		"reader": device.user, "device": device.name, "result": "Applied", "reading_status": r.status, "captured_at": p.captured_at and taken,
 		"received_at": now_datetime(), "clock_note": clock_note, "app_version": cstr(p.app_version)[:40] or None,
 		"meter_profile": cstr(p.profile_id)[:140] or None, "profile_version": cint(p.profile_version),
@@ -386,9 +388,9 @@ def submit_reading(device, reading=None):
 def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=None, taken_at=None, content_b64=None):
 	"""One photograph of a reading session already submitted: multipart field `file` (JPEG or PNG). A photo already held
 	(same SHA-256) is acknowledged, not stored twice. The display photo also becomes the reading's photo, shown on the bill."""
-	if not txn_id or not frappe.db.exists("Field Reading", txn_id):
+	if not txn_id or not frappe.db.exists("Phone Reading Session", txn_id):
 		raise frappe.DoesNotExistError(_("Send the reading before its photographs."))
-	fr = frappe.get_doc("Field Reading", txn_id)
+	fr = frappe.get_doc("Phone Reading Session", txn_id)
 	if fr.reader != device.user:
 		raise frappe.PermissionError(_("This reading belongs to another reader."))
 	upload = frappe.request.files.get("file") if getattr(frappe.local, "request", None) is not None and frappe.request.files else None
@@ -406,7 +408,7 @@ def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=N
 	if held:
 		return {"txn_id": fr.name, "sha256": digest, "file_url": held.photo, "duplicate": True}
 	file = frappe.get_doc({"doctype": "File", "file_name": f"{fr.name}-{kind.lower()}-{digest[:8]}.{'png' if png else 'jpg'}",
-	                       "attached_to_doctype": "Field Reading", "attached_to_name": fr.name, "is_private": 1, "content": content})
+	                       "attached_to_doctype": "Phone Reading Session", "attached_to_name": fr.name, "is_private": 1, "content": content})
 	try:
 		file.insert(ignore_permissions=True)
 	except frappe.ValidationError:

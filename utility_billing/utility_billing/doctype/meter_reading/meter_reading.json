@@ -405,8 +405,8 @@
   {
    "fieldname": "field_reading",
    "fieldtype": "Link",
-   "label": "Field Reading",
-   "options": "Field Reading",
+   "label": "Phone Reading Session",
+   "options": "Phone Reading Session",
    "read_only": 1,
    "description": "The reading session from the meter reader's phone: every register, the photographs and the location."
   }
@@ -414,7 +414,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-30 15:00:00.000000",
+ "modified": "2026-12-01 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter Reading",

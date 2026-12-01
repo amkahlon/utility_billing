@@ -63,10 +63,10 @@
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-11-30 15:00:00.000000",
+ "modified": "2026-12-01 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
- "name": "Field App Settings",
+ "name": "Phone App Settings",
  "owner": "Administrator",
  "permissions": [
   {

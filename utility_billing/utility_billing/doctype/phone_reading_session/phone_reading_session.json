@@ -35,6 +35,7 @@
   "gps_accuracy_m",
   "distance_m",
   "sb_photos",
+  "photos_preview",
   "photos",
   "sb_audit",
   "confirmations",
@@ -88,7 +89,7 @@
    "fieldname": "device",
    "fieldtype": "Link",
    "label": "Device",
-   "options": "Field Device",
+   "options": "Reader Phone",
    "read_only": 1
   },
   {
@@ -191,7 +192,7 @@
    "fieldname": "values",
    "fieldtype": "Table",
    "label": "Values",
-   "options": "Field Reading Value",
+   "options": "Phone Reading Value",
    "read_only": 1
   },
   {
@@ -237,10 +238,11 @@
    "label": "Photographs"
   },
   {
+   "description": "Each photograph's SHA-256, as the phone sent it: the evidence that the file is the one taken at the meter.",
    "fieldname": "photos",
    "fieldtype": "Table",
-   "label": "Photos",
-   "options": "Field Reading Photo",
+   "label": "Photograph Details",
+   "options": "Phone Reading Photo",
    "read_only": 1
   },
   {
@@ -274,14 +276,19 @@
    "hidden": 1,
    "label": "Response",
    "read_only": 1
+  },
+  {
+   "fieldname": "photos_preview",
+   "fieldtype": "HTML",
+   "label": "Photographs"
   }
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-11-30 15:00:00.000000",
+ "modified": "2026-12-01 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
- "name": "Field Reading",
+ "name": "Phone Reading Session",
  "naming_rule": "Set by user",
  "owner": "Administrator",
  "permissions": [
