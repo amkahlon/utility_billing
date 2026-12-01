@@ -189,7 +189,7 @@
    "fieldtype": "Link",
    "label": "Meter Profile",
    "options": "Meter Profile",
-   "description": "How this model shows its registers, for the meter readers' app. Empty: the generic profile of the meter's type."
+   "description": "How this model shows its registers, for the meter readers' app. Empty (usual): the profile for every meter, fitted to this meter by its type and its own readings. Set one only for a model the phones read badly."
   },
   {
    "fieldname": "display_format",
@@ -202,7 +202,7 @@
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 10:00:00.000000",
+ "modified": "2026-12-02 11:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter",
