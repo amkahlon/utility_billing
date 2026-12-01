@@ -224,7 +224,44 @@ def aging_for(society, as_of, category=None, block=None, rows=None, detail=False
 	               where society = %(s)s and posting_date <= %(a)s and entry_type in ('Surcharge', 'Fee', 'Debit Note')
 	                 and amount > 0 and ifnull(reversed_by, '') = '' and ifnull(reverses, '') = ''""", {"s": society, "a": as_of}):
 		comps[e.connection].append((e.posting_date, e.amount))
+	for conn, charges in legacy_charges(society, [r.connection for r in rows]).items():
+		comps[conn].extend(charges)
 	return [(r, allocate_age(comps.get(r.connection, []), r.balance, as_of, detail)) for r in rows]
+
+
+LEGACY_DUE_DAY = 20  # Claude's assumption (2026-11-30), to confirm: the previous system's bills fell due on the 20th of their month
+
+
+def legacy_due_date(billing_month):
+	"""When a bill of the previous system fell due: its records carry no due date (see LEGACY_DUE_DAY)."""
+	return add_days(month_start(billing_month), LEGACY_DUE_DAY - 1)
+
+
+def legacy_charges(society, connections=None) -> dict:
+	"""{connection: [(date, amount)]}: what the previous system charged each month before the society's first bill here (each month's
+	bill by its due date, its surcharge from the day after), so the debt brought over at go-live is aged from those bills instead of
+	taking the age of the first new bill (user, 2026-11-30: "Yes, age from old bills"; increment 67). Found in the month rehearsal:
+	without it no migrated defaulter could get a reminder before 23 Dec or a disconnection order before February.
+	`connections`: only these accounts (the ones owing money); on 21,446 accounts reading every old bill took 10 s."""
+	if connections is not None and not connections:
+		return {}
+	# the first posted run's month: the same answer as the bills', but the bills table is wide (6 s on 64,000 bills, a few ms on the runs)
+	first = sql("select min(billing_month) m from `tabBill Run` where society = %(s)s and docstatus = 1", {"s": society})[0].m
+	cond = " and connection in %(c)s" if connections is not None else ""
+	rows = frappe.db.sql(f"""select connection, billing_month, current_amount, surcharge from `tabLegacy Bill`
+	                         where society = %(s)s and billing_month < %(f)s{cond}""",
+	                     {"s": society, "f": first or "9999-12-31", "c": tuple(connections or ())})
+	due_of, out = {}, defaultdict(list)
+	for conn, month, amount, surcharge in rows:
+		if month not in due_of:  # a dozen months, not one date sum per bill
+			due = legacy_due_date(month)
+			due_of[month] = (due, add_days(due, 1))
+		due, day_after = due_of[month]
+		if flt(amount) > 0:
+			out[conn].append((due, flt(amount)))
+		if flt(surcharge) > 0:
+			out[conn].append((day_after, flt(surcharge)))
+	return out
 
 
 def monthly_series(society, months):
@@ -860,6 +897,7 @@ def arrears_ageing(f):
 	                   [money(l, k) for l, k in labels] + [money("Total Owed", "total"), money("Held by Court Order", "held"),
 	                                                        money("Total Receivable", "receivable")], "data": data, "chart": chart,
 	        "message": _("Age = days past the bill's due date (surcharge and fees from the day they were charged). Payments are taken to clear the oldest charges first, so what is still owed is aged from the newest charges.")
+	        + " " + _("Debt brought over at go-live is aged from the previous system's bills (taken as due on the 20th of their month); anything older than those bills counts as over 180 days.")
 	        + " " + _("Held by court order: set aside by a court, part of the receivable but not payable until released, so not aged. Total Receivable = Total Owed + Held.")}
 
 

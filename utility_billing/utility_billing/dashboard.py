@@ -145,7 +145,9 @@ AGE_BANDS = ("Not yet due", "0-30 days", "31-60 days", "61-90 days", "91-180 day
 
 def ageing_of(fig) -> dict:
 	"""What consumers owe by how long it has been due: a band for bills not due yet, the report's five bands, and the part brought
-	over at go-live whose age the old system didn't give (the Arrears Ageing report counts both of these as 0-30 days)."""
+	over at go-live that is older than the previous system's bills on file, so its age isn't known (the Arrears Ageing report counts
+	bills not yet due as 0-30 days and that part as over 180 days). Debt brought over at go-live is otherwise aged from the previous
+	system's bills (increment 67)."""
 	amounts, accounts = dict.fromkeys(AGE_BANDS, 0.0), {b: set() for b in AGE_BANDS}
 	for acc, parts in fig.aged:
 		for age, amount, opening in parts:
@@ -437,7 +439,7 @@ def cards_of(society, month, series, as_of, fig=None, today=None):
 
 # ---------------------------------------------------------------- the society's figures, kept for a while
 CACHE_SECONDS = 6 * 3600
-FIGURES_VERSION = 2  # raise when the figures' shape changes
+FIGURES_VERSION = 3  # raise when the figures' shape or meaning changes (3: migrated debt aged from the old bills, increment 67)
 # A change to any of these makes the kept figures stale (a posting, a payment, a reading, a DISCO bill ...). Other changes (an
 # approval waiting, a failed message) show at the next Refresh, or the next day (the key carries the date).
 WATCHED = (("Customer Ledger Entry", "creation"), ("Utility Bill", "modified"), ("Bill Run", "modified"), ("Reading Cycle", "modified"),

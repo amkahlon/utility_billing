@@ -27,6 +27,11 @@ class UnitTestMISRules(UnitTestCase):
 		self.assertEqual(mis.allocate_age([("2026-09-01", 500)], 800, "2026-12-01"), [(91, 500.0), (91, 300.0)])
 		self.assertEqual(mis.allocate_age([], 100, "2026-12-01"), [(0, 100.0)])
 
+	def test_a_previous_system_bill_fell_due_on_the_20th(self):
+		# increment 67: the old records carry no due date (Claude's assumption, to confirm)
+		self.assertEqual(str(mis.legacy_due_date("2026-07-01")), "2026-07-20")
+		self.assertEqual(str(mis.legacy_due_date("2026-02-14")), "2026-02-20")
+
 	def test_nothing_owed_nothing_aged(self):
 		self.assertEqual(mis.allocate_age([("2026-10-15", 100)], 0, "2026-12-01"), [])
 		self.assertEqual(mis.allocate_age([("2026-10-15", 100)], -50, "2026-12-01"), [])

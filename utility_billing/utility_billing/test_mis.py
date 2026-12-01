@@ -268,6 +268,31 @@ class IntegrationTestMIS(BillingCase):
 		self.assertEqual((early[0]["owed"], early[0]["overdue"], early[0]["oldest"]), (23364, 1104, 26))
 		self.assertEqual(self.rows("arrears_ageing", as_of="2026-12-20", consumer_category="No Such Category"), [])
 
+	# ----- increment 67 (user, 2026-11-30: "Yes, age from old bills"): debt brought over at go-live is aged from the old bills
+	def old_bill(self, month, amount, surcharge=0):
+		frappe.get_doc({"doctype": "Legacy Bill", "society": SOC, "connection": self.conn, "billing_month": month,
+		                "current_amount": amount, "surcharge": surcharge}).insert()
+
+	def test_debt_brought_over_at_go_live_is_aged_from_the_old_bills(self):
+		self.old_bill("2026-06-01", 1000)
+		self.old_bill("2026-07-01", 1500, surcharge=150)
+		self.old_bill("2026-08-01", 1000)
+		account.lock(self.conn)
+		account.post(self.conn, "Opening", {"current": 0, "arrears": 3000, "surcharge": 0, "fees": 0, "credit": 0},
+		             "Connection", self.conn, posting_date="2026-08-31")  # only the entry type matters to the ageing
+		# 3,000 owed, newest charges first: Aug (due 20-08) 1,000 at 122 days, Jul's surcharge 150 at 152, Jul (due 20-07) 1,500 at 153,
+		# and 350 of June's 1,000 at 183
+		age = self.rows("arrears_ageing", as_of="2026-12-20")
+		self.assertEqual((age[0]["0-30"], age[0]["91-180"], age[0]["over 180"], age[0]["total"]), (0, 2650, 350, 3000))
+		d = self.rows("defaulters", as_of="2026-12-20")
+		self.assertEqual((d[0]["owed"], d[0]["overdue"], d[0]["oldest"]), (3000, 3000, 183))  # was 0 days old before increment 67
+
+	def test_old_bills_from_the_first_billed_month_on_are_left_out(self):
+		self.october_posted()  # the society's first bill here is September 2026
+		self.old_bill("2026-08-01", 1000)
+		self.old_bill("2026-09-01", 2000)  # the same month as the first new bill: counted once, from the new bill
+		self.assertEqual(mis.legacy_charges(SOC)[self.conn], [(mis.legacy_due_date("2026-08-01"), 1000)])
+
 	# ----- 18. credit balances -----
 	def test_credit_balances(self):
 		self.october_posted()

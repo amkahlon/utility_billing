@@ -268,6 +268,8 @@ INDEXES = (
 	# migration of 20,000 accounts slowed down as it went
 	("Connection Meter", ("meter",)), ("Meter", ("current_connection",)), ("Consumer", ("id_number",)),
 	("Connection", ("consumer",)), ("Connection", ("property",)), ("Legacy Bill", ("migration_batch",)),
+	# increment 67: the debt brought over at go-live is aged from the previous system's bills, read per society on every ageing
+	("Legacy Bill", ("society", "billing_month")),
 )
 
 

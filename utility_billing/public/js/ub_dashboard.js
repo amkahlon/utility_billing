@@ -272,7 +272,7 @@ if (!window.ub_icon) {
 				<div class="ub-owe-total" data-drill="Arrears Ageing" role="button" tabindex="0">${e(a.total)}<span>${__("{0} accounts owing", [n0(a.owing)])}</span></div>
 				${seg}
 				<table class="ub-dtbl ub-agetbl"><tbody>${rows}</tbody></table>
-				<div class="ub-dnote">${__("Credit held for {0} accounts: {1}", [n0(a.in_credit), e(a.credit)])}. ${__("Before go-live: brought over from the previous system, its age not known.")}</div>`;
+				<div class="ub-dnote">${__("Credit held for {0} accounts: {1}", [n0(a.in_credit), e(a.credit)])}. ${__("Debt brought over from the previous system is aged from its bills; Before go-live is the part older than those bills, its age not known.")}</div>`;
 		}
 
 		ops(d) {
