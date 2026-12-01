@@ -42,6 +42,7 @@
   "consumption_type",
   "defective",
   "checks",
+  "phone_review_note",
   "cb3",
   "raw_units",
   "estimated_since_units",
@@ -409,12 +410,19 @@
    "options": "Phone Reading Session",
    "read_only": 1,
    "description": "The reading session from the meter reader's phone: every register, the photographs and the location."
+  },
+  {
+   "fieldname": "phone_review_note",
+   "fieldtype": "Small Text",
+   "label": "From the Phone",
+   "read_only": 1,
+   "description": "What the reader's phone reported that a reviewer should look at."
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-01 09:00:00.000000",
+ "modified": "2026-12-01 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter Reading",

@@ -12,6 +12,8 @@
   "cb1",
   "status",
   "last_seen",
+  "last_list_at",
+  "last_list_count",
   "expires_on",
   "token_hash"
  ],
@@ -81,10 +83,22 @@
    "hidden": 1,
    "label": "Token Hash",
    "read_only": 1
+  },
+  {
+   "fieldname": "last_list_at",
+   "fieldtype": "Datetime",
+   "label": "Meter List Fetched",
+   "read_only": 1
+  },
+  {
+   "fieldname": "last_list_count",
+   "fieldtype": "Int",
+   "label": "Meters on the Phone",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-12-01 09:00:00.000000",
+ "modified": "2026-12-01 21:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Reader Phone",

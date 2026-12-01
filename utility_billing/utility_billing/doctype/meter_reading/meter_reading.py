@@ -167,10 +167,12 @@ class MeterReading(Document):
 		export_flags = self.evaluate_export()
 		# a smart meter read by hand is always looked at by a reviewer
 		by_hand = [_("Smart meter not communicating: read by hand.")] if cint(self.smart_meter) and cint(self.smart_meter_mute) and self.source != "MDM" else []
-		self.checks = "\n".join([*flags, *export_flags, *by_hand]) or None
+		# what the reader's phone reported (a meter number that differs, a reading taken far away): increment 70
+		phone = [x for x in (self.phone_review_note or "").split("\n") if x.strip()] if self.source == "Mobile" else []
+		self.checks = "\n".join([*flags, *export_flags, *by_hand, *phone]) or None
 		avg, low, high = result.expected or (0, 0, 0)
 		self.expected_average, self.expected_low, self.expected_high = flt(avg), flt(low), flt(high)
-		if result.needs_review or export_flags or by_hand:
+		if result.needs_review or export_flags or by_hand or phone:
 			self.status = "Approved" if self.flags.approve_as_is else "Flagged"
 		else:
 			self.status = "Valid"
