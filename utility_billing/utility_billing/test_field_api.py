@@ -139,6 +139,32 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		self.assertIn("No Access", [c["code"] for c in out["exception_codes"]])
 		self.assertIn("gps_tolerance_m", out["policy"])
 
+	def test_the_expected_range_and_earlier_registers_come_with_the_route(self):
+		"""The route is read a cycle at a time (increment 65 performance); what each meter gets must be what the reading rules say."""
+		from utility_billing.utility_billing import reading_engine as engine  # noqa: PLC0415
+
+		# last month: an actual reading of 300 units on the plain meter, and a phone session on the TOU meter with its peak register
+		prev = add_days(MONTH, -20)[:8] + "01"
+		cycle = frappe.get_doc({"doctype": "Reading Cycle", "society": SOC, "utility": "Electricity", "billing_month": prev}).insert().name
+		readings.create_reading_sheet(cycle)
+		old = frappe.get_doc("Meter Reading", {"reading_cycle": cycle, "connection": self.plain})
+		old.present_reading, old.reading_date = 3641, add_days(prev, 5)
+		old.save()
+		frappe.db.set_value("Meter Reading", old.name, {"units": 300, "status": "Valid", "consumption_type": "Actual"})
+		old_tou = frappe.get_doc("Meter Reading", {"reading_cycle": cycle, "connection": self.tou})
+		frappe.get_doc({"doctype": "Field Reading", "meter_reading": old_tou.name, "connection": self.tou, "meter": "TST-FLD-T1", "result": "Applied",
+		                "reader": READER, "captured_at": add_days(prev, 5), "values": [{"register_id": "KWH_PEAK", "value": 3200, "source": "Manual"}]}
+		               ).insert(ignore_permissions=True, set_name="ffffffff-aaaa-4bbb-8ccc-000000000001")
+		frappe.db.set_value("Reading Cycle", cycle, "status", "Closed")
+		out = {a["reference_no"]: a for a in self.call(field_v1.sync_down)["assignments"]}
+		r = self.reading(self.plain)
+		rng = engine.expected_range(readings.monthly_history(self.plain, r.billing_month, 3), readings.same_month_last_year(self.plain, r.billing_month), 50)
+		self.assertEqual(out[self.plain]["expected"], {"low": float(rng[1]), "high": float(rng[2])})
+		self.assertEqual((out[self.plain]["expected"]["low"], out[self.plain]["expected"]["high"]), (150.0, 450.0))
+		self.assertIsNone(out[self.solar]["expected"])  # no history
+		self.assertEqual(out[self.tou]["previous_registers"], {"KWH_PEAK": 3200.0})
+		self.assertEqual(out[self.plain]["previous_registers"], {})
+
 	def test_an_administrator_adds_a_profile_without_code_and_changing_it_raises_the_version(self):
 		p = frappe.get_doc({"doctype": "Meter Profile", "profile_id": "TST-ACME-X1", "manufacturer": "Acme", "model": "X1", "category": "Single Phase",
 		                    "status": "Published", "registers": [{"register_id": "kwh total", "label": "Total kWh", "unit": "kWh", "integer_digits": 6,

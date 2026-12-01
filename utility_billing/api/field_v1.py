@@ -28,8 +28,8 @@ from frappe.auth import get_login_attempt_tracker
 from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime
 from frappe.utils.password import check_password
 
+from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
-from utility_billing.utility_billing import readings
 
 VERSION = "1.0.0"
 ROLE = "Meter Reader"
@@ -171,13 +171,12 @@ def _profile_of(meter, published: set):
 	return default if default in published else None
 
 
-def _expected(row, tolerances: dict):
-	"""The expected consumption of the main register, in the display's own units (the multiplier taken out again)."""
+def _expected(row):
+	"""The expected consumption of the main register, in the display's own units (the multiplier taken out again). Called inside
+	readcache.for_cycle with the cycle's accounts primed, so the history comes from memory, not one query per meter."""
 	try:
 		legacy = not cint(row.net_metering)
-		if row.society not in tolerances:  # asked once per society, not once per meter
-			tolerances[row.society] = frappe.db.get_value("Society", row.society, "reading_tolerance_percent")
-		tolerance = tolerances[row.society]
+		tolerance = (readcache.society_info(row.society) or frappe._dict()).get("reading_tolerance_percent")
 		rng = engine.expected_range(readings.monthly_history(row.connection, row.billing_month, 3, legacy=legacy),
 		                            readings.same_month_last_year(row.connection, row.billing_month, legacy=legacy),
 		                            tolerance if tolerance is not None else 50)
@@ -187,6 +186,31 @@ def _expected(row, tolerances: dict):
 		return None
 	m = flt(row.multiplier) or 1
 	return {"low": flt(rng[1]) / m, "high": flt(rng[2]) / m}
+
+
+def _previous_registers(rows) -> dict:
+	"""{reading: {register_id: value}}: every register of the meter's last phone session before this one, for the registers that
+	don't feed billing (peak, off-peak, kVArh...). Two queries for the whole route."""
+	if not rows:
+		return {}
+	sessions = frappe.db.sql(
+		"""select name, connection, meter, meter_reading from `tabField Reading`
+		   where result = 'Applied' and connection in %s order by captured_at desc""", ([r.connection for r in rows],), as_dict=True)
+	by_meter = {}
+	for s in sessions:  # newest first
+		by_meter.setdefault((s.connection, s.meter), []).append(s)
+	last = {}
+	for r in rows:
+		s = next((s for s in by_meter.get((r.connection, r.meter), []) if s.meter_reading != r.name), None)
+		if s:
+			last[r.name] = s.name
+	if not last:
+		return {}
+	values = {}
+	for v in frappe.db.sql("""select parent, register_id, value from `tabField Reading Value`
+	                          where parenttype = 'Field Reading' and parent in %s""", (list(set(last.values())),), as_dict=True):
+		values.setdefault(v.parent, {})[v.register_id] = flt(v.value)
+	return {reading: values.get(session, {}) for reading, session in last.items()}
 
 
 @endpoint
@@ -207,16 +231,21 @@ def sync_down(device):
 	                                            fields=["name", "serial_no", "make", "meter_type", "meter_profile"])}
 	props = {p.name: p for p in frappe.get_all("Property", filters={"name": ["in", list({r.property for r in rows if r.property}) or [""]]},
 	                                           fields=["name", "property_no", "sector", "block", "latitude", "longitude"])}
-	# only accounts a phone has read before have earlier register values to fetch: one query finds them all
-	read_before = set(frappe.get_all("Field Reading", filters={"reader": ["is", "set"], "result": "Applied",
-	                                                          "connection": ["in", [r.connection for r in rows] or [""]]}, pluck="connection"))
-	assignments, tolerances = [], {}
+	previous_registers = _previous_registers(rows)
+	expected = {}
+	# the expected range needs each account's past readings: read for a whole cycle at a time (readcache), as the cycle's own bulk
+	# work does, instead of several queries per meter (a 1,000-meter route took 3 to 4 s, 2026-11-30)
+	for cycle_name in dict.fromkeys(r.reading_cycle for r in rows):
+		cycle = frappe.db.get_value("Reading Cycle", cycle_name, ["name", "society", "utility", "billing_month", "status"], as_dict=True)
+		in_cycle = [r for r in rows if r.reading_cycle == cycle_name]
+		with readcache.for_cycle(cycle):
+			readcache.prime([r.connection for r in in_cycle], history=True)
+			for r in in_cycle:
+				expected[r.name] = _expected(r)
+	assignments = []
 	for r in rows:
 		meter, prop = meters.get(r.meter) or frappe._dict(), props.get(r.property) or frappe._dict()
-		last = frappe.db.get_value("Field Reading", {"connection": r.connection, "meter": r.meter, "result": "Applied",
-		                                             "meter_reading": ["!=", r.name]}, "name", order_by="captured_at desc") if r.connection in read_before else None
-		registers = {v.register_id: flt(v.value) for v in frappe.get_all(
-			"Field Reading Value", filters={"parent": last, "parenttype": "Field Reading"}, fields=["register_id", "value"])} if last else {}
+		registers = previous_registers.get(r.name, {})
 		assignments.append({
 			"reading": r.name, "cycle": r.reading_cycle, "billing_month": str(r.billing_month)[:7], "society": r.society,
 			"reference_no": r.connection, "consumer_name": r.consumer_name,
@@ -227,7 +256,7 @@ def sync_down(device):
 			"net_metering": bool(cint(r.net_metering)), "status": r.status,
 			"previous": {"present_reading": flt(r.previous_reading), "present_export_reading": flt(r.previous_export_reading)},
 			"previous_registers": registers, "previous_reading_date": str(r.previous_reading_date) if r.previous_reading_date else None,
-			"expected": _expected(r, tolerances), "route": r.route or None, "sequence": cint(r.route_sequence),
+			"expected": expected.get(r.name), "route": r.route or None, "sequence": cint(r.route_sequence),
 			"note": r.review_note if r.status == "Re-read Requested" else None,
 			"done": {"reading_date": str(r.reading_date), "present_reading": flt(r.present_reading), "exception_code": r.exception_code,
 			         "source": r.source, "txn_id": r.field_reading} if (r.reading_date or r.exception_code) else None,

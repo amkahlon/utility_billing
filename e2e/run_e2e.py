@@ -1206,8 +1206,10 @@ def t_modern_dashboard(d: Desk):
 	   "line losses unavailable without a DISCO bill; no open service requests")
 	eq([s["state"] for s in res["steps"]][:3], ["done", "done", "done"], "readings, review and bill run are done")
 	eq(len(res["series"]), 12, "12 months")
-	if not res["channels"] or res["channels"][0]["name"] != "Cash":
-		raise AssertionError(f"collections by channel: {res['channels']}")
+	# the suite's payments are made today, so they are collections of this month (on 1 December they weren't November's)
+	paid = USERS["mgmt"].call(call, society=S["society"], month=__import__("datetime").date.today().replace(day=1).isoformat())
+	if not paid["channels"] or paid["channels"][0]["name"] != "Cash":
+		raise AssertionError(f"collections by channel: {paid['channels']}")
 	eq(res["society"], S["society"], "society")
 	expect_error(lambda: USERS["cashier"].call(call, society=S["society"]))
 	expect_error(lambda: USERS["reader"].call(call, society=S["society"]))
@@ -1891,6 +1893,7 @@ def t_reports_more(d: Desk):
 def t_revenue_assurance(d: Desk):
 	RA = "utility_billing.utility_billing.revenue_assurance.run_now"
 	bm, rec, soc = USERS["bm"], USERS["rec"], S["society"]
+	month = __import__("datetime").date.today().replace(day=1).isoformat()  # the suite's reversals and adjustments are made today
 	expect_error(lambda: USERS["cashier"].call(RA, society=soc, month="2026-11-01"), "Only a Billing Manager")
 	# user, 2026-11-15: a duplicate meter number is refused when it is typed, however it is spelt; the same for other numbers and codes
 	d.save_doc({"doctype": "Meter", "serial_no": f"QA{RUN}-DUP", "society": soc, "utility": "Electricity"})
@@ -1899,8 +1902,8 @@ def t_revenue_assurance(d: Desk):
 	expect_error(lambda: d.save_doc({"doctype": "Feeder", "society": soc, "feeder_code": "f-1", "feeder_name": "Feeder one again"}), "already used")
 	s = d.get("Society", soc)
 	d.save_doc(dict(s, ra_adjustment_limit="1"))  # any reversal or adjustment in the month stands out
-	out = bm.call(RA, society=soc, month="2026-11-01")
-	eq(out["month"], "2026-11-01", "checks ran for November")
+	out = bm.call(RA, society=soc, month=month)
+	eq(out["month"], month, "checks ran for the month of the reversals")
 	found = d.s.get(f"{URL}/api/resource/RA Finding", params={"filters": json.dumps({"society": soc, "check_type": "RA-08 Unusual reversals or adjustments"}),
 	                                                          "fields": json.dumps(["name", "check_type", "status", "subject"])}).json()["data"]
 	if not found:
@@ -1910,7 +1913,7 @@ def t_revenue_assurance(d: Desk):
 	expect_error(lambda: rec.save_doc(dict(f, status="Closed")), "result")
 	closed = rec.save_doc(dict(f, status="Closed", result="No issue", notes="Reversals were for dishonoured cheques, each with a reason"))
 	eq((closed["status"], closed["closed_by"]), ("Closed", EMAIL["rec"]), "closed by the recovery officer")
-	again = bm.call(RA, society=soc, month="2026-11-01")
+	again = bm.call(RA, society=soc, month=month)
 	eq(rec.get("RA Finding", f["name"])["status"], "Closed", "running again doesn't reopen it")
 	rows = rows_of(run_report(bm, "Revenue Assurance Findings", society=soc))
 	meter_row = next((r for r in rows if r.get("item") == "RA-08 Unusual reversals or adjustments"), None)

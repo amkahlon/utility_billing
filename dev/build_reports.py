@@ -117,7 +117,10 @@ GROUPS = [
 	                      ("Report", "Users, Roles and Rights"), ("Report", "Audit Log and User Activity")]),
 	("Consumers", [("Page", "ub-consumer-360", "Consumer 360"), ("DocType", "Consumer"), ("DocType", "Property"), ("DocType", "Connection"),
 	               ("DocType", "Security Deposit")]),
-	("Meter Readings", [("Page", "ub-readings", "Reading Dashboard"), ("Page", "ub-reading-entry", "Reading Entry"), ("Page", "ub-review", "Reading Review"), ("DocType", "Reading Cycle"), ("DocType", "Check Meter Reading"), ("DocType", "Meter Reading"), ("DocType", "Reading Route")]),
+	("Meter Readings", [("Page", "ub-readings", "Reading Dashboard"), ("Page", "ub-reading-entry", "Reading Entry"), ("Page", "ub-review", "Reading Review"), ("DocType", "Reading Cycle"), ("DocType", "Check Meter Reading"), ("DocType", "Meter Reading"), ("DocType", "Reading Route"),
+	                    # the meter readers' phone app (increment 65): each phone session's evidence, the phones, the app's rules
+	                    ("DocType", "Field Reading", "Phone Reading Sessions"), ("DocType", "Field Device", "Readers' Phones"),
+	                    ("DocType", "Field App Settings", "Phone App Settings")]),
 	# Bill Designer and templates (increment 27); the monthly solar rebate pool (increment 28)
 	("Billing", [("DocType", "Bill Run"), ("DocType", "Utility Bill"), ("Page", "ub-bill-designer", "Bill Designer"), ("DocType", "Bill Template"),
 	             ("DocType", "Solar Rebate Pool"), ("DocType", "Combined Bill"), ("DocType", "Tariff Adjustment"),
@@ -139,7 +142,7 @@ GROUPS = [
 	("Migration", [("DocType", "Migration Batch"), ("DocType", "Migration Profile"), ("DocType", "Parallel Run Month"), ("DocType", "Legacy Bill", "History from the Previous System")]),
 	("Accounting", [("DocType", "GL Journal"), ("DocType", "Receivables Reconciliation"), ("DocType", "Ledger Account"),
 	                ("DocType", "Journal Export Layout"), ("DocType", "Revenue Target")]),
-	("Meters and Network", [("DocType", "Meter"), ("DocType", "Meter Store Movement"), ("Report", "Meter Stock"), ("Report", "Meter Store Movements"), ("DocType", "Grid Station"), ("DocType", "Feeder"), ("DocType", "Line Section"),
+	("Meters and Network", [("DocType", "Meter"), ("DocType", "Meter Profile", "Meter Profiles"), ("DocType", "Meter Store Movement"), ("Report", "Meter Stock"), ("Report", "Meter Store Movements"), ("DocType", "Grid Station"), ("DocType", "Feeder"), ("DocType", "Line Section"),
 	                        ("DocType", "Transformer"), ("DocType", "Common Area Facility"), ("DocType", "Network Asset"), ("DocType", "DISCO Bill")]),
 	("Integrations", [("DocType", "API Client"), ("DocType", "Event Subscription"), ("DocType", "API Event Delivery"), ("DocType", "API Call Log")]),
 	("Reports", []),  # filled from the registry (scheduled report e-mails, FS-RPT-44, are parked by the user)
