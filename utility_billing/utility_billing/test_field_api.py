@@ -6,6 +6,7 @@ reading session under its own transaction ID. A session sent twice makes one rea
 Manual); a reading belongs to the reader it is assigned to; a blocked phone is cut off."""
 
 import base64
+import io
 import hashlib
 
 import frappe
@@ -15,7 +16,7 @@ from frappe.utils.password import update_password
 
 from utility_billing.api import field_v1
 from utility_billing.install import create_default_exception_codes, create_default_meter_profiles, create_default_utilities
-from utility_billing.utility_billing import phone_app, readings
+from utility_billing.utility_billing import phone_app, photo_archive, readings
 
 SOC = "TST-FLD"
 READER, OTHER_READER, CLERK = "tst.field.reader@example.com", "tst.field.reader2@example.com", "tst.field.clerk@example.com"
@@ -497,6 +498,109 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		imp = self.upload(self.token, "txn-snaps-000003", "KWH_IMPORT", (91, 90, 90))["file_url"]
 		exp = self.upload(self.token, "txn-snaps-000003", "KWH_EXPORT", (92, 90, 90))["file_url"]
 		self.assertEqual((self.reading(self.solar).photo, self.reading(self.solar).export_photo), (imp, exp))
+
+	# ---- increment 75: the photo archive and server retention
+	def archived_cycle(self):
+		"""Two read meters with photographs (a net meter's four snaps, a plain meter's one), the cycle closed."""
+		token = self.new_app()
+		v = [{"register_id": rid, "raw_value": raw, "value": float(raw), "source": "Manual"} for rid, raw in (
+			("KWH_TOTAL", "650"), ("KWH_PEAK", "150"), ("KWH_OFFPEAK", "500"), ("KWH_EXPORT", "20"), ("KWH_EXPORT_PEAK", "15"),
+			("KWH_EXPORT_OFFPEAK", "5"), ("MDI_KW", "4.2"))]
+		self.call(field_v1.submit_reading, token=token, reading=self.session(self.solar, "txn-archive-0001", values=v, profile_id="UNIVERSAL"))
+		for reg, colour in (("KWH_TOTAL", (200, 1, 1)), ("KWH_EXPORT", (1, 200, 1)), ("MDI_KW", (1, 1, 200)), ("KWH_PEAK", (200, 200, 1))):
+			self.upload(token, "txn-archive-0001", reg, colour)
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-archive-0002"))
+		self.upload(self.token, "txn-archive-0002", None, (9, 9, 9))
+		frappe.db.set_value("Reading Cycle", self.cycle, "status", "Closed")
+		return frappe.get_doc("Reading Cycle", self.cycle)
+
+	def zip_of(self, file_url):
+		import zipfile  # noqa: PLC0415
+
+		path = frappe.get_doc("File", {"file_url": file_url}).get_full_path()
+		return zipfile.ZipFile(path)
+
+	def test_a_closed_cycles_photographs_are_archived_with_an_index_and_fingerprints(self):
+		frappe.db.set_value("Reading Cycle", self.cycle, "status", "Open")
+		self.assertRaises(frappe.ValidationError, photo_archive.build, self.cycle)  # readings not final yet
+		self.archived_cycle()
+		out = photo_archive.build(self.cycle)
+		self.assertEqual((out["photos"], out["problems"]), (5, 0))
+		z = self.zip_of(out["file_url"])
+		names = z.namelist()
+		month = MONTH[:7]
+		self.assertIn(f"TST-FLD/{month}/index.csv", names)
+		self.assertIn(f"TST-FLD/{month}/README.txt", names)
+		photos = [n for n in names if n.endswith(".jpg")]
+		self.assertEqual(len(photos), 5)
+		self.assertTrue(all(n.startswith(f"TST-FLD/{month}/R1/") for n in photos))  # by route
+		self.assertTrue(any("TST-FLD-N1_" in n and "_Display_KWH_EXPORT_" in n for n in photos))
+		import csv  # noqa: PLC0415
+		import hashlib as h  # noqa: PLC0415
+
+		rows = list(csv.DictReader(io.StringIO(z.read(f"TST-FLD/{month}/index.csv").decode())))
+		self.assertEqual({r["check"] for r in rows}, {"OK"})
+		for r in rows:  # the fingerprint in the index is the file's in the archive
+			self.assertEqual(h.sha256(z.read(r["archive_path"])).hexdigest(), r["sha256"])
+		c = frappe.get_doc("Reading Cycle", self.cycle)
+		self.assertEqual((c.archive_status, c.archive_photos, c.archive_problems), ("Built", 5, 0))
+		with open(frappe.get_doc("File", {"file_url": out["file_url"]}).get_full_path(), "rb") as f:
+			self.assertEqual(h.sha256(f.read()).hexdigest(), c.archive_sha256)
+		frappe.set_user(READER)
+		self.assertRaises(frappe.PermissionError, photo_archive.build, self.cycle)  # the office's work
+		frappe.set_user("Administrator")
+
+	def test_a_changed_or_missing_photograph_is_reported_and_its_cycle_keeps_its_photographs(self):
+		self.archived_cycle()
+		url = self.reading(self.plain).photo
+		with open(frappe.get_doc("File", {"file_url": url}).get_full_path(), "ab") as f:
+			f.write(b"tampered")
+		out = photo_archive.build(self.cycle)
+		self.assertEqual(out["problems"], 1)
+		photo_archive.mark_saved(self.cycle)
+		frappe.db.set_value("Reading Cycle", self.cycle, "billing_month", add_days(MONTH, -1000))
+		self.settings(server_photo_months=1)
+		photo_archive.daily()
+		self.assertEqual(frappe.db.get_value("Reading Cycle", self.cycle, "archive_status"), "Saved")  # not removed
+		self.assertTrue(frappe.db.exists("File", {"file_url": url}))
+
+	def test_photographs_leave_the_server_only_after_the_archive_is_saved_and_the_months_have_passed(self):
+		self.archived_cycle()
+		self.assertRaises(frappe.ValidationError, photo_archive.mark_saved, self.cycle)  # nothing archived yet
+		out = photo_archive.build(self.cycle)
+		self.settings(server_photo_months=24)
+		photo_archive.daily()  # built but not saved: nothing goes
+		self.assertTrue(frappe.db.exists("File", {"file_url": out["file_url"]}))
+		saved = photo_archive.mark_saved(self.cycle)
+		self.assertTrue(saved["remove_after"])
+		photo_archive.daily()  # saved, but the cycle is recent and the ZIP a day old: nothing goes
+		self.assertEqual(frappe.db.get_value("Reading Cycle", self.cycle, "archive_status"), "Saved")
+		self.assertTrue(self.reading(self.solar).photo)
+		# a week later the ZIP goes; years later the photographs
+		frappe.db.set_value("Reading Cycle", self.cycle, {"archive_saved_on": add_days(now_datetime(), -8), "billing_month": add_days(MONTH, -1000)})
+		before = [p.photo for p in frappe.get_doc("Phone Reading Session", "txn-archive-0001").photos]
+		photo_archive.daily()
+		c = frappe.get_doc("Reading Cycle", self.cycle)
+		self.assertEqual((c.archive_status, c.archive_file), ("Photos Removed", None))
+		self.assertTrue(c.archive_sha256)  # kept, to check the office copy
+		self.assertFalse(frappe.db.exists("File", {"file_url": out["file_url"]}))
+		for url in before:
+			self.assertFalse(frappe.db.exists("File", {"file_url": url}))
+		s = frappe.get_doc("Phone Reading Session", "txn-archive-0001")
+		self.assertEqual(len(s.photos), 4)  # the records stay, with their fingerprints
+		self.assertTrue(all(p.sha256 and not p.photo for p in s.photos))
+		self.assertFalse(self.reading(self.solar).photo)
+		self.assertRaises(frappe.ValidationError, photo_archive.build, self.cycle)  # nothing left to archive
+
+	def test_the_society_may_keep_the_photographs_on_the_server(self):
+		self.archived_cycle()
+		photo_archive.build(self.cycle)
+		self.settings(server_photo_months=0)
+		self.assertIsNone(photo_archive.mark_saved(self.cycle)["remove_after"])
+		frappe.db.set_value("Reading Cycle", self.cycle, "billing_month", add_days(MONTH, -1000))
+		photo_archive.daily()
+		self.assertEqual(frappe.db.get_value("Reading Cycle", self.cycle, "archive_status"), "Saved")
+		self.assertTrue(self.reading(self.solar).photo)
 
 	def test_nobody_edits_a_field_reading_by_hand(self):
 		meta = frappe.get_meta("Phone Reading Session")

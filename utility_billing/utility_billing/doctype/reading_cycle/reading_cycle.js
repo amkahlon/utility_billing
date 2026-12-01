@@ -8,6 +8,7 @@ frappe.ui.form.on("Reading Cycle", {
 			frm.disable_form(); // closed cycles are locked; the server refuses changes too
 			frm.dashboard.set_headline_alert(__("Closed: readings in this cycle can't change."), "gray");
 		}
+		if (frm.doc.status === "Closed") photo_archive_buttons(frm);
 		if (frm.is_new() || frm.doc.status !== "Open") return;
 		frm.add_custom_button(__("Create Reading Sheet"), () =>
 			utility_billing.run_job("reading_sheet", { cycle: frm.doc.name }, __("Creating the reading sheet")).then((r) => {
@@ -138,4 +139,41 @@ function phone_delivery(frm) {
 					: __("A phone fetches its list when the app is opened and after it sends readings. A phone that is off or out of coverage gets it when it is next online.")}</p>`,
 		});
 	});
+}
+
+// increment 75: a closed cycle's meter photographs, archived to the office computer
+function photo_archive_buttons(frm) {
+	const AR = "utility_billing.utility_billing.photo_archive";
+	const g = __("Archive");
+	if (frm.doc.archive_status !== "Photos Removed") {
+		frm.add_custom_button(__("Archive Photographs"), () =>
+			utility_billing.run_job("photo_archive", { cycle: frm.doc.name }, __("Archiving the photographs")).then((r) => {
+				frm.reload_doc();
+				const e = frappe.utils.escape_html;
+				frappe.msgprint({
+					title: __("Photographs archived"),
+					message:
+						`<p>${__("{0} photographs in one file of {1} MB.", [r.photos, r.size_mb])}</p>` +
+						(r.problems ? `<p class="text-danger">${__("{0} photographs are missing or no longer match the fingerprint the phone sent: see the check column in index.csv. This cycle's photographs will stay on the server.", [r.problems])}</p>` : "") +
+						`<p><a class="btn btn-primary btn-sm" href="${e(r.file_url)}" target="_blank" download>${__("Download the archive")}</a></p>` +
+						`<p>${__("Save it on the office computer and keep a second copy (another disk or a cloud folder). Then press Archive Saved.")}</p>` +
+						`<p class="text-muted small">${__("Fingerprint (SHA-256)")}: <code>${e(r.sha256)}</code></p>`,
+				});
+			}),
+		g);
+	}
+	if (frm.doc.archive_file) frm.add_custom_button(__("Download Archive"), () => window.open(frm.doc.archive_file), g);
+	if (frm.doc.archive_status === "Built") {
+		frm.add_custom_button(__("Archive Saved"), () =>
+			frappe.confirm(
+				__("Is the archive saved on the office computer, and a second copy kept elsewhere? Once confirmed, the server removes its own copies of these photographs when the time set in Phone App Settings has passed. This can't be undone."),
+				() => frappe.call({ method: `${AR}.mark_saved`, args: { cycle: frm.doc.name } }).then((r) => {
+					frm.reload_doc();
+					frappe.show_alert({ indicator: "green", message: r.message.remove_after
+						? __("Saved. The server keeps its copies until {0}.", [frappe.datetime.str_to_user(r.message.remove_after)])
+						: __("Saved. The server keeps its copies (Phone App Settings: keep them).") });
+				})
+			),
+		g);
+	}
 }
