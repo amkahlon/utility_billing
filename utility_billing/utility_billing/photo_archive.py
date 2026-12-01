@@ -77,6 +77,18 @@ def photos_of(cycle: str) -> list[dict]:
 		for p in rows:
 			out.append({**p, "reading": readings[p.meter_reading], "source": "Phone"})
 			seen.add(p.photo)
+	checks = {r.name: r for r in frappe.get_all("Check Meter Reading", filters={"reading_cycle": cycle}, fields=[
+		"name", "measures as consumer_name", "meter", "route", "reading_date", "present_reading", "mdi_kw", "photo", "assigned_reader", "source"])}
+	if checks:
+		for c in checks.values():
+			c.update({"connection": c.consumer_name, "present_export_reading": None, "export_photo": None})
+		for p in frappe.db.sql("""select p.name row, p.kind, p.register_id, p.photo, p.sha256, p.taken_at, s.name session,
+		                                 s.check_meter_reading meter_reading, s.reader
+		                          from `tabPhone Reading Photo` p join `tabPhone Reading Session` s on s.name = p.parent
+		                          where p.parenttype = 'Phone Reading Session' and s.check_meter_reading in %s and ifnull(p.photo, '') != ''
+		                          order by s.check_meter_reading, p.taken_at, p.idx""", (list(checks),), as_dict=True):
+			out.append({**p, "reading": checks[p.meter_reading], "source": "Phone (transformer meter)"})
+			seen.add(p.photo)
 	for r in readings.values():
 		for field, kind in (("photo", "Display"), ("export_photo", "Export")):
 			url = r.get(field)
@@ -202,6 +214,8 @@ def remove_photos(cycle: str) -> int:
 		n += 1
 	for r in frappe.get_all("Meter Reading", filters={"reading_cycle": cycle}, pluck="name"):
 		frappe.db.set_value("Meter Reading", r, {"photo": None, "export_photo": None}, update_modified=False)
+	for r in frappe.get_all("Check Meter Reading", filters={"reading_cycle": cycle}, pluck="name"):
+		frappe.db.set_value("Check Meter Reading", r, "photo", None, update_modified=False)
 	frappe.db.set_value("Reading Cycle", cycle, {"archive_status": "Photos Removed", "photos_removed_on": now_datetime()}, update_modified=False)
 	return n
 

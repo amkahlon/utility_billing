@@ -368,11 +368,22 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		out = self.call(field_v1.sync_down, token=token)
 		by_ref = {a["reference_no"]: a for a in out["assignments"]}
 		self.assertEqual({by_ref[c]["profile_id"] for c in (self.plain, self.solar, self.tou)}, {"UNIVERSAL"})
-		# increment 72: MDI on every meter; a net meter's import and export each by peak and off-peak
+		# increment 76: by default the total, MDI, and a net meter's total export; nothing else is on the phone
 		self.assertEqual(by_ref[self.plain]["required_registers"], ["KWH_TOTAL", "MDI_KW"])
-		self.assertEqual(by_ref[self.solar]["required_registers"],
+		self.assertEqual(by_ref[self.solar]["required_registers"], ["KWH_TOTAL", "KWH_EXPORT", "MDI_KW"])
+		self.assertEqual(by_ref[self.tou]["required_registers"], ["KWH_TOTAL", "MDI_KW"])
+		for c in (self.plain, self.solar, self.tou):
+			self.assertEqual(by_ref[c]["offered_registers"], by_ref[c]["required_registers"])
+			self.assertEqual(by_ref[c]["kind"], "consumer")
+		# increment 72's readings, where the society switches them on: peak and off-peak, a net meter's in both directions
+		self.settings(read_tou=1, read_kvarh=1)
+		more = {a["reference_no"]: a for a in self.call(field_v1.sync_down, token=token)["assignments"]}
+		self.assertEqual(more[self.solar]["required_registers"],
 		                 ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "KWH_EXPORT", "KWH_EXPORT_PEAK", "KWH_EXPORT_OFFPEAK", "MDI_KW"])
-		self.assertEqual(by_ref[self.tou]["required_registers"], ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "MDI_KW"])
+		self.assertEqual(more[self.tou]["required_registers"], ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "MDI_KW"])
+		self.assertEqual(more[self.tou]["offered_registers"], ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "KVARH_TOTAL", "MDI_KW"])
+		self.assertEqual(more[self.plain]["offered_registers"], ["KWH_TOTAL", "KWH_PEAK", "KWH_OFFPEAK", "KVARH_TOTAL", "MDI_KW"])
+		self.settings(read_tou=0, read_kvarh=0)
 		u = {p["id"]: p for p in out["profiles"]}["UNIVERSAL"]
 		total = next(r for r in u["registers"] if r["id"] == "KWH_TOTAL")
 		self.assertEqual((total["decimals"], total["maxDecimals"], total["mapsTo"]), (0, 3, "present_reading"))
@@ -607,6 +618,76 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		photo_archive.daily()
 		self.assertEqual(frappe.db.get_value("Reading Cycle", self.cycle, "archive_status"), "Saved")
 		self.assertTrue(self.reading(self.solar).photo)
+
+	# ---- increment 76: transformer meters
+	def transformer(self):
+		"""A transformer with its check meter, put on the reader's route and into the cycle."""
+		feeder = frappe.get_doc({"doctype": "Feeder", "society": SOC, "feeder_code": "F1", "feeder_name": "Feeder 1", "enabled": 1}).insert().name
+		meter = frappe.get_doc({"doctype": "Meter", "serial_no": "TST-FLD-TX1", "society": SOC, "utility": "Electricity", "digits": 6, "multiplier": 40,
+		                        "meter_type": "Bulk / Check Meter", "start_reading": 5000}).insert().name
+		tx = frappe.get_doc({"doctype": "Transformer", "society": SOC, "transformer_code": "TX1", "feeder": feeder, "kva_rating": 200,
+		                     "location": "Block F corner", "check_meter": meter, "enabled": 1, "latitude": 31.4504, "longitude": 74.2786}).insert().name
+		route = frappe.get_doc("Reading Route", {"society": SOC, "route_code": "R1"})
+		route.append("stops", {"stop_type": "Check Meter", "meter": meter})
+		route.save()
+		readings.create_reading_sheet(self.cycle)
+		return tx, frappe.db.get_value("Check Meter Reading", {"reading_cycle": self.cycle, "meter": meter})
+
+	def test_transformer_meters_come_as_their_own_kind_to_an_app_that_knows_them(self):
+		tx, check = self.transformer()
+		self.assertTrue(check)
+		frappe.set_user("Guest")
+		token = field_v1.login(usr=READER, pwd=PWD, device_id="PHONE-04", device_name="New phone", app_version="0.4.0")["token"]
+		frappe.set_user("Administrator")
+		rows = self.call(field_v1.sync_down, token=token)["assignments"]
+		self.assertEqual(sorted(a["kind"] for a in rows), ["consumer", "consumer", "consumer", "transformer"])
+		t = next(a for a in rows if a["kind"] == "transformer")
+		self.assertEqual((t["reading"], t["meter_no"], t["reference_no"], t["profile_id"], t["digits"], t["multiplier"]),
+		                 (check, "TST-FLD-TX1", tx, "UNIVERSAL", 6, 40.0))
+		self.assertIn("Transformer", t["consumer_name"])
+		self.assertEqual((t["previous"]["present_reading"], t["required_registers"], t["offered_registers"], t["address"]),
+		                 (5000.0, ["KWH_TOTAL"], ["KWH_TOTAL", "MDI_KW"], "Block F corner"))
+		# an older app would send it as a consumer's reading: it doesn't get it (0.3.x here)
+		self.assertEqual({a["kind"] for a in self.call(field_v1.sync_down, token=self.new_app())["assignments"]}, {"consumer"})
+		self.assertEqual({a.get("kind", "consumer") for a in self.call(field_v1.sync_down)["assignments"]}, {"consumer"})
+
+	def test_a_transformer_meters_reading_goes_to_its_check_meter_reading(self):
+		tx, check = self.transformer()
+		s = {"txn_id": "txn-transformer-01", "kind": "transformer", "reading": check, "captured_at": str(now_datetime()), "profile_id": "UNIVERSAL",
+		     "profile_version": 3, "latitude": 31.4505, "longitude": 74.2787, "gps_accuracy_m": 8, "app_version": "0.4.0", "serial_check": "Matched",
+		     "values": [{"register_id": "KWH_TOTAL", "raw_value": "005120.5", "value": 5120.5, "source": "OCR", "confidence": 0.95, "ocr_value": "005120.5"},
+		                {"register_id": "MDI_KW", "raw_value": "3.2", "value": 3.2, "source": "Manual"}]}
+		out = self.call(field_v1.submit_reading, reading=s)
+		self.assertEqual((out["status"], out["units"]), ("Read", 4820.0))  # (5120.5 - 5000) x 40
+		c = frappe.get_doc("Check Meter Reading", check)
+		self.assertEqual((c.present_reading, c.mdi_kw, c.source, c.field_reading, c.status), (5120.5, 3.2, "Mobile", "txn-transformer-01", "Read"))
+		self.assertEqual(self.call(field_v1.submit_reading, reading=s), out)  # sent twice: one reading
+		fr = frappe.get_doc("Phone Reading Session", "txn-transformer-01")
+		self.assertEqual((fr.check_meter_reading, fr.meter_reading, fr.meter, len(fr.values)), (check, None, "TST-FLD-TX1", 2))
+		self.assertLess(fr.distance_m, 30)
+		url = self.upload(self.token, "txn-transformer-01", "KWH_TOTAL", (7, 70, 7))["file_url"]
+		self.upload(self.token, "txn-transformer-01", "MDI_KW", (70, 7, 7))
+		self.assertEqual(frappe.db.get_value("Check Meter Reading", check, "photo"), url)  # the total's snap; MDI's is kept on the session
+		self.assertEqual(frappe.parse_json(frappe.db.get_value("Meter", "TST-FLD-TX1", "display_format")), {"KWH_TOTAL": 1, "MDI_KW": 1})
+		# the consumers' readings are untouched, and another reader can't send this meter's
+		self.assertEqual(self.reading(self.plain).status, "Pending")
+		other = self.sign_in(OTHER_READER, device="PHONE-9")
+		self.assertRaises(field_v1.Conflict, self.call, field_v1.submit_reading, token=other, reading={**s, "txn_id": "txn-transformer-02"})
+		# the cycle's archive takes its photographs too
+		frappe.db.set_value("Reading Cycle", self.cycle, "status", "Closed")
+		self.assertEqual(photo_archive.build(self.cycle)["photos"], 2)
+
+	def test_a_transformer_meter_that_could_not_be_read_or_reads_lower_says_why(self):
+		tx, check = self.transformer()
+		base = {"kind": "transformer", "reading": check, "captured_at": str(now_datetime()), "profile_id": "UNIVERSAL", "profile_version": 3, "app_version": "0.4.0"}
+		out = self.call(field_v1.submit_reading, reading={**base, "txn_id": "txn-transformer-03", "values": [], "exception_code": "Locked", "remarks": "Substation locked"})
+		c = frappe.get_doc("Check Meter Reading", check)
+		self.assertEqual((out["status"], c.status), ("Pending", "Pending"))
+		self.assertIn("Not read: Locked", c.remarks)
+		low = {**base, "txn_id": "txn-transformer-04", "confirmations": "LOWER_THAN_PREVIOUS(KWH_TOTAL) 5000",
+		       "values": [{"register_id": "KWH_TOTAL", "raw_value": "4990", "value": 4990, "source": "Manual"}]}
+		self.assertEqual(self.call(field_v1.submit_reading, reading=low)["status"], "Read")  # taken, with what the reader confirmed as the reason
+		self.assertIn("LOWER_THAN_PREVIOUS", frappe.db.get_value("Check Meter Reading", check, "remarks"))
 
 	def test_nobody_edits_a_field_reading_by_hand(self):
 		meta = frappe.get_meta("Phone Reading Session")

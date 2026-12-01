@@ -21,6 +21,10 @@
   "previous_reading",
   "present_reading",
   "reading_date",
+  "mdi_kw",
+  "source",
+  "photo",
+  "field_reading",
   "cb2",
   "multiplier",
   "units",
@@ -164,11 +168,36 @@
    "fieldtype": "Small Text",
    "label": "Remarks",
    "description": "Say why when the meter rolled over or was replaced."
+  },
+  {
+   "fieldname": "mdi_kw",
+   "fieldtype": "Float",
+   "label": "Maximum Demand (kW)"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "options": "Office\nMobile",
+   "default": "Office",
+   "label": "Source",
+   "read_only": 1
+  },
+  {
+   "fieldname": "photo",
+   "fieldtype": "Attach Image",
+   "label": "Photo"
+  },
+  {
+   "fieldname": "field_reading",
+   "fieldtype": "Link",
+   "options": "Phone Reading Session",
+   "label": "Phone Reading Session",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-16 18:00:00.000000",
+ "modified": "2026-12-02 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Check Meter Reading",
