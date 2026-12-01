@@ -8,6 +8,10 @@
   "photo_for_manual",
   "photo_for_abnormal",
   "serial_check_required",
+  "sb_registers",
+  "read_tou",
+  "cb_registers",
+  "read_kvarh",
   "cb1",
   "gps_tolerance_m",
   "sb2",
@@ -157,11 +161,34 @@
    "default": "24",
    "label": "Keep Photos on the Server (months)",
    "description": "After a cycle's billing month, for cycles whose photo archive is confirmed saved on the office computer. Then the server's copies are removed; fingerprints stay on record. 0: keep them on the server."
+  },
+  {
+   "fieldname": "sb_registers",
+   "fieldtype": "Section Break",
+   "label": "Readings Taken",
+   "description": "Every meter: the total (import) reading and the maximum demand (MDI). A net-metered meter: also its total export. Tick the others only if the society needs them; the phone then asks for them too."
+  },
+  {
+   "fieldname": "read_tou",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Also read peak and off-peak",
+   "description": "For TOU and net-metered meters. Kept with the reading for the record; bills use the totals."
+  },
+  {
+   "fieldname": "cb_registers",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "read_kvarh",
+   "fieldtype": "Check",
+   "default": "0",
+   "label": "Also offer kVArh"
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-02 14:00:00.000000",
+ "modified": "2026-12-02 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Phone App Settings",

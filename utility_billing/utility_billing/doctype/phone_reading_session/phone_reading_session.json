@@ -6,6 +6,7 @@
  "engine": "InnoDB",
  "field_order": [
   "meter_reading",
+  "check_meter_reading",
   "connection",
   "society",
   "meter",
@@ -281,11 +282,18 @@
    "fieldname": "photos_preview",
    "fieldtype": "HTML",
    "label": "Photographs"
+  },
+  {
+   "fieldname": "check_meter_reading",
+   "fieldtype": "Link",
+   "options": "Check Meter Reading",
+   "label": "Transformer / Feeder Meter Reading",
+   "read_only": 1
   }
  ],
  "in_create": 1,
  "links": [],
- "modified": "2026-12-01 09:00:00.000000",
+ "modified": "2026-12-02 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Phone Reading Session",
