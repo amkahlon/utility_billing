@@ -84,10 +84,10 @@
   }
  ],
  "links": [],
- "modified": "2026-11-30 15:00:00.000000",
+ "modified": "2026-12-01 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
- "name": "Field Device",
+ "name": "Reader Phone",
  "owner": "Administrator",
  "permissions": [
   {
@@ -109,6 +109,7 @@
   }
  ],
  "row_format": "Dynamic",
+ "show_title_field_in_link": 1,
  "sort_field": "creation",
  "sort_order": "DESC",
  "states": [],

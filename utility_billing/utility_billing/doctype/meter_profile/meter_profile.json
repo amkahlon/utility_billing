@@ -80,11 +80,12 @@
    "read_only": 1
   },
   {
-   "default": "LCD_7SEG",
+   "default": "LCD seven-segment",
+   "description": "How the meter shows its numbers. It chooses how the phone reads them.",
    "fieldname": "display_technology",
    "fieldtype": "Select",
    "label": "Display",
-   "options": "LCD_7SEG\nLED_7SEG\nLCD_DOT_MATRIX\nMECHANICAL"
+   "options": "LCD seven-segment\nLED seven-segment\nLCD dot matrix\nMechanical dial"
   },
   {
    "fieldname": "cycling",
@@ -140,7 +141,7 @@
   }
  ],
  "links": [],
- "modified": "2026-11-30 15:00:00.000000",
+ "modified": "2026-12-01 09:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter Profile",

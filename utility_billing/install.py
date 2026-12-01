@@ -348,7 +348,7 @@ def create_default_meter_profiles():
 	for p in METER_PROFILES:
 		if not frappe.db.exists("Meter Profile", p["profile_id"]):
 			frappe.get_doc({"doctype": "Meter Profile", "status": "Published", **p}).insert(ignore_permissions=True)
-	if not frappe.db.get_single_value("Field App Settings", "token_days"):
-		s = frappe.get_doc("Field App Settings")  # its defaults, saved once so the policy has values
+	if not frappe.db.get_single_value("Phone App Settings", "token_days"):
+		s = frappe.get_doc("Phone App Settings")  # its defaults, saved once so the policy has values
 		s.update({"photo_for_manual": 1, "photo_for_abnormal": 1, "gps_tolerance_m": 150, "token_days": 30, "offline_days": 7})
 		s.save(ignore_permissions=True)

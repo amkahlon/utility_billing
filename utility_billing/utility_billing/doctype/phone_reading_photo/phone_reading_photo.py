@@ -3,5 +3,5 @@
 from frappe.model.document import Document
 
 
-class FieldReading(Document):
+class PhoneReadingPhoto(Document):
 	pass

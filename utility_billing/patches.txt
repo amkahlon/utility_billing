@@ -1,6 +1,7 @@
 [pre_model_sync]
 # Patches added in this section will be executed before doctypes are migrated
 # Read docs to understand patches: https://frappeframework.com/docs/v14/user/en/database-migrations
+utility_billing.patches.v0_1.rename_phone_app_doctypes
 
 [post_model_sync]
 # Patches added in this section will be executed after doctypes are migrated
@@ -27,3 +28,4 @@ utility_billing.patches.v0_1.unique_keys
 utility_billing.patches.v0_1.check_meter_links
 utility_billing.patches.v0_1.migration_batch_stamps
 utility_billing.patches.v0_1.split_detection_report
+utility_billing.patches.v0_1.meter_profile_display_labels
