@@ -71,6 +71,7 @@ def step(text: str, done=0, total=0):
 _U = "utility_billing.utility_billing."
 JOBS = {
 	"reading_sheet": (_U + "readings.create_reading_sheet", "cycle"),
+	"photo_archive": (_U + "photo_archive.build", "cycle"),
 	"estimate_unread": (_U + "readings.estimate_unread", "cycle"),
 	"upload_readings": (_U + "readings.upload_readings", "cycle"),
 	"migration_check": (_U + "doctype.migration_batch.migration_batch.check", "name"),

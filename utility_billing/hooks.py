@@ -157,6 +157,8 @@ scheduler_events = {
 		"utility_billing.utility_billing.gl.daily",
 		# Reminders before the due date and overdue notices (FS-NTF-01)
 		"utility_billing.utility_billing.notify.daily",
+		# A saved photo archive's ZIP leaves the server after a week, its cycle's photographs after the society's months (increment 75)
+		"utility_billing.utility_billing.photo_archive.daily",
 		# Installments paid or missed (FS-WF-05)
 		"utility_billing.utility_billing.plans.daily",
 		# Reminders and escalation of waiting approvals; delegations start and end (FS-ACC-07)

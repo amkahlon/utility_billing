@@ -28,6 +28,17 @@
   "close_section",
   "closed_by",
   "closed_on",
+  "archive_section",
+  "archive_status",
+  "archive_file",
+  "archive_photos",
+  "archive_problems",
+  "cb_archive",
+  "archive_built_on",
+  "archive_sha256",
+  "archive_saved_by",
+  "archive_saved_on",
+  "photos_removed_on",
   "routes_section",
   "route_assignments"
  ],
@@ -164,12 +175,81 @@
    "fieldtype": "Table",
    "label": "Reader for Each Route",
    "options": "Cycle Route Assignment"
+  },
+  {
+   "fieldname": "archive_section",
+   "fieldtype": "Section Break",
+   "label": "Photo Archive",
+   "depends_on": "eval:doc.status=='Closed'",
+   "description": "Under Archive: Archive Photographs makes one file of the cycle's meter photographs for the office computer; Archive Saved confirms it is kept there and copied. The server removes its own copies later, as set in Phone App Settings."
+  },
+  {
+   "fieldname": "archive_status",
+   "fieldtype": "Select",
+   "label": "Archive",
+   "options": "\nBuilt\nSaved\nPhotos Removed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "archive_file",
+   "fieldtype": "Attach",
+   "label": "Archive File (ZIP)",
+   "read_only": 1
+  },
+  {
+   "fieldname": "archive_photos",
+   "fieldtype": "Int",
+   "label": "Photographs Archived",
+   "read_only": 1
+  },
+  {
+   "fieldname": "archive_problems",
+   "fieldtype": "Int",
+   "label": "Photographs Missing or Changed",
+   "read_only": 1,
+   "description": "A photograph whose file is gone or no longer matches the fingerprint the phone sent. Such a cycle's photographs are never removed from the server."
+  },
+  {
+   "fieldname": "cb_archive",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "archive_built_on",
+   "fieldtype": "Datetime",
+   "label": "Archived On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "archive_sha256",
+   "fieldtype": "Data",
+   "label": "Archive Fingerprint (SHA-256)",
+   "read_only": 1,
+   "description": "Check the copy on the office computer against this (Windows: certutil -hashfile <file> SHA256)."
+  },
+  {
+   "fieldname": "archive_saved_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Saved Confirmed By",
+   "read_only": 1
+  },
+  {
+   "fieldname": "archive_saved_on",
+   "fieldtype": "Datetime",
+   "label": "Saved Confirmed On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "photos_removed_on",
+   "fieldtype": "Datetime",
+   "label": "Server Photographs Removed On",
+   "read_only": 1
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-14 23:00:00.000000",
+ "modified": "2026-12-02 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Reading Cycle",

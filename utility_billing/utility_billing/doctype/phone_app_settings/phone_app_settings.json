@@ -23,7 +23,9 @@
   "cb_phone",
   "photo_max_side",
   "photo_quality",
-  "photos_wifi_only"
+  "photos_wifi_only",
+  "sb_archive",
+  "server_photo_months"
  ],
  "fields": [
   {
@@ -143,11 +145,23 @@
    "default": "0",
    "label": "Send photos on Wi-Fi only",
    "description": "Readings always go at once; their photos wait for Wi-Fi."
+  },
+  {
+   "fieldname": "sb_archive",
+   "fieldtype": "Section Break",
+   "label": "Photo Archive"
+  },
+  {
+   "fieldname": "server_photo_months",
+   "fieldtype": "Int",
+   "default": "24",
+   "label": "Keep Photos on the Server (months)",
+   "description": "After a cycle's billing month, for cycles whose photo archive is confirmed saved on the office computer. Then the server's copies are removed; fingerprints stay on record. 0: keep them on the server."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-01 21:00:00.000000",
+ "modified": "2026-12-02 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Phone App Settings",
