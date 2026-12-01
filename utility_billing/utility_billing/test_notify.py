@@ -397,10 +397,10 @@ class IntegrationTestNotify(BillingCase):
 		info = notify.run_messages(run.name)
 		self.assertEqual((info["missing"], info["bills"], info["writing"], info["can_write"]), (1, 1, False, True))
 		items = dashboard.get_dashboard(society=SOC, month="2026-10-01")["attention"]
-		self.assertIn("1 posted bills have no bill message", [i["title"] for i in items])
+		self.assertIn("1 posted bill has no bill message", [i["title"] for i in items])
 		notify.write_bill_messages(run.name)
 		items = dashboard.get_dashboard(society=SOC, month="2026-10-01")["attention"]
-		self.assertNotIn("1 posted bills have no bill message", [i["title"] for i in items])
+		self.assertNotIn("1 posted bill has no bill message", [i["title"] for i in items])
 		# while posting's own job writes them, the button's job waits
 		with patch.object(notify, "writing_now", return_value=True):
 			frappe.db.delete("Message Log", {"event": "bill.issued"})

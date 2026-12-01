@@ -544,8 +544,8 @@ body[data-path="login"] .web-footer, body[data-path="login"] footer { color: #94
 .ub-agetbl tr.is-zero td { color: var(--ub-faint); } .ub-agetbl tr.is-zero .ub-key { opacity: .45; }
 
 /* operating figures */
-.ub-ops { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px; }
-@media (min-width: 1750px) { .ub-ops { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
+.ub-ops { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+/* increment 74: eight cards, two rows of four */
 .ub-op { display: flex; gap: 12px; align-items: flex-start; background: var(--ub-card); border: 1px solid var(--ub-line); border-radius: 14px; padding: 14px 16px; box-shadow: var(--ub-shadow); min-width: 0; transition: box-shadow .15s ease; }
 .ub-op:hover { box-shadow: var(--ub-shadow-lift); }
 .ub-op-icon { width: 32px; height: 32px; border-radius: 9px; background: var(--ub-blue-soft); color: var(--ub-blue); display: flex; align-items: center; justify-content: center; flex: none; }

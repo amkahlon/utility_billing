@@ -2,7 +2,7 @@
 // Home dashboard (increment 61: rebuilt as an executive overview). Every figure comes from
 // utility_billing.utility_billing.dashboard.get_dashboard, already worked out; this file only lays it out and draws the charts.
 //
-// Layout, top to bottom: the four headline figures (billed, collected, collection efficiency, owed); billing and collection
+// Layout, top to bottom: the four headline figures (billed, collection efficiency with what was collected, line losses, owed); billing and collection
 // over 12 months beside what consumers owe by age; the operating figures; where the money comes from (charges, categories,
 // channels); the billing cycle, what needs attention and the insights; line losses by feeder.
 // Charts follow one set of rules: one axis per chart, thin marks with 4px rounded ends, colours by role from the CSS tokens
@@ -51,9 +51,12 @@ if (!window.ub_icon) {
 	const REFRESH = '<svg viewBox="0 0 16 16" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg>';
 	const AGE_CLASS = ["age-due", "age-1", "age-2", "age-3", "age-4", "age-5", "age-go"];
 	// the operating tiles, in this order, from the server's cards (keyed by their icon)
+	// [card, where it opens, icon]. Line losses moved to the headline row in increment 74; units lost, the average rate and the
+	// feeders above the loss limit took its place.
 	const OPS = [
-		["connections", "active-connections"], ["units", "Consumption Analytics"], ["defaulters", "ub-recovery"],
-		["losses", "AT&C Losses"], ["meters", "Defective Meters"], ["service", "Service Requests and Service Standards"],
+		["connections", "active-connections"], ["units", "Consumption Analytics"], ["lost", "Line Losses by Feeder and Transformer", "losses"],
+		["rate", "DISCO Bill vs Resident Billing", "receipt"], ["defaulters", "ub-recovery"], ["feeders", "Highest Loss Feeders and Loss Trend", "bolt"],
+		["meters", "Defective Meters"], ["service", "Service Requests and Service Standards"],
 	];
 
 	window.UtilityBillingDashboard = class UtilityBillingDashboard {
@@ -246,9 +249,9 @@ if (!window.ub_icon) {
 			const dl = h.delta;
 			const chip = dl
 				? `<span class="ub-delta ${dl.good === true ? "good" : dl.good === false ? "bad" : "flat"}">${ARROW[dl.dir]}${e(dl.text)}</span><span class="ub-vs">${e(h.vs)}</span>`
-				: `<span class="ub-vs">${__("No earlier month to compare")}</span>`;
+				: h.raw === null || h.raw === undefined ? "" : `<span class="ub-vs">${__("No earlier month to compare")}</span>`;
 			const gauge = h.key === "efficiency" ? `<div class="ub-gauge" data-gauge="${h.gauge == null ? "" : h.gauge}" data-target="${h.target}"></div>` : "";
-			const tone = h.tone ? `<span class="ub-status ${e(h.tone)}"><i></i>${h.tone === "green" ? __("On target") : h.tone === "amber" ? __("Below target") : __("Well below target")}</span>` : "";
+			const tone = h.status ? `<span class="ub-status ${e(h.status.tone)}"><i></i>${e(h.status.text)}</span>` : "";
 			return `<article class="ub-card ub-hero span-3" data-drill="${e(h.drill)}" role="button" tabindex="0" aria-label="${e(h.label)}: ${e(h.value)}">
 				<div class="ub-hero-label">${e(h.label)}</div>
 				<div class="ub-hero-row"><div><div class="ub-hero-value">${e(h.value)}</div><div class="ub-hero-sub">${e(h.sub)}</div></div>${gauge}</div>
@@ -279,11 +282,11 @@ if (!window.ub_icon) {
 			const by = {};
 			d.kpis.forEach((k) => (by[k.icon] = k));
 			return OPS.filter(([key]) => by[key])
-				.map(([key, drill]) => {
+				.map(([key, drill, icon]) => {
 					const k = by[key];
 					const empty = k.raw === null || k.raw === undefined;
 					return `<div class="ub-op ${empty ? "is-empty" : ""}" data-drill="${e(k.drill || drill)}" role="button" tabindex="0">
-						<div class="ub-op-icon">${ub_icon(key)}</div>
+						<div class="ub-op-icon">${ub_icon(icon || key)}</div>
 						<div class="ub-op-body"><div class="ub-op-label">${e(k.label)}</div><div class="ub-op-value">${e(k.value)}</div>
 						<div class="ub-op-note"><span class="ub-dot ${e(k.tone)}"></span>${e(k.note)}</div></div></div>`;
 				})
@@ -383,20 +386,25 @@ if (!window.ub_icon) {
 		}
 
 		spark(h, W) {
+			// A month with no figure (no DISCO bill, for the losses trend) is null: the line breaks there and has no area under it.
 			const values = h.spark || [];
 			const H = 40;
-			if (values.length < 2 || !values.some((v) => v)) return "";
-			const hi = Math.max(...values), lo = Math.min(0, ...values), span = hi - lo || 1;
+			const known = values.filter((v) => v !== null && v !== undefined);
+			if (values.length < 2 || !known.some((v) => v)) return "";
+			const hi = Math.max(...known), lo = Math.min(0, ...known), span = hi - lo || 1;
 			const x = (i) => 2 + (i / (values.length - 1)) * (W - 8);
 			const y = (v) => H - 4 - ((v - lo) / span) * (H - 10);
-			const line = values.map((v, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`).join(" ");
+			const gap = (v) => v === null || v === undefined;
+			const line = values.map((v, i) => (gap(v) ? "" : `${i && !gap(values[i - 1]) ? "L" : "M"}${x(i).toFixed(1)} ${y(v).toFixed(1)}`)).join(" ");
 			const months = this.data.series.map((m) => m.month);
-			const fmt = (v) => (h.key === "efficiency" ? `${v}%` : rs(v));
-			const hits = values.map((v, i) => `<rect class="hit" x="${x(i) - (W - 8) / (values.length - 1) / 2}" y="0" width="${(W - 8) / (values.length - 1)}" height="${H}" data-tip="${e(`${months[i]}: ${fmt(v)}`)}"/>`).join("");
+			const fmt = (v) => (gap(v) ? __("not recorded") : h.percent ? `${v}%` : rs(v));
+			const what = h.spark_label ? `${h.spark_label}, ` : "";
+			const hits = values.map((v, i) => `<rect class="hit" x="${x(i) - (W - 8) / (values.length - 1) / 2}" y="0" width="${(W - 8) / (values.length - 1)}" height="${H}" data-tip="${e(`${what}${months[i]}: ${fmt(v)}`)}"/>`).join("");
 			const end = values.length - 1;
+			const area = values.some(gap) ? "" : `<path class="s-area" d="${line} L${x(end)} ${H} L${x(0)} ${H}Z"/>`;
+			const dot = gap(values[end]) ? "" : `<circle class="s-dot" cx="${x(end)}" cy="${y(values[end])}" r="4"/>`;
 			return `<svg class="ub-svg ub-spark2" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" aria-hidden="true">
-				<path class="s-area" d="${line} L${x(end)} ${H} L${x(0)} ${H}Z"/><path class="s-line" d="${line}"/>
-				<circle class="s-dot" cx="${x(end)}" cy="${y(values[end])}" r="4"/>${hits}</svg>`;
+				${area}<path class="s-line" d="${line}"/>${dot}${hits}</svg>`;
 		}
 
 		gauge(value, target) {

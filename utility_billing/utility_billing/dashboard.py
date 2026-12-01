@@ -104,6 +104,43 @@ def line_loss_card(society, month, series, today=None):
 	return kpi(_(ATC_LABEL), f"{cur['atc']:.1f}%", note, tone, cur["atc"])
 
 
+def disco_unit_cost(bill) -> float | None:
+	"""What the society pays the DISCO for a unit: the per-unit parts of its bill (energy, FPA, QTA) over the units on it; the
+	bill's total when those parts aren't entered. None without a bill."""
+	if not bill or flt(bill.units_kwh) <= 0:
+		return None
+	per_unit = flt(bill.energy_amount) + flt(bill.fpa_amount) + flt(bill.qta_amount)
+	return (per_unit or flt(bill.total_amount)) / flt(bill.units_kwh) or None
+
+
+def losses_hero(society, month, series, today=None, card=None) -> dict:
+	"""Line losses in the headline row (increment 74, user 2026-12-01: "Losses should also be displayed on top"): the loss, the
+	units lost and roughly what the society paid the DISCO for them, the change against last month and a 12-month trend of the
+	line loss. The figure follows the card's rule (increment 63): the line loss until the bills fall due, AT&C after."""
+	card = card or line_loss_card(society, month, series, today)
+	months =mis.last_months(month, 12)
+	trend = [(losses.society_loss(society, m) or {}).get("loss_pct") for m in months]
+	hero = {"key": "losses", "label": card["label"], "value": card["value"], "raw": card["raw"], "drill": card.get("drill") or "AT&C Losses",
+	        "spark": trend if any(v is not None for v in trend) else None, "spark_label": _("Line loss"), "percent": True,
+	        "vs": _("vs. {0}").format(getdate(add_months(month, -1)).strftime("%b")), "delta": None, "status": None}
+	cur = losses.society_loss(society, month)
+	if not cur:
+		return {**hero, "sub": _("Needs the DISCO bill, not recorded yet")}
+	if cur["status"] == losses.CHECK:
+		hero["sub"] = _("More billed than came in: check the DISCO bill")
+	else:
+		cost = disco_unit_cost(losses.disco_bill(society, month))
+		lost = _("{0} kWh lost").format(f"{cur['loss_kwh']:,.0f}")
+		hero["sub"] = _("{0} · about {1} at the DISCO's rate").format(lost, rs(cur["loss_kwh"] * cost)) if cost else lost
+	hero["status"] = {"tone": losses.TONE[cur["status"]], "text": _(cur["status"])}
+	if card["raw"] is not None and len(series) > 1:
+		prev = losses.at_c_for(society, add_months(month, -1), series[-2])
+		was = prev and (prev["atc"] if card["label"] == _(ATC_LABEL) else prev["loss_pct"])
+		if was is not None and prev:
+			hero["delta"] = delta(card["raw"], was, up_is_good=False, points=True)
+	return hero
+
+
 def defaulter_stats(society, as_of, aged=None):
 	"""(accounts with something 60+ days overdue, the amount that is 60+ days overdue). `aged`: mis.aging_for(..., detail=True)
 	when the caller has it (the same figures as the Defaulters report: the age floored at 0)."""
@@ -195,26 +232,37 @@ def delta(now, before, up_is_good=True, points=False):
 	return {"text": text, "dir": "up" if up else "down", "good": up == up_is_good}
 
 
-def headline_of(society, month, series, fig, cards) -> list[dict]:
-	"""The four figures the dashboard leads with: billed, collected, collection efficiency and what consumers owe, each with its
-	change against last month and its 12-month trend."""
+def efficiency_status(rate, due):
+	"""The efficiency card's status: none without bills; while the bills aren't due yet, the due date in grey, not a red "well below
+	target" (increment 74: on the demo it read 0.0% in red a week before the due date); after it, against the target."""
+	if rate is None:
+		return None, None
+	if due:
+		return MUTED, _("Bills due {0}").format(getdate(due).strftime("%-d %b"))
+	tone = GOOD if rate >= TARGET else WARN if rate >= 60 else BAD
+	return tone, {GOOD: _("On target"), WARN: _("Below target"), BAD: _("Well below target")}[tone]
+
+
+def headline_of(society, month, series, fig, cards, today=None) -> list[dict]:
+	"""The four figures the dashboard leads with: billed, collection efficiency (with what was collected), line losses and what
+	consumers owe, each with its change against last month and, where there is a monthly history, its 12-month trend.
+	Increment 74: collected folded into the efficiency card, and line losses moved up from the cards below."""
 	cur, prev = series[-1], series[-2] if len(series) > 1 else {}
 	by = {c["icon"]: c for c in cards}
 	rate = cur["rate"] if cur["bills"] else None
 	prev_name = getdate(add_months(month, -1)).strftime("%b")
 	vs = _("vs. {0}").format(prev_name)
+	tone, status = efficiency_status(rate, collection_due(society, month, today or nowdate()))
 	return [
 		{"key": "billed", "label": _("Billed this cycle"), "value": rs(cur["billed"]), "raw": cur["billed"],
 		 "sub": (_("1 bill") if cur["bills"] == 1 else _("{0} bills").format(f"{cur['bills']:,}")) if cur["bills"] else _("No bills in this cycle"),
 		 "delta": delta(cur["billed"], prev.get("billed")), "vs": vs, "spark": [m["billed"] for m in series], "drill": "Bill Register"},
-		{"key": "collected", "label": _("Collected"), "value": rs(cur["collected"]), "raw": cur["collected"],
-		 "sub": _("of {0} payable").format(rs(cur["payable"])) if cur["payable"] else _("Nothing payable yet"),
-		 "delta": delta(cur["collected"], prev.get("collected")), "vs": vs, "spark": [m["collected"] for m in series], "drill": "Collections"},
 		{"key": "efficiency", "label": _("Collection efficiency"), "value": f"{rate:.1f}%" if rate is not None else "—", "raw": rate,
-		 "sub": _("Target {0}%").format(TARGET), "gauge": rate, "target": TARGET,
-		 "tone": None if rate is None else GOOD if rate >= TARGET else WARN if rate >= 60 else BAD,
+		 "sub": _("{0} collected of {1} payable").format(rs(cur["collected"]), rs(cur["payable"])) if cur["payable"] else _("Nothing payable yet"),
+		 "gauge": rate, "target": TARGET, "tone": tone, "status": {"tone": tone, "text": status} if status else None, "percent": True,
 		 "delta": delta(rate, prev.get("rate"), points=True) if rate is not None and prev.get("bills") else None, "vs": vs,
 		 "spark": [m["rate"] for m in series], "drill": "Collection vs Billing by Category and Block"},
+		losses_hero(society, month, series, today, by.get("losses")),
 		{"key": "receivable", "label": _("Owed by consumers"), "value": rs(fig.owed), "raw": fig.owed,
 		 "sub": _("of which arrears {0}").format(by["arrears"]["value"]) if by.get("arrears") else "",
 		 "delta": delta(fig.owed, fig.before.owed, up_is_good=False), "vs": _("vs. 1 {0}").format(getdate(month).strftime("%b")),
@@ -267,7 +315,39 @@ def kpis_of(society, month, series, as_of, fig=None, today=None):
 		    BAD if defaulters else GOOD, defaulters),
 		kpi(_("Defective meters"), f"{len(defective):,}", _("{0} not updated for 2+ months").format(stale), WARN if stale else MUTED, len(defective)),
 		service_card(society, as_of),
+		units_lost_card(society, month),
+		rate_card(society, month, cur),
+		feeders_card(society, month),
 	]
+
+
+def units_lost_card(society, month):
+	"""Increment 74: the units that came in and were billed to nobody."""
+	cur = losses.society_loss(society, month)
+	if not cur:
+		return kpi(_("Units lost"), "—", _("Needs the DISCO bill"), MUTED)
+	return {**kpi(_("Units lost"), f"{cur['loss_kwh']:,.0f} kWh", _("of {0} kWh received").format(f"{cur['input_kwh']:,.0f}"),
+	              losses.TONE[cur["status"]], cur["loss_kwh"]), "drill": "Line Losses by Feeder and Transformer"}
+
+
+def rate_card(society, month, cur):
+	"""Increment 74: what a billed unit brings in on average, against what the society pays the DISCO for one; red when it is less."""
+	if not flt(cur["units"]):
+		return kpi(_("Average billed rate"), "—", _("No units billed in this cycle"), MUTED)
+	rate = flt(cur["billed"]) / flt(cur["units"])
+	cost = disco_unit_cost(losses.disco_bill(society, month))
+	note = _("DISCO charges Rs {0}/kWh").format(f"{cost:,.2f}") if cost else _("Billed per unit, all charges")
+	return kpi(_("Average billed rate"), f"Rs {rate:,.2f}/kWh", note, (BAD if rate < cost else GOOD) if cost else MUTED, round(rate, 2))
+
+
+def feeders_card(society, month):
+	"""Increment 74: feeders losing more than the society's high-loss level, of those with input units recorded."""
+	rows = [r for r in losses.network_losses(society, month, "Feeder") if r["item"] and flt(r["input_kwh"]) > 0]
+	if not rows:
+		return kpi(_("Feeders above the loss limit"), "—", _("No feeder input recorded"), MUTED)
+	high = sum(1 for r in rows if r["status"] == losses.HIGH)
+	return {**kpi(_("Feeders above the loss limit"), f"{high:,}", _("of {0} with input recorded").format(len(rows)), BAD if high else GOOD, high),
+	        "drill": "Highest Loss Feeders and Loss Trend"}
 
 
 def service_card(society, as_of):
@@ -301,7 +381,8 @@ def attention_of(society, month, as_of, fig=None):
 
 		counts = notify.message_counts(run)
 		if counts["missing"] and not notify.writing_now(run):  # increment 62: their consumers weren't told of the bill
-			add("amber", _("{0} posted bills have no bill message").format(f"{counts['missing']:,}"),
+			add("amber", _("1 posted bill has no bill message") if counts["missing"] == 1 else
+			    _("{0} posted bills have no bill message").format(f"{counts['missing']:,}"),
 			    _("Bill run {0}: write them from the run").format(run), ["Form", "Bill Run", run])
 
 	waiting = mis.REPORTS["pending_approvals"]["fn"](frappe._dict({"society": society}))["data"]
@@ -310,12 +391,18 @@ def attention_of(society, month, as_of, fig=None):
 		add("blue", _("{0} items waiting for approval").format(len(waiting)), _("The oldest has waited {0} days").format(oldest),
 		    ["query-report", "Pending Approvals"], {"society": society})
 
-	for r in losses.network_losses(society, month, "Feeder"):
+	feeder_rows = losses.network_losses(society, month, "Feeder")
+	for r in feeder_rows:
 		if r["status"] == losses.HIGH:
 			add("red", _("{0} is losing {1}% of its energy").format(r["name"], f"{r['loss_pct']:.1f}"),
 			    _("{0} kWh in, {1} kWh billed").format(f"{r['input_kwh']:,.0f}", f"{r['billed_kwh']:,.0f}"),
 			    ["query-report", "Line Losses by Feeder and Transformer"], {"society": society, "month": str(month)})
-	if not losses.disco_bill(society, month) and frappe.db.exists("Utility Bill", {"society": society, "billing_month": month, "docstatus": 1}):
+	bill = losses.disco_bill(society, month)
+	# increment 74: the society's loss is known but no feeder's is, so nobody can see where it is lost
+	if bill and any(r["item"] for r in feeder_rows) and not any(r["item"] and flt(r["input_kwh"]) > 0 for r in feeder_rows):
+		add("blue", _("Record feeder input units to see which feeder is losing"), _("The DISCO bill has no feeder input rows"),
+		    ["Form", "DISCO Bill", bill.name])
+	if not bill and frappe.db.exists("Utility Bill", {"society": society, "billing_month": month, "docstatus": 1}):
 		add("blue", _("Enter the DISCO bill to see line losses"), _("No DISCO bill is recorded for this month"), ["Form", "DISCO Bill", "new"],
 		    {"society": society, "billing_month": str(month)})
 
@@ -424,11 +511,13 @@ def channels_of(society, month):
 	return sorted(out, key=lambda c: -c["raw"])
 
 
-ICONS = ("connections", "billed", "collected", "arrears", "losses", "units", "defaulters", "meters", "service")
+ICONS = ("connections", "billed", "collected", "arrears", "losses", "units", "defaulters", "meters", "service", "lost", "rate", "feeders")
 
 
 def cards_of(society, month, series, as_of, fig=None, today=None):
-	"""The nine cards with an icon each and, where there is a monthly history, a sparkline of the last 12 months."""
+	"""The cards with an icon each and, where there is a monthly history, a sparkline of the last 12 months. The page shows the
+	ones its OPS list names; billed, collected, arrears and line losses are in the headline row and stay here for the CSV export
+	and the insights."""
 	sparks = {1: [m["billed"] for m in series], 2: [m["collected"] for m in series], 5: [m["units"] for m in series]}
 	cards = kpis_of(society, month, series, as_of, fig, today)
 	for i, card in enumerate(cards):
@@ -439,7 +528,8 @@ def cards_of(society, month, series, as_of, fig=None, today=None):
 
 # ---------------------------------------------------------------- the society's figures, kept for a while
 CACHE_SECONDS = 6 * 3600
-FIGURES_VERSION = 3  # raise when the figures' shape or meaning changes (3: migrated debt aged from the old bills, increment 67)
+FIGURES_VERSION = 4  # raise when the figures' shape or meaning changes (3: migrated debt aged from the old bills, increment 67;
+# 4: line losses in the headline row, increment 74)
 # A change to any of these makes the kept figures stale (a posting, a payment, a reading, a DISCO bill ...). Other changes (an
 # approval waiting, a failed message) show at the next Refresh, or the next day (the key carries the date).
 WATCHED = (("Customer Ledger Entry", "creation"), ("Utility Bill", "modified"), ("Bill Run", "modified"), ("Reading Cycle", "modified"),
@@ -474,7 +564,7 @@ def figures_for(society, month, refresh=False, allow_stale=False) -> dict:
 	feeders = feeders_of(society, month)
 	now = now_datetime()
 	data = {
-		"kpis": cards, "headline": headline_of(society, month, series, fig, cards), "ageing": ageing_of(fig),
+		"kpis": cards, "headline": headline_of(society, month, series, fig, cards, today), "ageing": ageing_of(fig),
 		"mix": mix_of(society, month), "categories": categories_of(society, month),
 		"attention": attention_of(society, month, as_of, fig), "series": series, "steps": steps, "footer": footer,
 		"feeders": feeders, "feeders_have_input": any(f["input_kwh"] != "—" for f in feeders), "channels": channels_of(society, month),
