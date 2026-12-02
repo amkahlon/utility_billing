@@ -588,6 +588,10 @@ def get_dashboard(society: str | None = None, month: str | None = None, refresh:
 	society = society or default_society(societies)
 	if not frappe.db.exists("Society", society):
 		frappe.throw(_("Society {0} not found.").format(society))
+	blocks = access.blocks_of(society=society)
+	if blocks:  # every figure here is for the whole society (increment 86)
+		return {"empty": True, "message": _("The dashboard shows the whole society, and you work on blocks {0}. "
+		                                    "Use the lists and reports: they show your blocks.").format(", ".join(blocks))}
 	month = mis.month_start(month or latest_billing_month(society))
 	today = getdate(nowdate())
 	energy = frappe.db.get_value("Society", society, "enable_electricity")

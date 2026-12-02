@@ -2392,7 +2392,7 @@ def t_ask_polish(d: Desk):
 	d.call("frappe.client.delete", doctype="AI Settings", name=saved["name"])
 
 
-@case("QA-111", "Increment 85 (FS-ACC-01): a user limited to some blocks sees only them in reports; a report that can't be limited is closed")
+@case("QA-111", "Increments 85 and 86 (FS-ACC-01): block limits are the society's choice; where on, only the user's blocks in reports, lists, records and Consumer 360")
 def t_report_block_limits(d: Desk):
 	user, soc, rec = EMAIL["rec"], S["society"], USERS["rec"]
 	name = d.call("frappe.client.get_value", doctype="User Access", filters=json.dumps({"user": user}), fieldname="name")
@@ -2401,11 +2401,20 @@ def t_report_block_limits(d: Desk):
 	try:
 		d.save_doc(dict(before or {"doctype": "User Access", "user": user, "societies": [{"society": soc}]},
 		                blocks=[{"society": soc, "block": f"NOBLOCK{RUN}"}]))
+		# increment 86: blocks entered limit nobody until the society switches them on
+		eq(len([r for r in rows_of(run_report(rec, "Defaulters")) if r.get("connection") not in (None, "Total")]), len(open_rows), "no limit while the society's switch is off")
+		d.save_doc(dict(d.get("Society", soc), use_block_limits=1))
 		res = run_report(rec, "Defaulters")
 		eq((rows_of(res), "Limited to your blocks" in (res.get("message") or "")), ([], True), "no account of another block is listed")
 		eq(rows_of(run_report(rec, "Defaulters", block="A")), [], "asking for another block doesn't open it")
 		expect_error(lambda: run_report(rec, "Recovery against Target"), "limited to your blocks")
+		# increment 86: the lists, a record opened by its number, and Consumer 360
+		conn = S.get("connection") or d.call("frappe.client.get_list", doctype="Connection", filters=json.dumps({"society": soc}), limit_page_length=1)[0]["name"]
+		eq(rec.call("frappe.client.get_list", doctype="Connection", filters=json.dumps({"society": soc}), limit_page_length=5), [], "no account of another block in the list")
+		expect_error(lambda: rec.get("Connection", conn))
+		eq(rec.call("utility_billing.utility_billing.consumer360.search", text=conn), [], "Consumer 360 doesn't find it")
 	finally:
+		d.save_doc(dict(d.get("Society", soc), use_block_limits=0))
 		if before:
 			d.save_doc(dict(d.get("User Access", before["name"]), blocks=[]))
 		else:
@@ -2414,6 +2423,7 @@ def t_report_block_limits(d: Desk):
 				d.call("frappe.client.delete", doctype="User Access", name=made["name"])
 	again = [r for r in rows_of(run_report(rec, "Defaulters")) if r.get("connection") not in (None, "Total")]
 	eq(len(again), len(open_rows), "without blocks the user sees every block again")
+	eq(bool(rec.call("frappe.client.get_list", doctype="Connection", filters=json.dumps({"society": soc}), limit_page_length=5)), True, "and every account in the list")
 
 
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")

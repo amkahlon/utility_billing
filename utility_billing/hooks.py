@@ -223,13 +223,16 @@ scheduler_events = {
 # -----------
 # Permissions evaluated in scripted ways
 
-# permission_query_conditions = {
-# 	"Event": "frappe.desk.doctype.event.event.get_permission_query_conditions",
-# }
-#
-# has_permission = {
-# 	"Event": "frappe.desk.doctype.event.event.has_permission",
-# }
+# Block limits in the lists and records (increment 86): only where a society switched "Limit Users to Their Blocks" on and the
+# user has blocks in User Access. The DocTypes are access.BLOCK_FIELDS (a test keeps the two lists the same).
+_BLOCK_DOCTYPES = [
+	"Property", "Connection", "Utility Bill", "Meter Reading", "Payment Receipt", "Customer Ledger Entry", "Account Adjustment", "Bill Dispute",
+	"Bill Revision", "Court Hold", "Due Date Extension", "Fee Charge", "Former Occupant Balance", "Held Amount", "Installment Plan", "Legacy Bill",
+	"Message Log", "Phone Reading Session", "RA Finding", "Recovery Case", "Recovery Notice", "Refund", "Security Deposit", "Service Agreement",
+	"Service Request", "Write Off", "Meter", "Suspense Payment",
+]
+permission_query_conditions = {dt: "utility_billing.utility_billing.access.block_query" for dt in _BLOCK_DOCTYPES}
+has_permission = {dt: "utility_billing.utility_billing.access.block_permission" for dt in _BLOCK_DOCTYPES}
 
 # Document Events
 # ---------------

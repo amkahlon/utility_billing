@@ -69,6 +69,8 @@ def lookup(reference: str):
 			        "consumer": consumer, "consumer_name": frappe.db.get_value("Consumer", consumer, "consumer_name")}
 	e = account.enquiry(ref)
 	conn = e.get("connection")
+	if conn and not access_mod().connection_allowed(conn):  # a cashier limited to some blocks (increment 86)
+		frappe.throw(frappe._("Account {0} isn't in your blocks.").format(ref), frappe.PermissionError)
 	prop = frappe.db.get_value("Property", frappe.db.get_value("Connection", conn, "property"), ["property_no", "block"], as_dict=True) if conn \
 		and frappe.db.exists("Connection", conn) else None
 	bill = frappe.db.get_value("Utility Bill", e["bill"], ["billing_month", "current_amount", "arrears"], as_dict=True) if e.get("bill") \
@@ -83,8 +85,17 @@ def post(reference: str, amount: float, mode: str = "Cash", instrument_no: str |
          instrument_date: str | None = None):
 	"""Post a counter payment (an ordinary Payment Receipt) and return its number for the receipt print."""
 	require()
+	conn = account.connection_of((reference or "").strip())
+	if conn and not access_mod().connection_allowed(conn):
+		frappe.throw(frappe._("Account {0} isn't in your blocks.").format(reference), frappe.PermissionError)
 	r = frappe.get_doc({"doctype": "Payment Receipt", "payment_channel": "Counter", "reference_no": (reference or "").strip(), "amount": flt(amount),
 	                    "mode": mode, "instrument_no": instrument_no, "bank_name": bank_name, "instrument_date": instrument_date})
 	r.insert()
 	r.submit()
 	return {"name": r.name, "balance_after": flt(r.balance_after), "amount": flt(r.amount)}
+
+
+def access_mod():
+	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	return access
