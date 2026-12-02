@@ -12,6 +12,7 @@ frappe.pages["ub-ask"].on_page_load = function (wrapper) {
 			<div class="ub-head"><div><div class="ub-hello">${__("AI analytics")}</div><h1>${__("Ask Your Data")}</h1>
 				<p>${__("Ask in plain words. The answer comes only from your society's reports, run with your own rights, and names the reports it used.")}</p></div>
 				<div class="ub-tools"><select class="ub-select ub-soc">${socs.map((s) => `<option value="${e(s.name)}">${e(s.society_name)}</option>`).join("")}</select></div></div>
+			<div class="ub-ai-note"></div>
 			<section class="ub-card"><div class="ub-ask-box">
 				<input class="form-control ub-q" placeholder="${__("For example: which blocks collected least last month?")}">
 				<button class="ub-btn ub-btn-primary ub-go">${__("Ask")}</button></div>
@@ -20,7 +21,20 @@ frappe.pages["ub-ask"].on_page_load = function (wrapper) {
 				<div class="ub-ask-box"><input class="form-control ub-acc" placeholder="${__("Account number")}">
 				<button class="ub-btn ub-explain">${__("Explain")}</button></div><div class="ub-exp" style="margin-top:12px"></div>
 				<div class="ub-kpi-note">${__("Scores are in the Theft Suspicion report. A score is a reason to inspect, not proof.")}</div></section>`);
-		$root.on("change", ".ub-soc", (ev) => (society = ev.target.value));
+		// the licence and the limits (increment 78): said before a question is typed, not only as an error after it
+		const note = (text, kind) => $root.find(".ub-ai-note").html(text ? `<div class="alert alert-${kind}" style="margin-bottom:12px">${e(text)}</div>` : "");
+		const check = () => {
+			if (!society) return;
+			frappe.xcall("utility_billing.utility_billing.ai.status", { society }).then((r) => {
+				const ask = r.features.find((f) => f.feature === "Ask");
+				note(ask.refusal || r.warning, ask.refusal ? "info" : "warning");
+			});
+		};
+		check();
+		$root.on("change", ".ub-soc", (ev) => {
+			society = ev.target.value;
+			check();
+		});
 		const ask = () => {
 			const q = $root.find(".ub-q").val();
 			const out = $root.find(".ub-out").html(`<div class="ub-kpi-note">${__("Working it out…")}</div>`);
@@ -33,6 +47,7 @@ frappe.pages["ub-ask"].on_page_load = function (wrapper) {
 						}).join("; ")}</div>`
 						: "";
 					out.html(`<div class="ub-answer">${e(r.answer)}</div>${used}`);
+					if (r.warning) note(r.warning, "warning");
 				})
 				.catch(() => out.html(""));
 		};

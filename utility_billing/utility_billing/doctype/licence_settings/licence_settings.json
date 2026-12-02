@@ -17,7 +17,10 @@
   "seller_tax_no",
   "cb2",
   "invoice_day",
-  "payment_instructions"
+  "payment_instructions",
+  "ai_section",
+  "ai_modules",
+  "ai_source"
  ],
  "fields": [
   {
@@ -99,11 +102,29 @@
    "fieldname": "payment_instructions",
    "fieldtype": "Small Text",
    "label": "Payment Instructions"
+  },
+  {
+   "fieldname": "ai_section",
+   "fieldtype": "Section Break",
+   "label": "AI Add-on",
+   "description": "The AI modules this site may use. With a control site, they are read from it every day and what is entered here is replaced."
+  },
+  {
+   "fieldname": "ai_modules",
+   "fieldtype": "Table",
+   "label": "AI Modules",
+   "options": "Licence AI Module"
+  },
+  {
+   "fieldname": "ai_source",
+   "fieldtype": "Data",
+   "label": "AI Modules Last Received",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-16 22:00:00.000000",
+ "modified": "2026-12-02 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Licence Settings",

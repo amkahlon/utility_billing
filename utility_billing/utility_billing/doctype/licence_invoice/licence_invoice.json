@@ -17,6 +17,7 @@
   "rate",
   "amount",
   "minimum_applied",
+  "ai_amount",
   "net_amount",
   "cb2",
   "tax_percent",
@@ -25,7 +26,9 @@
   "paid_amount",
   "outstanding",
   "currency",
-  "amended_from"
+  "amended_from",
+  "ai_section",
+  "ai_lines"
  ],
  "fields": [
   {
@@ -107,7 +110,7 @@
   {
    "fieldname": "amount",
    "fieldtype": "Currency",
-   "label": "Accounts \u00d7 Rate",
+   "label": "Accounts × Rate",
    "read_only": 1,
    "options": "currency"
   },
@@ -181,11 +184,30 @@
    "read_only": 1,
    "no_copy": 1,
    "print_hide": 1
+  },
+  {
+   "fieldname": "ai_amount",
+   "fieldtype": "Currency",
+   "label": "AI Add-on",
+   "options": "currency",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_section",
+   "fieldtype": "Section Break",
+   "label": "AI Add-on"
+  },
+  {
+   "fieldname": "ai_lines",
+   "fieldtype": "Table",
+   "label": "AI Modules Charged",
+   "options": "Licence AI Module",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-16 22:00:00.000000",
+ "modified": "2026-12-02 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Licence Invoice",

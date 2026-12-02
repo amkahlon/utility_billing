@@ -1,0 +1,77 @@
+{
+ "actions": [],
+ "creation": "2026-12-02 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "module",
+  "plan",
+  "from_date",
+  "to_date",
+  "monthly_fee",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "module",
+   "fieldtype": "Select",
+   "label": "AI Module",
+   "options": "Insights\nAsk\nExplanations",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "plan",
+   "fieldtype": "Select",
+   "label": "Plan",
+   "options": "Trial\nSubscribed\nSuspended",
+   "reqd": 1,
+   "default": "Trial",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "A trial is free and ends on its To date. Suspended stops the module at once."
+  },
+  {
+   "fieldname": "from_date",
+   "fieldtype": "Date",
+   "label": "From",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "to_date",
+   "fieldtype": "Date",
+   "label": "To",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Empty: no end date."
+  },
+  {
+   "fieldname": "monthly_fee",
+   "fieldtype": "Currency",
+   "label": "Monthly Fee",
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "Charged on the licence invoice for each month the module is subscribed. Kept on the control site."
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Data",
+   "label": "Note"
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Licence AI Module",
+ "owner": "Administrator",
+ "states": [],
+ "row_format": "Dynamic",
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": [],
+ "modified": "2026-12-02 10:00:00.000000"
+}

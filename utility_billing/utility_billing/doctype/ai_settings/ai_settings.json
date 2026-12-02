@@ -5,6 +5,7 @@
  "engine": "InnoDB",
  "field_order": [
   "society",
+  "licence_html",
   "features_section",
   "enable_insights",
   "enable_ask",
@@ -12,6 +13,10 @@
   "cb1",
   "send_names",
   "monthly_call_limit",
+  "monthly_cost_limit",
+  "warn_at_percent",
+  "daily_calls_per_user",
+  "max_tokens_per_call",
   "model_section",
   "model",
   "api_key",
@@ -105,11 +110,42 @@
    "label": "Estimated Cost This Month (USD)",
    "read_only": 1,
    "options": "USD"
+  },
+  {
+   "fieldname": "monthly_cost_limit",
+   "fieldtype": "Currency",
+   "label": "Monthly Cost Limit (USD)",
+   "options": "USD",
+   "description": "Calls are refused once this month's cost reaches it. Empty: no cost limit."
+  },
+  {
+   "fieldname": "warn_at_percent",
+   "fieldtype": "Percent",
+   "label": "Warn At",
+   "default": "80",
+   "description": "A warning shows once this share of the call or cost limit is used."
+  },
+  {
+   "fieldname": "daily_calls_per_user",
+   "fieldtype": "Int",
+   "label": "Daily Calls per User",
+   "description": "Empty: no limit per user."
+  },
+  {
+   "fieldname": "max_tokens_per_call",
+   "fieldtype": "Int",
+   "label": "Longest Answer (tokens)",
+   "description": "Empty: 4,000."
+  },
+  {
+   "fieldname": "licence_html",
+   "fieldtype": "HTML",
+   "label": "Licence"
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-16 22:00:00.000000",
+ "modified": "2026-12-02 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "AI Settings",

@@ -65,7 +65,9 @@ def record_usage(month):
 	if doc.status == "Accepted":
 		return doc
 	lines = count_usage(month)
-	doc.update({"month": month, "status": doc.status or "Counted", "accounts": sum(x["accounts"] for x in lines)})
+	ai_calls, ai_cost = ai_usage(month)
+	doc.update({"month": month, "status": doc.status or "Counted", "accounts": sum(x["accounts"] for x in lines),
+	            "ai_calls": ai_calls, "ai_cost_usd": ai_cost})
 	doc.set("lines", lines)
 	doc.flags.ignore_permissions = True
 	doc.save()
@@ -81,7 +83,8 @@ def send_usage(usage):
 	if not (s.control_url and key):
 		return False
 	payload = {"month": str(usage.month), "site": frappe.local.site,
-	           "lines": [{"society": x.society, "utility": x.utility, "accounts": cint(x.accounts)} for x in usage.lines]}
+	           "lines": [{"society": x.society, "utility": x.utility, "accounts": cint(x.accounts)} for x in usage.lines],
+	           "ai_calls": cint(usage.ai_calls), "ai_cost_usd": flt(usage.ai_cost_usd)}
 	url = s.control_url.rstrip("/") + "/api/method/utility_billing.utility_billing.licensing.receive_usage"
 	try:
 		r = requests.post(url, json=payload, headers={KEY_HEADER: key}, timeout=30)
@@ -94,6 +97,8 @@ def send_usage(usage):
 	frappe.db.set_single_value("Licence Settings", {"last_error": None if accepted else (reply.get("error") or f"HTTP {getattr(r, 'status_code', '-')}"),
 	                                                 **({"last_sent_month": usage.month} if accepted else {})})
 	frappe.clear_document_cache("Licence Settings", "Licence Settings")
+	if accepted and "ai_modules" in reply:
+		store_ai_modules(reply["ai_modules"])
 	return accepted
 
 
@@ -110,14 +115,28 @@ def send_now(month: str | None = None):
 
 # ---------------------------------------------------------------- the control site: receiving
 @frappe.whitelist(allow_guest=True, methods=["POST"])
-def receive_usage(month=None, site=None, lines=None):
-	"""Called by a society's site with its licence key in the X-UMS-Licence-Key header."""
+def _calling_client():
+	"""The Licence Client whose key the calling site sent, or an error."""
 	if not is_control():
 		frappe.throw(_("This isn't the SoftVerx control site."), frappe.PermissionError)
 	key = frappe.get_request_header(KEY_HEADER) if frappe.request else frappe.flags.licence_key  # (tests pass the key in a flag)
 	client = frappe.db.get_value("Licence Client", {"key_hash": key_hash(key)}, ["name", "status"], as_dict=True) if (key or "").strip() else None
 	if not client:
 		frappe.throw(_("Unknown licence key."), frappe.AuthenticationError)
+	return client
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def licence_status():
+	"""Called every day by a society's site with its licence key: the client's status and the AI modules it may use."""
+	client = _calling_client()
+	return {"status": client.status, "ai_modules": ai_modules_of(client.name)}
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def receive_usage(month=None, site=None, lines=None, ai_calls=0, ai_cost_usd=0):
+	"""Called by a society's site with its licence key in the X-UMS-Licence-Key header."""
+	client = _calling_client()
 	lines = frappe.parse_json(lines) if isinstance(lines, str) else (lines or [])
 	month = month_start(month)
 	if month >= month_start(nowdate()):
@@ -127,14 +146,16 @@ def receive_usage(month=None, site=None, lines=None):
 	frappe.set_user("Administrator")  # the key is the caller's identity; nothing else is reachable from here
 	name = frappe.db.get_value("Licence Usage", {"client": client.name, "month": month})
 	doc = frappe.get_doc("Licence Usage", name) if name else frappe.new_doc("Licence Usage")
+	modules = ai_modules_of(client.name)
 	if doc.status == "Invoiced":
-		return {"accepted": True, "usage": doc.name, "note": "already invoiced"}
+		return {"accepted": True, "usage": doc.name, "note": "already invoiced", "ai_modules": modules}
 	doc.update({"client": client.name, "month": month, "status": "Received", "sent_on": now_datetime(),
-	            "accounts": sum(x["accounts"] for x in clean), "response": f"from {site or '-'}"})
+	            "accounts": sum(x["accounts"] for x in clean), "response": f"from {site or '-'}",
+	            "ai_calls": max(cint(ai_calls), 0), "ai_cost_usd": max(flt(ai_cost_usd), 0)})
 	doc.set("lines", clean)
 	doc.flags.ignore_permissions = True
 	doc.save()
-	return {"accepted": True, "usage": doc.name, "accounts": doc.accounts}
+	return {"accepted": True, "usage": doc.name, "accounts": doc.accounts, "ai_modules": modules}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -213,10 +234,133 @@ def daily(as_of=None):
 		mark_overdue(as_of)
 		return
 	s = settings()
+	fetch_ai_modules()  # every day, so a trial that was extended or a module that was suspended takes effect within a day
 	last = add_months(month_start(as_of or nowdate()), -1)
 	if not s.control_url or (s.last_sent_month and getdate(s.last_sent_month) >= last):
 		return
 	send_usage(record_usage(last))
+
+
+# ---------------------------------------------------------------- the AI add-on (increment 78)
+# The AI features are sold apart from the product (user, 2026-12-02: the rule-based checks stay in the core; Insights, Ask and the
+# written explanations are the paid add-on). SoftVerx lists a client's modules on its Licence Client; the client's site reads them
+# every day and keeps them in its Licence Settings, which only a System Manager or Licence Manager can change. A module that isn't
+# listed isn't available; a society switches a listed module on or off for itself in AI Settings.
+AI_MODULES = ("Insights", "Ask", "Explanations")
+TRIAL, SUBSCRIBED, SUSPENDED = "Trial", "Subscribed", "Suspended"
+NOT_SUBSCRIBED, NOT_STARTED, EXPIRED, ACTIVE = "Not subscribed", "Not started", "Expired", "Active"
+AI_FIELDS = ("module", "plan", "from_date", "to_date", "monthly_fee", "note")
+
+
+def ai_state(plan, from_date, to_date, on=None) -> str:
+	"""Trial, Active, Suspended, Not started or Expired for one module row on a day."""
+	on = getdate(on or nowdate())
+	if plan == SUSPENDED:
+		return SUSPENDED
+	if from_date and getdate(from_date) > on:
+		return NOT_STARTED
+	if to_date and getdate(to_date) < on:
+		return EXPIRED
+	return TRIAL if plan == TRIAL else ACTIVE
+
+
+def ai_entitlement(on=None) -> dict:
+	"""{module: {"state", "to_date"}} for this site: the best row of each module (one that is usable now wins over an old one)."""
+	out = {m: {"state": NOT_SUBSCRIBED, "to_date": None} for m in AI_MODULES}
+	rank = {ACTIVE: 5, TRIAL: 4, SUSPENDED: 3, NOT_STARTED: 2, EXPIRED: 1, NOT_SUBSCRIBED: 0}
+	for r in settings().get("ai_modules") or []:
+		state = ai_state(r.plan, r.from_date, r.to_date, on)
+		if r.module in out and rank[state] > rank[out[r.module]["state"]]:
+			out[r.module] = {"state": state, "to_date": r.to_date}
+	return out
+
+
+def ai_refusal(module, on=None) -> str | None:
+	"""Why this site can't use an AI module today, or None when it can."""
+	if cint(frappe.conf.get("ub_ai_off")):
+		return _("AI is switched off on this site.")
+	e = ai_entitlement(on)[module]
+	if e["state"] in (ACTIVE, TRIAL):
+		return None
+	label = _(module)
+	if e["state"] == EXPIRED:
+		return _("The licence for {0} ended on {1}.").format(label, frappe.utils.formatdate(e["to_date"]))
+	if e["state"] == SUSPENDED:
+		return _("The licence for {0} is suspended.").format(label)
+	if e["state"] == NOT_STARTED:
+		return _("The licence for {0} hasn't started yet.").format(label)
+	return _("{0} isn't part of this site's licence.").format(label)
+
+
+def ai_usage(month) -> tuple[int, float]:
+	"""(calls, cost in USD) the site's AI Log recorded in a month."""
+	start = month_start(month)
+	row = frappe.db.sql("""select count(*), ifnull(sum(cost_usd), 0) from `tabAI Log`
+	                       where creation >= %s and creation < %s and status in ('Answered', 'Refused', 'Failed')""",
+	                    (start, add_months(start, 1)))[0]
+	return cint(row[0]), round(flt(row[1]), 2)
+
+
+def ai_modules_of(client) -> list[dict]:
+	"""A client's AI modules as its site receives them: without the fees, and all suspended while the client isn't active."""
+	c = frappe.get_doc("Licence Client", client)
+	return [{"module": r.module, "plan": r.plan if c.status == "Active" else SUSPENDED, "from_date": str(r.from_date),
+	         "to_date": str(r.to_date) if r.to_date else None, "note": r.note} for r in c.get("ai_modules") or []]
+
+
+def store_ai_modules(rows, source=None):
+	"""Keep what the control site sent as this site's AI modules."""
+	clean = [{"module": x.get("module"), "plan": x.get("plan"), "from_date": x.get("from_date"), "to_date": x.get("to_date") or None,
+	          "note": (x.get("note") or "")[:140] or None}
+	         for x in rows or [] if x.get("module") in AI_MODULES and x.get("plan") in (TRIAL, SUBSCRIBED, SUSPENDED) and x.get("from_date")]
+	s = frappe.get_doc("Licence Settings")
+	s.set("ai_modules", clean)
+	s.ai_source = source or _("From the control site, {0}").format(frappe.utils.format_datetime(now_datetime()))
+	s.flags.ignore_permissions = True
+	s.save()
+	frappe.clear_document_cache("Licence Settings", "Licence Settings")
+
+
+def fetch_ai_modules() -> bool:
+	"""Read this site's AI modules from the control site. What the site has stays when the control site can't be reached: a module's
+	own end date still stops it."""
+	import requests  # noqa: PLC0415
+
+	s = settings()
+	key = s.get_password("licence_key", raise_exception=False) if s.licence_key else None
+	if not (s.control_url and key):
+		return False
+	url = s.control_url.rstrip("/") + "/api/method/utility_billing.utility_billing.licensing.licence_status"
+	try:
+		r = requests.post(url, json={}, headers={KEY_HEADER: key}, timeout=30)
+		reply = (r.json() or {}).get("message") or {} if r.status_code == 200 else {}
+	except Exception:  # noqa: BLE001
+		return False
+	if "ai_modules" not in reply:
+		return False
+	store_ai_modules(reply["ai_modules"])
+	return True
+
+
+@frappe.whitelist(methods=["POST"])
+def fetch_ai_now():
+	"""The Read AI Modules Now button on a society's site."""
+	if is_control():
+		frappe.throw(_("The control site keeps each client's AI modules on its Licence Client."))
+	if not (rights.can("licence.settings") or rights.can("licence.manage")):
+		raise frappe.PermissionError(_("Only a Society Admin reads the licence from the control site."))
+	return {"received": fetch_ai_modules()}
+
+
+def ai_lines_for(client, month) -> list[dict]:
+	"""The modules to charge a client for a month: subscribed (not on trial, not suspended) on any day of it."""
+	start, end = month_start(month), get_last_day(month)
+	out = []
+	for r in frappe.get_doc("Licence Client", client).get("ai_modules") or []:
+		if r.plan != SUBSCRIBED or getdate(r.from_date) > end or (r.to_date and getdate(r.to_date) < start) or flt(r.monthly_fee) <= 0:
+			continue
+		out.append({f: r.get(f) for f in AI_FIELDS})
+	return out
 
 
 # ---------------------------------------------------------------- invoice PDF

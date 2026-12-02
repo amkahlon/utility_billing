@@ -9,6 +9,8 @@
   "status",
   "cb1",
   "accounts",
+  "ai_calls",
+  "ai_cost_usd",
   "sent_on",
   "invoice",
   "lines_section",
@@ -82,11 +84,25 @@
    "fieldtype": "Small Text",
    "label": "Response",
    "read_only": 1
+  },
+  {
+   "fieldname": "ai_calls",
+   "fieldtype": "Int",
+   "label": "AI Calls",
+   "read_only": 1
+  },
+  {
+   "fieldname": "ai_cost_usd",
+   "fieldtype": "Float",
+   "label": "AI Cost (USD)",
+   "precision": "2",
+   "read_only": 1,
+   "description": "What the site's AI Log recorded for the month, paid by each society to the AI provider with its own key."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-16 22:00:00.000000",
+ "modified": "2026-12-02 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Licence Usage",
