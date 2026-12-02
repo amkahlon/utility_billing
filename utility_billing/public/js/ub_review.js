@@ -25,6 +25,7 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 		root.on("click", ".ub-rv-approve", () => this.decide("approve"));
 		root.on("click", ".ub-rv-correct", () => this.decide("correct"));
 		root.on("click", ".ub-rv-reread", () => this.decide("reread"));
+		root.on("click", ".ub-rv-many", () => this.approve_many());
 		root.on("click", ".ub-link", (e) => {
 			const [dt, name] = $(e.currentTarget).attr("data-go").split("|");
 			frappe.set_route(name ? ["Form", dt, name] : ["List", dt]);
@@ -82,7 +83,8 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 				<p>${__("{0} cycle · {1} of {2} read · {3} flagged readings waiting", [this.esc(d.month_label), d.counts.done, d.counts.total, d.counts.waiting])}</p></div>
 				<div class="ub-tools"><select class="ub-select ub-rv-f" data-f="cycle">${cycles}</select>
 					<select class="ub-select ub-rv-f" data-f="route"><option value="">${__("All routes")}</option>${d.routes.map((r) => `<option ${r === d.route ? "selected" : ""}>${this.esc(r)}</option>`).join("")}</select>
-					<select class="ub-select ub-rv-f" data-f="code"><option value="">${__("All exception types")}</option>${d.codes.map((c) => `<option ${c === d.code ? "selected" : ""}>${this.esc(c)}</option>`).join("")}</select></div></div>
+					<select class="ub-select ub-rv-f" data-f="code"><option value="">${__("All exception types")}</option>${d.codes.map((c) => `<option ${c === d.code ? "selected" : ""}>${this.esc(c)}</option>`).join("")}</select>
+						${d.can_decide && d.status !== "Closed" && d.counts.waiting ? `<button class="ub-btn ub-rv-many">${__("Approve many…")}</button>` : ""}</div></div>
 			<div class="ub-rv-grid"><section class="ub-card">${list}</section><div class="ub-rv-side">${this.detail()}</div></div>`);
 	}
 
@@ -115,6 +117,73 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 					<button class="ub-btn ub-btn-primary ub-rv-approve">${r.exception_code ? __("Approve as {0}", [this.esc(r.exception_code)]) : __("Approve as read")}</button></div>
 				<div class="ub-kpi-note">${__("↑ ↓ move through the queue")}</div>` : ""}
 			</section>`;
+	}
+
+	// Many flagged readings approved with one reason and one finding (increment 81; user, 2026-12-02: "bulk approval of the all types
+	// of identified blockers should also be available to avoid delays"): one kind of flag, with or without the readings that carry
+	// other flags too, or everything that is left, for those allowed. The route chosen on the page keeps it to that route.
+	approve_many() {
+		const RDG = "utility_billing.utility_billing.readings.";
+		const route = this.q.route || null;
+		frappe.xcall(RDG + "flag_kinds", { cycle: this.q.cycle, route }).then((k) => {
+			if (!k.flagged) return frappe.msgprint(__("No flagged readings are waiting here."));
+			const ALL = "*";
+			const options = k.kinds.map((x) => ({ value: x.kind, label: `${x.label} (${x.only + x.with_others})` }));
+			if (k.can_approve_all) options.push({ value: ALL, label: __("All flagged readings, whatever their flags ({0})", [k.flagged]) });
+			const of = (kind) => k.kinds.find((x) => x.kind === kind) || { only: 0, with_others: 0 };
+			const d = new frappe.ui.Dialog({
+				title: route ? __("Approve many flagged readings on route {0}", [route]) : __("Approve many flagged readings"),
+				fields: [
+					{ fieldname: "kind", fieldtype: "Select", label: __("Which readings"), reqd: 1, options,
+					  change: () => {
+						const v = d.get_value("kind");
+						const x = of(v);
+						d.set_df_property("include_others", "hidden", v === ALL || !x.with_others ? 1 : 0);
+						d.set_df_property("include_others", "label", __("Also the {0} readings that carry other flags too", [x.with_others]));
+						d.set_df_property("info", "options", v === ALL
+							? `<div class="text-muted small">${__("Every flagged reading here is approved as it stands, including the most serious. Look at those marked High first.")}</div>`
+							: `<div class="text-muted small">${__("{0} readings carry only this flag.", [x.only])}</div>`);
+					  } },
+					{ fieldname: "info", fieldtype: "HTML" },
+					{ fieldname: "include_others", fieldtype: "Check", label: __("Also the readings that carry other flags too"), hidden: 1 },
+					{ fieldname: "outcome", fieldtype: "Select", label: __("What you found"), reqd: 1, options: k.outcomes.filter((o) => o !== "Data error") },
+					{ fieldname: "note", fieldtype: "Small Text", label: __("Why these readings are accepted"), reqd: 1,
+					  description: __("Kept on each reading with your name, the time and what you found.") },
+				],
+				primary_action_label: __("Approve as Read"),
+				primary_action: (v) => {
+					const x = of(v.kind);
+					const total = v.kind === ALL ? k.flagged : x.only + (v.include_others ? x.with_others : 0);
+					if (!total) return frappe.msgprint(__("No reading carries only this flag. Tick the box to include those with other flags too."));
+					d.hide();
+					frappe.confirm(__("Approve {0} flagged readings as read?", [total]), () => this.approve_run(RDG, { ...v, route }, total));
+				},
+			});
+			d.show();
+		});
+	}
+
+	approve_run(RDG, v, total) {
+		const title = __("Approving the readings");
+		let done = 0;
+		const end = (message, indicator) => {
+			frappe.hide_progress();
+			frappe.show_alert({ message, indicator }, 8);
+			this.load();
+		};
+		const next = () =>
+			frappe.xcall(RDG + "approve_kind", { cycle: this.q.cycle, kind: v.kind, note: v.note, outcome: v.outcome, include_others: v.include_others ? 1 : 0,
+				route: v.route, limit: 200 }).then(
+				(r) => {
+					done += r.approved;
+					frappe.show_progress(title, done, Math.max(total, done), __("{0} of {1}", [done, Math.max(total, done)]));
+					if (r.remaining && r.approved) return next();
+					end(done === 1 ? __("1 reading approved.") : __("{0} readings approved.", [done]), "green");
+				},
+				() => end(__("{0} readings approved before it stopped.", [done]), "orange")
+			);
+		frappe.show_progress(title, 0, total, __("Starting"));
+		return next();
 	}
 
 	decide(what) {

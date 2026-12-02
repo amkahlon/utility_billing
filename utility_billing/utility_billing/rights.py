@@ -42,6 +42,8 @@ ACTIONS = {
 	                  [*READINGS]),
 	"readings.review": ("Meter readings", "Approve, correct or send readings for re-read", "Decide flagged readings in the review queue.",
 	                    ["Billing Officer", "Billing Manager"]),
+	"readings.approve_all": ("Meter readings", "Approve all flagged readings at once", "Approve every flagged reading of a cycle or route "
+	                         "in one step, whatever its flags, so billing isn't held up.", ["Billing Manager", "General Manager"]),
 	# billing
 	"delivery.record": ("Billing", "Record bill delivery", "Mark a run's bills as printed, handed to a distributor or delivered.",
 	                    ["Billing Manager", "General Manager", "Billing Officer"]),
