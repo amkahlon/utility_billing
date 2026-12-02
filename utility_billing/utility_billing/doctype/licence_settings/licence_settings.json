@@ -24,7 +24,8 @@
   "ai_annual_fee",
   "ai_section",
   "ai_modules",
-  "ai_source"
+  "ai_source",
+  "ai_api_key"
  ],
  "fields": [
   {
@@ -148,11 +149,18 @@
    "fieldtype": "Currency",
    "label": "Annual Fee per Society",
    "read_only": 1
+  },
+  {
+   "fieldname": "ai_api_key",
+   "fieldtype": "Password",
+   "label": "SoftVerx AI Key",
+   "read_only": 1,
+   "description": "Received from the control site for societies on the SoftVerx key. Not shown to anyone."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 14:00:00.000000",
+ "modified": "2026-12-02 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Licence Settings",

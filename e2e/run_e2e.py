@@ -2268,6 +2268,44 @@ def t_ai_add_on_licence(d: Desk):
 		d.save_doc(dict(now, mode="A society's site", ai_modules=before.get("ai_modules") or []))
 
 
+
+@case("QA-107", "Increment 79: the society's own key or the SoftVerx key, with SoftVerx's monthly cap; the key reaches only a client on it")
+def t_ai_key_choice(d: Desk):
+	import datetime
+
+	ai, lic = "utility_billing.utility_billing.ai", "utility_billing.utility_billing.licensing"
+	soc = S["society"]
+	before = d.get("Licence Settings", "Licence Settings")
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), mode="The SoftVerx control site", seller_name="SoftVerx", invoice_day="1",
+		                ai_monthly_fee="5000", ai_annual_discount="15", ai_modules=[]))
+		row = {"module": "AI Add-on", "society": soc, "plan": "Subscribed", "from_date": "2026-01-01", "key_source": "SoftVerx key"}
+		base = {"doctype": "Licence Client", "client_name": f"QA Key Client {RUN}", "rate_per_account": "25", "monthly_minimum": "0",
+		        "currency": "PKR", "tax_percent": "0", "payment_days": "15", "start_date": "2026-01-01"}
+		expect_error(lambda: d.save_doc({**base, "ai_modules": [row]}), "cost cap")
+		expect_error(lambda: d.save_doc({**base, "ai_modules": [dict(row, cost_cap_usd="20")]}), "SoftVerx AI key")
+		client = d.save_doc({**base, "ai_api_key": f"sk-ant-qa-{RUN}", "ai_modules": [dict(row, cost_cap_usd="20")]})
+		eq("ai_api_key" in client and client["ai_api_key"] != f"sk-ant-qa-{RUN}", True, "the key isn't sent back to the form")
+		key = d.call(f"{lic}.new_key", client=client["name"])["key"]
+		site = requests.Session()
+		site.headers.update({"Host": SITE, "Accept": "application/json"})
+		got = site.post(f"{URL}/api/method/{lic}.licence_status", json={}, headers={"X-UMS-Licence-Key": key}).json()["message"]
+		eq((got["ai_key"], got["ai_modules"][0]["key_source"], got["ai_modules"][0]["cost_cap_usd"]), (f"sk-ant-qa-{RUN}", "SoftVerx key", 20.0),
+		   "a client on the SoftVerx key receives it with its licence")
+		d.save_doc(dict(d.get("Licence Client", client["name"]), ai_modules=[dict(row, key_source="Society's own key")]))
+		got = site.post(f"{URL}/api/method/{lic}.licence_status", json={}, headers={"X-UMS-Licence-Key": key}).json()["message"]
+		eq(got["ai_key"], None, "a client on its own key gets no SoftVerx key")
+		# the society's site: on the SoftVerx key the society needs no key of its own; the status says whose key and the cap
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), mode="A society's site", ai_modules=[dict(row, cost_cap_usd="15")]))
+		st = USERS["bm"].call(f"{ai}.status", society=soc)
+		eq((st["key_source"], st["cost_limit"], st["licence"]["has_key"]), ("SoftVerx key", 15.0, False), "SoftVerx key, its cap, not received yet")
+		expect_error(lambda: USERS["bm"].call(f"{ai}.ask", society=soc, question="Who owes us the most?"))
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[dict(row, key_source="Society's own key")]))
+		eq(USERS["bm"].call(f"{ai}.status", society=soc)["key_source"], "Society's own key", "back on the society's own key")
+	finally:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), mode="A society's site", ai_modules=before.get("ai_modules") or []))
+
+
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
 def t_rights_and_users(d: Desk):
 	rights, users = "utility_billing.utility_billing.rights", "utility_billing.utility_billing.users"

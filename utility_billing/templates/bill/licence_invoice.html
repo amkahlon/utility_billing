@@ -36,6 +36,6 @@
 		{% for l in usage.lines %}<tr><td>{{ l.society }}</td><td>{{ l.utility }}</td><td class="num">{{ "{:,}".format(l.accounts) }}</td></tr>{% endfor %}
 	</tbody></table>
 	{% endif %}
-	{% if usage and usage.ai_calls %}<p class="muted" style="margin-top:10px">AI use in {{ month }}: {{ "{:,}".format(usage.ai_calls) }} calls, about USD {{ money(usage.ai_cost_usd) }} paid by the societies to the AI provider with their own keys (not charged here).</p>{% endif %}
+	{% if usage and usage.ai_calls %}<p class="muted" style="margin-top:10px">AI use in {{ month }}: {{ "{:,}".format(usage.ai_calls) }} calls, about USD {{ money(usage.ai_cost_usd) }} at the AI provider's prices (on the SoftVerx key it is inside the AI Add-on fee; on a society's own key the society pays it directly).</p>{% endif %}
 	{% if seller.payment_instructions %}<p class="muted" style="margin-top:14px">{{ seller.payment_instructions | replace("\n", "<br>") }}</p>{% endif %}
 </div>
