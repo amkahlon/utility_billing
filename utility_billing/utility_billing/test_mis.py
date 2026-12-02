@@ -386,7 +386,7 @@ class IntegrationTestMIS(BillingCase):
 	# ----- registration, rights, empty data -----
 	def test_every_report_is_registered_with_roles_and_files(self):
 		root = Path(frappe.get_app_path("utility_billing", "utility_billing", "report"))
-		self.assertEqual(len(mis.REPORTS), 63)  # 64 split detection bills from abnormal consumption; 20 added eight (mis_more.py), 21 revenue assurance, 22 defective meters and former occupants, 23 meter stock and store movements, 24 licence receivables and revenue, theft suspicion, 28 net metering register, 41 held amounts register
+		self.assertEqual(len(mis.REPORTS), 64)  # 80 reader quality; 64 split detection bills from abnormal consumption; 20 added eight (mis_more.py), 21 revenue assurance, 22 defective meters and former occupants, 23 meter stock and store movements, 24 licence receivables and revenue, theft suspicion, 28 net metering register, 41 held amounts register
 		for key, spec in mis.REPORTS.items():
 			doc = frappe.get_doc("Report", spec["name"])
 			self.assertEqual((doc.report_type, doc.is_standard, doc.module), ("Script Report", "Yes", "Utility Billing"), spec["name"])
@@ -425,7 +425,7 @@ class IntegrationTestMIS(BillingCase):
 		ensure("Society", "TST-EMPTY", {"society_name": "Empty Society", "short_name": "TST-EMPTY", "energy_charge_type": "TST Energy"})
 		for key, spec in mis.REPORTS.items():
 			with self.subTest(report=spec["name"]):
-				if key in ("reading_completion", "reading_exceptions"):
+				if key in ("reading_completion", "reading_exceptions", "reader_quality"):
 					with self.assertRaises(frappe.ValidationError):  # no reading cycle yet
 						mis.run(key, {"society": "TST-EMPTY"})
 					continue

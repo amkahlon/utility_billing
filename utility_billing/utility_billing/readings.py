@@ -508,19 +508,31 @@ def _review_doc(name, allowed_status):
 	return r
 
 
-def _mark_reviewed(r, note=None):
+# What a reviewer found (increment 80; AI-MTR-07), so that how often each check and each reader's flags were right can be counted.
+OUTCOMES = ("Valid unusual use", "Confirmed issue", "Data error", "Meter replaced or reset", "Estimated", "Other")
+
+
+def _outcome(value, default=None):
+	value = cstr(value).strip() or default
+	if value and value not in OUTCOMES:
+		frappe.throw(_("{0} isn't a review outcome. Choose one of: {1}.").format(value, ", ".join(OUTCOMES)))
+	return value
+
+
+def _mark_reviewed(r, note=None, outcome=None):
 	r.reviewed_by = frappe.session.user
 	r.reviewed_on = now_datetime()
 	if note:
 		r.review_note = note
+	r.review_outcome = outcome
 
 
 @frappe.whitelist()
-def approve_reading(name: str, note: str):
+def approve_reading(name: str, note: str, outcome: str | None = None):
 	r = _review_doc(name, ("Flagged",))
 	if len(cstr(note).strip()) < 5:
 		frappe.throw(_("Write why this reading is accepted (at least 5 characters)."))
-	_mark_reviewed(r, note.strip())
+	_mark_reviewed(r, note.strip(), _outcome(outcome))
 	r.flags.approve_as_is = True
 	r.save()
 	return r.status
@@ -555,7 +567,7 @@ def exception_kinds(cycle: str) -> list[dict]:
 
 
 @frappe.whitelist(methods=["POST"])
-def approve_kind(cycle: str, kind: str, note: str, limit: int = 200) -> dict:
+def approve_kind(cycle: str, kind: str, note: str, limit: int = 200, outcome: str | None = None) -> dict:
 	"""Approve as read up to `limit` flagged readings whose only flag is `kind`, with one reason. The screen calls it until none are
 	left, showing how far it is. A reading with any other flag as well is left for a look of its own."""
 	require_reviewer()
@@ -570,7 +582,7 @@ def approve_kind(cycle: str, kind: str, note: str, limit: int = 200) -> dict:
 	for name in todo:
 		r = frappe.get_doc("Meter Reading", name)
 		r.check_permission("write")
-		_mark_reviewed(r, note.strip())
+		_mark_reviewed(r, note.strip(), _outcome(outcome))
 		r.flags.approve_as_is = True
 		r.save()
 	if todo:
@@ -579,7 +591,7 @@ def approve_kind(cycle: str, kind: str, note: str, limit: int = 200) -> dict:
 
 
 @frappe.whitelist()
-def correct_reading(name: str, present_reading: float, reason: str):
+def correct_reading(name: str, present_reading: float, reason: str, outcome: str | None = None):
 	r = _review_doc(name, ("Flagged", "Valid"))
 	if len(cstr(reason).strip()) < 5:
 		frappe.throw(_("Give the reason for the correction (at least 5 characters)."))
@@ -591,7 +603,7 @@ def correct_reading(name: str, present_reading: float, reason: str):
 	r.present_reading = flt(present_reading)
 	r.exception_code = None
 	r.reading_date = r.reading_date or nowdate()
-	_mark_reviewed(r)
+	_mark_reviewed(r, outcome=_outcome(outcome, "Data error"))
 	r.save()
 	return r.status
 
@@ -599,7 +611,7 @@ def correct_reading(name: str, present_reading: float, reason: str):
 @frappe.whitelist()
 def request_reread(name: str, note: str):
 	r = _review_doc(name, ("Flagged", "Valid"))
-	_mark_reviewed(r, cstr(note).strip() or _("Re-read requested"))
+	_mark_reviewed(r, cstr(note).strip() or _("Re-read requested"))  # no outcome yet: the re-read decides
 	r.flags.request_reread = True
 	r.save()
 	return r.status

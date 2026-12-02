@@ -692,3 +692,94 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 	def test_nobody_edits_a_field_reading_by_hand(self):
 		meta = frappe.get_meta("Phone Reading Session")
 		self.assertFalse([p.role for p in meta.permissions if p.write or p.create or p.delete])
+
+
+class IntegrationTestReadingIntelligence(IntegrationTestFieldAPI):
+	"""Increment 80 (AI-MTR-03, 05, 07, 08): what the phone's own data says about a reading reaches the reviewer."""
+
+	def send(self, conn, n, values, **more):
+		txn = f"80000000-aaaa-4bbb-8ccc-{n:012d}"
+		out = self.call(field_v1.submit_reading, reading=self.session(conn, txn, values=values, **more))
+		return out, self.reading(conn)
+
+	def test_a_sure_camera_reading_is_valid_and_an_unsure_one_goes_to_review(self):
+		out, r = self.send(self.plain, 1, [{"register_id": "KWH_TOTAL", "value": 3905, "source": "OCR", "confidence": 0.97}])
+		self.assertEqual((out["status"], r.severity, r.checks_version), ("Valid", None, None))
+		out, r = self.send(self.tou, 3, [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 61}], profile_id="GENERIC-3P-TOU")
+		self.assertEqual(out["status"], "Flagged")  # 61 (a percentage) is under the 80 set
+		self.assertIn("the camera was only 61% sure", r.checks)
+		self.assertEqual((r.severity, r.checks_version), ("Medium", "2026.12"))
+
+	def test_a_sure_camera_reading_changed_by_the_reader_is_high_and_an_unsure_one_is_not_flagged(self):
+		typed = {"register_id": "KWH_TOTAL", "raw_value": "3905", "value": 3905, "source": "Manual", "ocr_value": "3985"}
+		out, r = self.send(self.plain, 4, [{**typed, "confidence": 0.93}])
+		self.assertEqual((out["status"], r.severity), ("Flagged", "High"))
+		self.assertIn("the camera read 3985", r.checks)
+		self.assertIn("the reader typed 3905", r.checks)
+		# the same on a camera that wasn't sure: typing is the proper fallback
+		frappe.db.set_value("Meter Reading", r.name, "status", "Re-read Requested")
+		out, r = self.send(self.plain, 5, [{**typed, "confidence": 0.55}])
+		self.assertEqual((out["status"], r.checks), ("Valid", None))  # the re-read cleared the earlier note
+
+	def test_the_settings_switch_each_signal(self):
+		typed = [{"register_id": "KWH_TOTAL", "raw_value": "3905", "value": 3905, "source": "Manual"}]
+		out, r = self.send(self.plain, 6, typed)
+		self.assertEqual(out["status"], "Valid")  # typed with no camera reading: not sent to review unless the society says so
+		s = frappe.get_doc("Phone App Settings")
+		s.update({"flag_typed_reading": 1, "flag_low_confidence": 0, "min_confidence_percent": 90})
+		s.save()
+		frappe.clear_document_cache("Phone App Settings", "Phone App Settings")
+		frappe.db.set_value("Meter Reading", r.name, "status", "Re-read Requested")
+		out, r = self.send(self.plain, 7, typed)
+		self.assertEqual((out["status"], r.severity), ("Flagged", "Low"))
+		self.assertIn("typed by the reader with no camera reading", r.checks)
+		out, r = self.send(self.tou, 8, [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.5}], profile_id="GENERIC-3P-TOU")
+		self.assertEqual(out["status"], "Valid")  # the unsure-camera rule is switched off
+
+	def test_peak_and_off_peak_that_dont_add_up(self):
+		v = lambda peak: [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.95, "consumption": 440},  # noqa: E731
+		                  {"register_id": "KWH_PEAK", "value": 3350, "source": "OCR", "consumption": peak},
+		                  {"register_id": "KWH_OFFPEAK", "value": 9540, "source": "OCR", "consumption": 300}]
+		out, r = self.send(self.tou, 9, v(140), profile_id="GENERIC-3P-TOU")
+		self.assertEqual(out["status"], "Valid")  # 140 + 300 = 440
+		frappe.db.set_value("Meter Reading", r.name, "status", "Re-read Requested")
+		out, r = self.send(self.tou, 10, v(40), profile_id="GENERIC-3P-TOU")
+		self.assertEqual((out["status"], r.severity), ("Flagged", "High"))
+		self.assertIn("don't add up", r.checks)
+
+	def test_the_reviewer_sees_how_it_was_read_and_records_what_was_found(self):
+		from utility_billing.utility_billing import mis, reading_review  # noqa: PLC0415
+
+		typed = [{"register_id": "KWH_TOTAL", "raw_value": "3905", "value": 3905, "source": "Manual", "ocr_value": "3985", "confidence": 0.93}]
+		_out, r = self.send(self.plain, 11, typed)
+		_out, r2 = self.send(self.tou, 12, [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.6}], profile_id="GENERIC-3P-TOU")
+		q = reading_review.queue(cycle=self.cycle)
+		self.assertEqual([x["severity"] for x in q["rows"]], ["High", "Medium"])  # the most serious first
+		first = q["rows"][0]
+		self.assertEqual([x["flag"] for x in q["rows"]], ["Camera reading changed", "Camera unsure"])  # a few words; the sentence is beside it
+		self.assertEqual(reading_review.short_flag("Zero use\nLower than previous reading (120 entered): taken as the same reading, 0 units"),
+		                 "Lower than previous reading (120 entered): taken as the same reading, 0 units"[:60])  # the most serious line
+		self.assertEqual(first["camera"], [{"register": "KWH_TOTAL", "value": "3905", "source": "Manual", "sure": 93, "camera_read": "3985"}])
+		self.assertEqual(q["rows"][1]["camera"][0]["sure"], 60)
+		self.assertNotIn("Data error", q["outcomes"])
+		self.assertRaises(frappe.ValidationError, readings.approve_reading, r2.name, "Checked the photo", "Not an outcome")
+		readings.approve_reading(r2.name, "Checked the photo: the reading is right", "Valid unusual use")
+		readings.correct_reading(r.name, 3985, "The photo shows 3985")
+		r.reload(), r2.reload()
+		self.assertEqual((r.review_outcome, r2.review_outcome, r2.status), ("Data error", "Valid unusual use", "Approved"))
+		# next month's queue tells the reviewer this account was corrected before
+		self.assertEqual(reading_review.earlier_corrections([self.plain], frappe.utils.add_months(MONTH, 1)), {self.plain: 1})
+		# the reader's figures (part of the AI Add-on)
+		_c, data, msg, *_x = mis.run("reader_quality", {"society": SOC, "reading_cycle": self.cycle})
+		self.assertEqual(data, [])
+		self.assertIn("AI Add-on", msg)
+		from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+		licensing.store_ai_modules([{"module": "AI Add-on", "society": SOC, "plan": "Trial", "from_date": "2026-01-01", "to_date": "2099-12-31"}], source="test")
+		self.addCleanup(frappe.clear_document_cache, "Licence Settings", "Licence Settings")
+		_c, data, _msg, *_x = mis.run("reader_quality", {"society": SOC, "reading_cycle": self.cycle})
+		(row,) = data
+		self.assertEqual((row["reader"], row["readings"], row["typed"], row["camera_changed"], row["corrected"], row["flagged"], row["sure"]),
+		                 (READER, 2, 1, 1, 1, 2, 60.0))
+		self.assertEqual(row["score"], 78)  # corrected 50% -> 40, camera changed 50% -> 25, typed 50% -> 12.5: 77.5, rounded
+		self.assertIn("corrected in the office 50%", row["why"])

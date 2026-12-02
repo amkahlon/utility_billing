@@ -87,10 +87,56 @@ def policy() -> dict:
 	        "photos_wifi_only": bool(s.photos_wifi_only)}
 
 
-def _phone_notes(p, prop) -> list[str]:
+def _share(c):
+	"""A confidence as a share of 1, whether the phone sent 0.96 or 96."""
+	c = flt(c)
+	return c / 100 if c > 1 else c
+
+
+def _signal_notes(s, values, feeds, profile) -> list[str]:
+	"""What the registers themselves say (increment 80; AI-MTR-03): the camera unsure of a reading that was accepted, a reading the
+	camera was sure of that the reader changed, a reading typed with no camera reading, peak and off-peak that don't add up to the
+	total. Only the registers that feed the bill are judged for the first three."""
+	notes = []
+	least = (s.min_confidence_percent or 80) / 100
+	labels = {r.register_id: r.label or r.register_id for r in profile.registers} if profile else {}
+	for v in values or []:
+		if v.register_id not in (feeds or {}) or v.get("value") in (None, ""):
+			continue
+		name = labels.get(v.register_id) or v.register_id
+		conf = _camera_confidence(v)
+		if conf is None and v.source == "OCR" and v.get("confidence") is not None:
+			conf = flt(v.confidence)  # a camera reading's own confidence is the camera's
+		seen = cstr(v.get("ocr_value")).strip()
+		if v.source == "OCR":
+			if s.flag_low_confidence and conf is not None and _share(conf) < least:
+				notes.append(_("Phone: the camera was only {0}% sure of {1}.").format(round(_share(conf) * 100), name))
+		elif seen:
+			try:
+				differs = abs(flt(seen) - flt(v.value)) > 0.0001
+			except Exception:  # noqa: BLE001
+				differs = seen != cstr(v.get("raw_value")).strip()
+			if s.flag_camera_overridden and differs and conf is not None and _share(conf) >= least:
+				notes.append(_("Phone: the camera read {0} for {1} ({2}% sure); the reader typed {3}.").format(seen, name, round(_share(conf) * 100),
+				                                                                                               cstr(v.get("raw_value") or v.value)))
+		elif s.flag_typed_reading:
+			notes.append(_("Phone: {0} was typed by the reader with no camera reading.").format(name))
+	if s.flag_tou_mismatch and profile:
+		by = {v.register_id: v for v in values or []}
+		total = next((by[r.register_id] for r in profile.registers if r.maps_to == "Present Reading" and r.register_id in by), None)
+		bands = [by[r.register_id] for r in profile.registers if cstr(r.tou_band).strip() and r.kind == "Cumulative" and r.direction != "Export"
+		         and not r.maps_to and r.register_id in by]
+		if total and len(bands) >= 2 and all(x.get("consumption") not in (None, "") for x in [total, *bands]):
+			whole, parts = flt(total.consumption), sum(flt(x.consumption) for x in bands)
+			if abs(whole - parts) > max(2, abs(whole) * 0.02):
+				notes.append(_("Phone: peak and off-peak units ({0}) don't add up to the total's units ({1}).").format(f"{parts:,.0f}", f"{whole:,.0f}"))
+	return notes
+
+
+def _phone_notes(p, prop, values=None, feeds=None, profile=None) -> list[str]:
 	"""What a session reports that a reviewer should see, by the rules in Phone App Settings. The reading is taken either way."""
 	s = settings()
-	notes = []
+	notes = _signal_notes(s, values, feeds, profile) if not p.exception_code else []
 	if s.flag_serial_mismatch and p.serial_check == "Mismatch confirmed by reader":
 		notes.append(_("Phone: the number on the meter ({0}) differs from the assigned meter; the reader went on.").format(cstr(p.serial_seen)[:60] or "?"))
 	if s.flag_far_from_property:
@@ -591,7 +637,7 @@ def submit_reading(device, reading=None):
 	r.reading_date = taken.date()
 	r.source = "Mobile"
 	prop = frappe.db.get_value("Property", r.property, ["latitude", "longitude"], as_dict=True) or frappe._dict()
-	r.phone_review_note = "\n".join(_phone_notes(p, prop)) or None  # each session's own: a re-read without the problem clears it
+	r.phone_review_note = "\n".join(_phone_notes(p, prop, values, feeds, profile)) or None  # each session's own: a re-read without the problem clears it
 	if r.status == "Re-read Requested":
 		r.status = "Pending"  # the re-read is here: it is checked afresh even when it confirms the first reading
 	r.flags.ignore_permissions = True

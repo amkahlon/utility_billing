@@ -32,6 +32,9 @@ class MeterReading(Document):
 			self.load_context()
 		self.check_smart_meter()
 		self.evaluate()
+		# how much the checks matter, and the rules that made them (increment 80)
+		self.severity = engine.severity(self.checks)
+		self.checks_version = engine.RULES_VERSION if self.checks else None
 		self.check_mdi()
 
 	def check_smart_meter(self):

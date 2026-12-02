@@ -21,6 +21,11 @@
   "flag_serial_mismatch",
   "cb_review",
   "flag_far_from_property",
+  "flag_low_confidence",
+  "min_confidence_percent",
+  "flag_camera_overridden",
+  "flag_typed_reading",
+  "flag_tou_mismatch",
   "sb_phone",
   "refresh_hours",
   "photo_keep_days",
@@ -184,11 +189,45 @@
    "fieldtype": "Check",
    "default": "0",
    "label": "Also offer kVArh"
+  },
+  {
+   "fieldname": "flag_low_confidence",
+   "fieldtype": "Check",
+   "label": "Send a Reading to Review When the Camera Was Unsure",
+   "default": "1",
+   "description": "The camera's reading was accepted although it was less sure of it than the level below."
+  },
+  {
+   "fieldname": "min_confidence_percent",
+   "fieldtype": "Int",
+   "label": "Camera Must Be at Least This Sure (%)",
+   "default": "80"
+  },
+  {
+   "fieldname": "flag_camera_overridden",
+   "fieldtype": "Check",
+   "label": "Send a Reading to Review When the Reader Changed a Sure Camera Reading",
+   "default": "1",
+   "description": "The camera was at least as sure as the level above, and the reader typed a different value."
+  },
+  {
+   "fieldname": "flag_typed_reading",
+   "fieldtype": "Check",
+   "label": "Send Every Typed Reading to Review",
+   "default": "0",
+   "description": "A reading typed with no camera reading at all. Off: typing is the normal fallback; the Reader Quality report counts it."
+  },
+  {
+   "fieldname": "flag_tou_mismatch",
+   "fieldtype": "Check",
+   "label": "Send a Reading to Review When Peak and Off-Peak Don't Add Up",
+   "default": "1",
+   "description": "Where peak and off-peak are read: their units differ from the total's units by more than 2% (and 2 units)."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-02 18:00:00.000000",
+ "modified": "2026-12-02 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Phone App Settings",

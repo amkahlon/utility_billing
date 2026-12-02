@@ -43,6 +43,8 @@
   "consumption_type",
   "defective",
   "checks",
+  "severity",
+  "checks_version",
   "phone_review_note",
   "cb3",
   "raw_units",
@@ -55,6 +57,7 @@
   "digits",
   "review_section",
   "review_note",
+  "review_outcome",
   "corrected_from",
   "correction_reason",
   "cb4",
@@ -426,12 +429,35 @@
    "label": "Export Reading Photo",
    "depends_on": "net_metering",
    "description": "The snap of the total export reading of a net meter. Printed on the bill beside the import snap."
+  },
+  {
+   "fieldname": "severity",
+   "fieldtype": "Select",
+   "label": "Severity",
+   "options": "\nLow\nMedium\nHigh",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "description": "How much the checks' findings matter: the review queue shows the highest first."
+  },
+  {
+   "fieldname": "checks_version",
+   "fieldtype": "Data",
+   "label": "Rules Version",
+   "read_only": 1,
+   "description": "The version of the reading rules that produced the checks above."
+  },
+  {
+   "fieldname": "review_outcome",
+   "fieldtype": "Select",
+   "label": "Review Outcome",
+   "options": "\nValid unusual use\nConfirmed issue\nData error\nMeter replaced or reset\nEstimated\nOther",
+   "description": "What the reviewer found. Counted per check and per reader, to see how often a flag was right."
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 12:00:00.000000",
+ "modified": "2026-12-02 22:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter Reading",
