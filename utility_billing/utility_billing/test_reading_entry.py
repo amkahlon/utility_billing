@@ -320,3 +320,38 @@ class IntegrationTestReadingEntry(IntegrationTestCase):
 		self.assertEqual((a.status, a.review_note, a.reviewed_by, a.units), ("Approved", "Houses that stood empty last October too", BILLING_OFFICER, 0))
 		self.assertEqual(b.status, "Flagged")  # zero use and read by hand: two flags, a look of its own
 		self.assertEqual(frappe.db.get_value("Reading Cycle", self.cycle, "flagged_readings"), 1)
+
+	def test_any_kind_of_flag_is_approved_in_bulk_and_everything_by_those_allowed(self):
+		"""Increment 81 (user, 2026-12-02: "bulk approval of the all types of identified blockers should also be available")."""
+		def zero_use(conn, **extra):
+			r = self.reading(conn)
+			r.update({"present_reading": r.previous_reading, "reading_date": "2026-10-05", **extra})
+			r.save()
+			return r
+
+		a, b = zero_use(self.plain), zero_use(self.smart, smart_meter_mute=1)  # one flag; two flags
+		frappe.set_user(READER)
+		self.assertRaises(frappe.PermissionError, readings.flag_kinds, self.cycle)
+		frappe.set_user(BILLING_OFFICER)
+		k = readings.flag_kinds(self.cycle)
+		self.assertEqual((k["flagged"], k["can_approve_all"]), (2, False))
+		self.assertEqual({x["kind"]: (x["only"], x["with_others"], x["severity"]) for x in k["kinds"]},
+		                 {"Zero use": (1, 1, "Low"), BY_HAND: (0, 1, "Medium")})
+		self.assertEqual(readings.flag_kinds(self.cycle, route="NO-SUCH-ROUTE")["flagged"], 0)
+		why = "Checked with the site supervisor"
+		self.assertEqual(readings.approve_kind(self.cycle, BY_HAND, why), {"approved": 0, "remaining": 0})  # none carries only this flag
+		self.assertEqual(readings.approve_kind(self.cycle, "Zero use", why, route="NO-SUCH-ROUTE"), {"approved": 0, "remaining": 0})
+		self.assertRaises(frappe.ValidationError, readings.approve_kind, self.cycle, BY_HAND, why, 200, "Not an outcome", 1)
+		# with the readings that carry other flags too
+		self.assertEqual(readings.approve_kind(self.cycle, BY_HAND, why, outcome="Valid unusual use", include_others=1), {"approved": 1, "remaining": 0})
+		b.reload()
+		self.assertEqual((b.status, b.review_outcome, b.review_note, b.reviewed_by), ("Approved", "Valid unusual use", why, BILLING_OFFICER))
+		self.assertEqual(self.reading(self.plain).status, "Flagged")
+		# everything that is left: its own right, a Billing Manager's or General Manager's unless the society decides otherwise
+		self.assertRaises(frappe.PermissionError, readings.approve_kind, self.cycle, "*", why)
+		frappe.set_user("Administrator")
+		self.assertTrue(readings.flag_kinds(self.cycle)["can_approve_all"])
+		self.assertEqual(readings.approve_kind(self.cycle, "*", why, outcome="Other"), {"approved": 1, "remaining": 0})
+		a.reload()
+		self.assertEqual((a.status, a.review_outcome), ("Approved", "Other"))
+		self.assertEqual(frappe.db.get_value("Reading Cycle", self.cycle, "flagged_readings"), 0)  # nothing holds the cycle's close now

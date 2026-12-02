@@ -559,6 +559,13 @@ def t_reader_flag(d: Desk):
 	   ("Low", [], 0, True, False), "the review queue")
 	expect_error(lambda: USERS["reader"].call(f"{RDG}.approve_reading", name=r["name"], note="Looks fine to me"))
 	expect_error(lambda: USERS["bo"].call(f"{RDG}.approve_reading", name=r["name"], note="Looks fine to me", outcome="Fine"), "review outcome")
+	# increment 81: every kind of flag can be approved in bulk; approving all at once has its own right
+	kinds = USERS["bo"].call(f"{RDG}.flag_kinds", cycle=S["cycle"])
+	eq((kinds["flagged"] >= 1, any(x["kind"] == "Zero use" and x["only"] >= 1 for x in kinds["kinds"]), kinds["can_approve_all"]), (True, True, False),
+	   "the officer sees the kinds, and may not approve everything at once")
+	expect_error(lambda: USERS["bo"].call(f"{RDG}.approve_kind", cycle=S["cycle"], kind="*", note="Approve everything"), "its own right")
+	expect_error(lambda: USERS["reader"].call(f"{RDG}.flag_kinds", cycle=S["cycle"]))
+	eq(USERS["bm"].call(f"{RDG}.flag_kinds", cycle=S["cycle"])["can_approve_all"], True, "a Billing Manager may approve all")
 	USERS["bo"].call(f"{RDG}.correct_reading", name=r["name"], present_reading="264", reason="Reader entered 0 by mistake")
 	fixed = USERS["bo"].get("Meter Reading", r["name"])
 	eq((fixed["status"], float(fixed["units"]), float(fixed["corrected_from"])), ("Valid", 264.0, 0.0), "corrected")

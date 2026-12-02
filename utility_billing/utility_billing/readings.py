@@ -9,7 +9,7 @@ import re
 
 import frappe
 from frappe import _
-from frappe.utils import add_months, cstr, flt, getdate, now_datetime, nowdate
+from frappe.utils import cint, add_months, cstr, flt, getdate, now_datetime, nowdate
 
 from utility_billing.utility_billing import bulk, readcache
 from utility_billing.utility_billing import uniqueness
@@ -566,23 +566,74 @@ def exception_kinds(cycle: str) -> list[dict]:
 	return [{"kind": k, "count": n} for k, n in sorted(only.items(), key=lambda kv: -kv[1])] + ([{"kind": "", "count": mixed}] if mixed else [])
 
 
+ALL_KINDS = "*"  # every flagged reading, whatever its flags (increment 81)
+
+
+def _flagged(cycle, route=None):
+	"""[(name, checks)] of a cycle's flagged readings, of one route when given."""
+	cond, values = "", [cycle]
+	if route:
+		cond, values = " and route = %s", [cycle, route]
+	return frappe.db.sql(f"select name, ifnull(checks, '') from `tabMeter Reading` where reading_cycle = %s and status = 'Flagged'{cond} order by name",
+	                     values)
+
+
+@frappe.whitelist()
+def flag_kinds(cycle: str, route: str | None = None) -> dict:
+	"""For the review page's Approve Many (increment 81): every kind of flag on the cycle's flagged readings (of one route when given),
+	with how many readings carry only that kind and how many carry it with other flags as well; and how many are flagged in all."""
+	require_reviewer()
+	frappe.get_doc("Reading Cycle", cycle).check_permission("read")
+	from utility_billing.utility_billing import reading_engine as engine  # noqa: PLC0415
+	from utility_billing.utility_billing import reading_review  # noqa: PLC0415
+
+	rows = _flagged(cycle, route)
+	only, others, sample = {}, {}, {}
+	for _name, checks in rows:
+		lines = [x for x in cstr(checks).split("\n") if x.strip()]
+		kinds = {_kind(x) for x in lines}
+		for x in lines:
+			sample.setdefault(_kind(x), x)
+		for k in kinds:
+			(only if len(kinds) == 1 else others)[k] = (only if len(kinds) == 1 else others).get(k, 0) + 1
+	kinds = [{"kind": k, "label": reading_review.short_flag(sample[k]) or k, "severity": engine.severity(sample[k]),
+	          "only": only.get(k, 0), "with_others": others.get(k, 0)} for k in sample]
+	order = {"High": 0, "Medium": 1, "Low": 2}
+	kinds.sort(key=lambda k: (-(k["only"] + k["with_others"]), order.get(k["severity"], 1), k["label"]))
+	return {"kinds": kinds, "flagged": len(rows), "can_approve_all": rights.can("readings.approve_all"), "outcomes": list(OUTCOMES)}
+
+
 @frappe.whitelist(methods=["POST"])
-def approve_kind(cycle: str, kind: str, note: str, limit: int = 200, outcome: str | None = None) -> dict:
-	"""Approve as read up to `limit` flagged readings whose only flag is `kind`, with one reason. The screen calls it until none are
-	left, showing how far it is. A reading with any other flag as well is left for a look of its own."""
+def approve_kind(cycle: str, kind: str, note: str, limit: int = 200, outcome: str | None = None, include_others: int = 0,
+                 route: str | None = None) -> dict:
+	"""Approve as read up to `limit` flagged readings with one reason. The screen calls it until none are left, showing how far it is.
+	- By default, the readings whose only flag is `kind`: a reading with any other flag as well is left for a look of its own.
+	- `include_others`: also the readings that carry `kind` together with other flags (increment 81).
+	- `kind` "*": every flagged reading, for those with the right to approve all (increment 81; user, 2026-12-02: "bulk approval of
+	  the all types of identified blockers should also be available to avoid delays").
+	`route` keeps it to one route. Each reading keeps who approved it, when, the reason and the outcome."""
 	require_reviewer()
 	c = cycle_doc(cycle)
 	if len(cstr(note).strip()) < 5:
 		frappe.throw(_("Write why these readings are accepted (at least 5 characters)."))
-	if not cstr(kind).strip():
+	kind = cstr(kind).strip()
+	if not kind:
 		frappe.throw(_("Choose the kind of flag to approve."))
-	names = [n for n, checks in frappe.db.sql("select name, ifnull(checks, '') from `tabMeter Reading` where reading_cycle = %s and status = 'Flagged' order by name",
-	                                          c.name) if set(_kinds_of(checks)) == {kind}]
+	everything = kind == ALL_KINDS
+	if everything and not rights.can("readings.approve_all"):
+		raise frappe.PermissionError(_("You can approve flagged readings one kind at a time. Approving all of them at once needs its own right."))
+	outcome = _outcome(outcome)
+
+	def wanted(checks):
+		kinds = set(_kinds_of(checks))
+		return everything or kinds == {kind} or (cint(include_others) and kind in kinds)
+
+	names = [n for n, checks in _flagged(c.name, route) if wanted(checks)]
 	todo = names[:max(1, min(frappe.utils.cint(limit), 500))]
 	for name in todo:
 		r = frappe.get_doc("Meter Reading", name)
 		r.check_permission("write")
-		_mark_reviewed(r, note.strip(), _outcome(outcome))
+		_mark_reviewed(r, note.strip(), outcome)
 		r.flags.approve_as_is = True
 		r.save()
 	if todo:
