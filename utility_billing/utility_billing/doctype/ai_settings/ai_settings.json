@@ -84,15 +84,15 @@
    "fieldname": "model",
    "fieldtype": "Data",
    "label": "Model",
-   "default": "claude-opus-5-5",
+   "default": "claude-sonnet-5-5",
    "reqd": 1,
-   "description": "An Anthropic model ID, for example claude-opus-5-5 or claude-sonnet-5-5."
+   "description": "An Anthropic model ID. Empty: claude-sonnet-5-5 (about half the cost of claude-opus-5-5, nearly the same answers here)."
   },
   {
    "fieldname": "api_key",
    "fieldtype": "Password",
    "label": "Anthropic API Key",
-   "description": "The society's own key from console.anthropic.com; stored encrypted."
+   "description": "The society's own key from console.anthropic.com; stored encrypted. Not needed when the licence gives the SoftVerx key."
   },
   {
    "fieldname": "cb2",
@@ -145,7 +145,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 10:00:00.000000",
+ "modified": "2026-12-02 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "AI Settings",

@@ -44,9 +44,36 @@ def licence_refusal(feature, society) -> str | None:
 	return licensing.ai_refusal(society)
 
 
+DEFAULT_MODEL = "claude-sonnet-5-5"  # (user, 2026-12-02: "ok Sonnet 5.5 is fine"; about half Opus' cost)
+
+
+def key_for(society, s=None) -> tuple[str | None, str]:
+	"""(the key a society's calls use, which key it is): the SoftVerx key when the society's AI Add-on row is on it (increment 79),
+	else the society's own from AI Settings."""
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	if licensing.ai_entitlement(society)["key_source"] == licensing.SOFTVERX_KEY:
+		return licensing.softverx_key(), licensing.SOFTVERX_KEY
+	s = s or settings_for(society)
+	return (s.get_password("api_key", raise_exception=False) if s and s.api_key else None), licensing.OWN_KEY
+
+
+def cost_limit(society, s=None) -> tuple[float, str]:
+	"""(the monthly cost limit in USD, whose it is): the lower of the society's own limit and, on the SoftVerx key, SoftVerx's cap."""
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	s = s or settings_for(society)
+	own = flt(s.monthly_cost_limit) if s else 0
+	e = licensing.ai_entitlement(society)
+	cap = flt(e["cost_cap_usd"]) if e["key_source"] == licensing.SOFTVERX_KEY else 0
+	if cap and (not own or cap < own):
+		return cap, "add-on"
+	return own, "society"
+
+
 def is_on(society, feature) -> bool:
 	s = settings_for(society)
-	return bool(s and cint(s.get(FEATURES[feature])) and s.api_key and not licence_refusal(feature, society))
+	return bool(s and cint(s.get(FEATURES[feature])) and key_for(society, s)[0] and not licence_refusal(feature, society))
 
 
 def calls_today(society, user) -> int:
@@ -59,8 +86,11 @@ def limit_refusal(s, society) -> str | None:
 	calls, cost = month_usage(society)
 	if cint(s.monthly_call_limit) and calls >= cint(s.monthly_call_limit):
 		return _("This month's limit of {0} AI calls is used up.").format(cint(s.monthly_call_limit))
-	if flt(s.monthly_cost_limit) and cost >= flt(s.monthly_cost_limit):
-		return _("This month's AI cost limit of USD {0} is used up.").format(f"{flt(s.monthly_cost_limit):,.2f}")
+	limit, whose = cost_limit(society, s)
+	if limit and cost >= limit:
+		if whose == "add-on":
+			return _("This month's AI use included in the AI Add-on (USD {0}) is used up.").format(f"{limit:,.2f}")
+		return _("This month's AI cost limit of USD {0} is used up.").format(f"{limit:,.2f}")
 	if cint(s.daily_calls_per_user) and calls_today(society, frappe.session.user) >= cint(s.daily_calls_per_user):
 		return _("You have used today's {0} AI calls; ask again tomorrow.").format(cint(s.daily_calls_per_user))
 	return None
@@ -76,8 +106,9 @@ def usage_warning(society) -> str | None:
 	parts = []
 	if cint(s.monthly_call_limit) and calls * 100 >= cint(s.monthly_call_limit) * share:
 		parts.append(_("{0} of {1} AI calls").format(calls, cint(s.monthly_call_limit)))
-	if flt(s.monthly_cost_limit) and cost * 100 >= flt(s.monthly_cost_limit) * share:
-		parts.append(_("USD {0} of {1}").format(f"{cost:,.2f}", f"{flt(s.monthly_cost_limit):,.2f}"))
+	limit, _whose = cost_limit(society, s)
+	if limit and cost * 100 >= limit * share:
+		parts.append(_("USD {0} of {1}").format(f"{cost:,.2f}", f"{limit:,.2f}"))
 	return _("This month's AI use is near its limit: {0}.").format(_(" and ").join(parts)) if parts else None
 
 
@@ -91,12 +122,14 @@ def status(society: str):
 	ent = licensing.ai_entitlement(society)
 	refusal = licence_refusal("Ask", society)
 	calls, cost = month_usage(society)
-	return {"licence": {**ent, "refusal": refusal},
+	key, source = key_for(society, s)
+	limit, _whose = cost_limit(society, s)
+	return {"licence": {**ent, "refusal": refusal, "has_key": bool(key)},
 	        "features": [{"feature": f, "state": ent["state"], "to_date": ent["to_date"],
 	                      "refusal": refusal, "switched_on": bool(s and cint(s.get(field))), "on": is_on(society, f)}
 	                     for f, field in FEATURES.items()],
 	        "calls": calls, "cost_usd": round(cost, 2), "call_limit": cint(s.monthly_call_limit) if s else 0,
-	        "cost_limit": flt(s.monthly_cost_limit) if s else 0, "warning": usage_warning(society)}
+	        "cost_limit": limit, "key_source": source, "warning": usage_warning(society)}
 
 
 def month_usage(society):
@@ -117,10 +150,10 @@ def log(society, feature, status, **kw):
 	return doc
 
 
-def client_for(s):
+def client_for(key):
 	import anthropic  # noqa: PLC0415
 
-	return anthropic.Anthropic(api_key=s.get_password("api_key"), timeout=90.0, max_retries=2)
+	return anthropic.Anthropic(api_key=key, timeout=90.0, max_retries=2)
 
 
 def call(society, feature, system, messages, tools=None, max_tokens=4000, question=None):
@@ -134,7 +167,12 @@ def call(society, feature, system, messages, tools=None, max_tokens=4000, questi
 	s = settings_for(society)
 	if not (s and cint(s.get(FEATURES[feature]))):
 		raise AIError(_("{0} isn't switched on for this society (AI Settings).").format(_(feature)))
-	if not s.api_key:
+	key, source = key_for(society, s)
+	if not key:
+		from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+		if source == licensing.SOFTVERX_KEY:
+			raise AIError(_("The AI Add-on is on the SoftVerx key, but this site hasn't received it yet. Read the AI Add-on again in Licence Settings."))
 		raise AIError(_("Enter the society's Anthropic API key in AI Settings first."))
 	stopped = limit_refusal(s, society)
 	if stopped:
@@ -142,13 +180,13 @@ def call(society, feature, system, messages, tools=None, max_tokens=4000, questi
 		raise AIError(stopped)
 	if cint(s.max_tokens_per_call):
 		max_tokens = min(max_tokens, max(cint(s.max_tokens_per_call), 200))
-	kwargs = {"model": s.model or "claude-opus-5-5", "max_tokens": max_tokens, "system": system, "messages": messages,
+	kwargs = {"model": s.model or DEFAULT_MODEL, "max_tokens": max_tokens, "system": system, "messages": messages,
 	          "output_config": {"effort": "low"}, "betas": [FALLBACK_BETA], "fallbacks": "default"}
 	if tools:
 		kwargs["tools"] = tools
 	started = time.time()
 	try:
-		response = client_for(s).beta.messages.create(**kwargs)
+		response = client_for(key).beta.messages.create(**kwargs)
 	except anthropic.AuthenticationError:
 		log(society, feature, "Failed", question=question, model=kwargs["model"], error="The API key was refused.")
 		raise AIError(_("The Anthropic API key was refused; check it in AI Settings.")) from None
@@ -159,7 +197,7 @@ def call(society, feature, system, messages, tools=None, max_tokens=4000, questi
 		log(society, feature, "Failed", question=question, model=kwargs["model"], error=str(e)[:500])
 		raise AIError(_("The AI service couldn't be reached: {0}").format(str(e)[:200])) from None
 	inp, out = cint(response.usage.input_tokens), cint(response.usage.output_tokens)
-	price = PRICE.get(response.model or kwargs["model"], PRICE["claude-opus-5-5"])
+	price = PRICE.get(response.model or kwargs["model"], PRICE[DEFAULT_MODEL])
 	meta = {"model": response.model, "input_tokens": inp, "output_tokens": out, "seconds": round(time.time() - started, 1),
 	                    "cost_usd": round((inp * price[0] + out * price[1]) / 1_000_000, 4)}
 	if response.stop_reason == "refusal":

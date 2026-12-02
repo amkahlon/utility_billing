@@ -22,6 +22,7 @@
   "payment_days",
   "ai_section",
   "ai_modules",
+  "ai_api_key",
   "key_section",
   "key_hint",
   "key_hash",
@@ -160,11 +161,17 @@
    "fieldtype": "Table",
    "label": "AI Add-on",
    "options": "Licence AI Module"
+  },
+  {
+   "fieldname": "ai_api_key",
+   "fieldtype": "Password",
+   "label": "SoftVerx AI Key for this Client",
+   "description": "Used by the client's rows on the SoftVerx key. Make one key per client (in its own workspace, with a spending limit, at console.anthropic.com), so one client's use can be seen and stopped apart. Sent to the client's site with its licence."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 14:00:00.000000",
+ "modified": "2026-12-02 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Licence Client",

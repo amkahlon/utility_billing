@@ -203,3 +203,39 @@ class IntegrationTestAIAddOn(IntegrationTestLicensing):
 		                              {"society": "A", "plan": "Subscribed", "from_date": "2026-03-01"}])
 		self.client(client_name="TST Client 2", ai_modules=[{"society": "A", "plan": "Trial", "from_date": "2026-01-01", "to_date": "2026-02-28"},
 		                                                    {"society": "A", "plan": "Subscribed", "from_date": "2026-03-01"}])  # one after the other
+
+
+class IntegrationTestAIKeyChoice(IntegrationTestAIAddOn):
+	"""Increment 79: the SoftVerx key travels with the licence only to a client that has a row on it, and stops with the client."""
+
+	def test_the_softverx_key_reaches_only_a_client_on_it(self):
+		self.prices()
+		self.assertRaises(frappe.ValidationError, self.client, client_name="TST No Cap",  # the cap SoftVerx carries is needed
+		                  ai_modules=[{"society": SOC, "plan": "Subscribed", "from_date": "2026-01-01", "key_source": "SoftVerx key"}])
+		self.assertRaises(frappe.ValidationError, self.client, client_name="TST No Key",  # and the key itself
+		                  ai_modules=[{"society": SOC, "plan": "Subscribed", "from_date": "2026-01-01", "key_source": "SoftVerx key", "cost_cap_usd": 20}])
+		client, key = self.client(ai_api_key="sk-ant-softverx-client", ai_modules=[
+			{"society": SOC, "plan": "Subscribed", "from_date": "2026-01-01", "key_source": "SoftVerx key", "cost_cap_usd": 20}])
+		with self.fake_control(key):
+			self.assertTrue(licensing.fetch_ai_modules())
+		self.assertEqual(licensing.softverx_key(), "sk-ant-softverx-client")
+		e = licensing.ai_entitlement(SOC)
+		self.assertEqual((e["key_source"], e["cost_cap_usd"]), ("SoftVerx key", 20))
+		# the client moves its society to its own key: the SoftVerx key leaves the site
+		c = frappe.get_doc("Licence Client", client)
+		c.ai_modules[0].key_source = "Society's own key"
+		c.save()
+		with self.fake_control(key):
+			self.assertTrue(licensing.fetch_ai_modules())
+		self.assertIsNone(licensing.softverx_key())
+		# back on it, then the client is suspended: the key leaves again
+		c.reload()
+		c.ai_modules[0].key_source = "SoftVerx key"
+		c.save()
+		with self.fake_control(key):
+			licensing.fetch_ai_modules()
+		self.assertEqual(licensing.softverx_key(), "sk-ant-softverx-client")
+		frappe.db.set_value("Licence Client", client, "status", "Suspended")
+		with self.fake_control(key):
+			licensing.fetch_ai_modules()
+		self.assertIsNone(licensing.softverx_key())

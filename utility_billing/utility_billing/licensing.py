@@ -98,7 +98,7 @@ def send_usage(usage):
 	                                                 **({"last_sent_month": usage.month} if accepted else {})})
 	frappe.clear_document_cache("Licence Settings", "Licence Settings")
 	if accepted and "ai_modules" in reply:
-		store_ai_modules(reply["ai_modules"])
+		store_ai_modules(reply["ai_modules"], key=reply.get("ai_key"))
 	return accepted
 
 
@@ -130,7 +130,7 @@ def _calling_client():
 def licence_status():
 	"""Called every day by a society's site with its licence key: the client's status and the AI modules it may use."""
 	client = _calling_client()
-	return {"status": client.status, "ai_modules": ai_modules_of(client.name)}
+	return {"status": client.status, **licence_reply(client.name)}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -146,16 +146,16 @@ def receive_usage(month=None, site=None, lines=None, ai_calls=0, ai_cost_usd=0):
 	frappe.set_user("Administrator")  # the key is the caller's identity; nothing else is reachable from here
 	name = frappe.db.get_value("Licence Usage", {"client": client.name, "month": month})
 	doc = frappe.get_doc("Licence Usage", name) if name else frappe.new_doc("Licence Usage")
-	modules = ai_modules_of(client.name)
+	reply = licence_reply(client.name)
 	if doc.status == "Invoiced":
-		return {"accepted": True, "usage": doc.name, "note": "already invoiced", "ai_modules": modules}
+		return {"accepted": True, "usage": doc.name, "note": "already invoiced", **reply}
 	doc.update({"client": client.name, "month": month, "status": "Received", "sent_on": now_datetime(),
 	            "accounts": sum(x["accounts"] for x in clean), "response": f"from {site or '-'}",
 	            "ai_calls": max(cint(ai_calls), 0), "ai_cost_usd": max(flt(ai_cost_usd), 0)})
 	doc.set("lines", clean)
 	doc.flags.ignore_permissions = True
 	doc.save()
-	return {"accepted": True, "usage": doc.name, "accounts": doc.accounts, "ai_modules": modules}
+	return {"accepted": True, "usage": doc.name, "accounts": doc.accounts, **reply}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -253,7 +253,8 @@ OLD_MODULES = ("Insights", "Ask", "Explanations")  # the first version listed th
 TRIAL, SUBSCRIBED, SUSPENDED = "Trial", "Subscribed", "Suspended"
 MONTHLY, ANNUAL = "Monthly", "Annual"
 NOT_SUBSCRIBED, NOT_STARTED, EXPIRED, ACTIVE = "Not subscribed", "Not started", "Expired", "Active"
-AI_FIELDS = ("module", "society", "plan", "billing", "from_date", "to_date", "fee", "note")
+AI_FIELDS = ("module", "society", "plan", "billing", "from_date", "to_date", "fee", "key_source", "cost_cap_usd", "note")
+OWN_KEY, SOFTVERX_KEY = "Society's own key", "SoftVerx key"  # (user, 2026-12-02: "offer both ... for clients ease"; increment 79)
 RANK = {ACTIVE: 5, TRIAL: 4, SUSPENDED: 3, NOT_STARTED: 2, EXPIRED: 1, NOT_SUBSCRIBED: 0}
 
 
@@ -270,15 +271,16 @@ def ai_state(plan, from_date, to_date, on=None) -> str:
 
 
 def ai_entitlement(society=None, on=None) -> dict:
-	"""{"state", "to_date", "billing"} of the AI Add-on for a society: the best of its own rows and the site's rows for every society
-	(a row usable now wins over one that ended)."""
-	best = {"state": NOT_SUBSCRIBED, "to_date": None, "billing": None}
+	"""{"state", "to_date", "billing", "key_source", "cost_cap_usd"} of the AI Add-on for a society: the best of its own rows and the
+	site's rows for every society (a row usable now wins over one that ended)."""
+	best = {"state": NOT_SUBSCRIBED, "to_date": None, "billing": None, "key_source": OWN_KEY, "cost_cap_usd": 0}
 	for r in settings().get("ai_modules") or []:
 		if r.society and r.society != society:
 			continue
 		state = ai_state(r.plan, r.from_date, r.to_date, on)
 		if RANK[state] > RANK[best["state"]]:
-			best = {"state": state, "to_date": r.to_date, "billing": r.billing}
+			best = {"state": state, "to_date": r.to_date, "billing": r.billing, "key_source": r.key_source or OWN_KEY,
+			        "cost_cap_usd": flt(r.cost_cap_usd)}
 	return best
 
 
@@ -311,20 +313,49 @@ def ai_modules_of(client) -> list[dict]:
 	"""A client's add-on rows as its site receives them: without the fees, and all suspended while the client isn't active."""
 	c = frappe.get_doc("Licence Client", client)
 	return [{"module": ADD_ON, "society": r.society or None, "plan": r.plan if c.status == "Active" else SUSPENDED, "billing": r.billing,
-	         "from_date": str(r.from_date), "to_date": str(r.to_date) if r.to_date else None, "note": r.note} for r in c.get("ai_modules") or []]
+	         "from_date": str(r.from_date), "to_date": str(r.to_date) if r.to_date else None, "key_source": r.key_source or OWN_KEY,
+	         "cost_cap_usd": flt(r.cost_cap_usd), "note": r.note} for r in c.get("ai_modules") or []]
 
 
-def store_ai_modules(rows, source=None):
-	"""Keep what the control site sent as this site's AI Add-on rows."""
+def ai_key_of(client) -> str | None:
+	"""The SoftVerx key a client's site gets: only while the client is active and one of its rows is on the SoftVerx key."""
+	c = frappe.get_doc("Licence Client", client)
+	if c.status != "Active" or not any((r.key_source or OWN_KEY) == SOFTVERX_KEY for r in c.get("ai_modules") or []):
+		return None
+	return c.get_password("ai_api_key", raise_exception=False) if c.ai_api_key else None
+
+
+def licence_reply(client) -> dict:
+	return {"ai_modules": ai_modules_of(client), "ai_key": ai_key_of(client)}
+
+
+UNCHANGED = object()
+
+
+def store_ai_modules(rows, source=None, key=UNCHANGED):
+	"""Keep what the control site sent as this site's AI Add-on rows, and the SoftVerx key with them (None takes it away)."""
 	clean = [{"module": ADD_ON, "society": (x.get("society") or "")[:140] or None, "plan": x.get("plan"), "billing": x.get("billing") or MONTHLY,
-	          "from_date": x.get("from_date"), "to_date": x.get("to_date") or None, "note": (x.get("note") or "")[:140] or None}
+	          "from_date": x.get("from_date"), "to_date": x.get("to_date") or None, "key_source": x.get("key_source") or OWN_KEY,
+	          "cost_cap_usd": flt(x.get("cost_cap_usd")), "note": (x.get("note") or "")[:140] or None}
 	         for x in rows or [] if x.get("module") in (ADD_ON, *OLD_MODULES) and x.get("plan") in (TRIAL, SUBSCRIBED, SUSPENDED) and x.get("from_date")]
 	s = frappe.get_doc("Licence Settings")
 	s.set("ai_modules", clean)
 	s.ai_source = source or _("From the control site, {0}").format(frappe.utils.format_datetime(now_datetime()))
+	if key is not UNCHANGED:
+		s.ai_api_key = key or None
 	s.flags.ignore_permissions = True
 	s.save()
+	if key is not UNCHANGED and not key:
+		from frappe.utils.password import remove_encrypted_password  # noqa: PLC0415
+
+		remove_encrypted_password("Licence Settings", "Licence Settings", "ai_api_key")
 	frappe.clear_document_cache("Licence Settings", "Licence Settings")
+
+
+def softverx_key() -> str | None:
+	"""The SoftVerx key this site received, or None."""
+	s = settings()
+	return s.get_password("ai_api_key", raise_exception=False) if s.ai_api_key else None
 
 
 def fetch_ai_modules() -> bool:
@@ -344,7 +375,7 @@ def fetch_ai_modules() -> bool:
 		return False
 	if "ai_modules" not in reply:
 		return False
-	store_ai_modules(reply["ai_modules"])
+	store_ai_modules(reply["ai_modules"], key=reply.get("ai_key"))
 	return True
 
 

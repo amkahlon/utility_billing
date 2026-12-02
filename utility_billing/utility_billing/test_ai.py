@@ -67,7 +67,7 @@ class IntegrationTestAI(BillingCase):
 		if licensed:
 			self.licence((SOC, "Subscribed", "2026-01-01", None))
 		s = frappe.get_doc({"doctype": "AI Settings", "society": SOC, "enable_insights": 1, "enable_ask": 1, "enable_anomaly": 1,
-		                    "model": "claude-opus-5-5", "monthly_call_limit": 100, **kw})
+		                    "monthly_call_limit": 100, **kw})  # the model is the field's default (Sonnet 5.5) unless a test sets one
 		s.api_key = "sk-ant-test-not-a-real-key"
 		s.insert()
 		return s
@@ -268,3 +268,55 @@ class IntegrationTestAILicence(IntegrationTestAI):
 			finally:
 				frappe.set_user("Administrator")
 			self.assertEqual(ai.ask(SOC, "What is owed in total?")["answer"], "Two.")  # another user has their own
+
+
+class IntegrationTestAIKey(IntegrationTestAI):
+	"""Increment 79 (user, 2026-12-02: "offer both i.e. society's own key as well as SoftVerx key"): which key a call uses, and the
+	monthly cap SoftVerx carries on its key."""
+
+	def softverx(self, cap=0.01, key="sk-ant-softverx-test"):
+		licensing.store_ai_modules([{"module": "AI Add-on", "society": SOC, "plan": "Subscribed", "from_date": "2026-01-01",
+		                             "key_source": "SoftVerx key", "cost_cap_usd": cap}], source="test", key=key)
+
+	def test_the_societys_own_key_by_default_and_sonnet_by_default(self):
+		self.switch_on()
+		calls = []
+		fake = FakeClient(text("Nothing is owed."))
+		with patch.object(ai, "client_for", side_effect=lambda key: calls.append(key) or fake):
+			ai.ask(SOC, "What is owed in total?")
+		self.assertEqual(calls, ["sk-ant-test-not-a-real-key"])
+		self.assertEqual(fake.sent[0]["model"], "claude-sonnet-5-5")
+		self.assertEqual(ai.status(SOC)["key_source"], "Society's own key")
+
+	def test_the_softverx_key_needs_no_key_of_the_societys_and_stops_at_the_cap(self):
+		self.switch_on(licensed=False, monthly_cost_limit=0)
+		frappe.db.set_value("AI Settings", {"society": SOC}, "api_key", None)
+		from frappe.utils.password import remove_encrypted_password  # noqa: PLC0415
+
+		remove_encrypted_password("AI Settings", frappe.db.get_value("AI Settings", {"society": SOC}), "api_key")
+		self.softverx(cap=0.01)
+		r = ai.status(SOC)
+		self.assertEqual((r["key_source"], r["licence"]["has_key"], r["cost_limit"], r["features"][1]["on"]), ("SoftVerx key", True, 0.01, True))
+		calls = []
+		fake = FakeClient(text("One."), text("Two."))
+		with patch.object(ai, "client_for", side_effect=lambda key: calls.append(key) or fake):
+			ai.ask(SOC, "What is owed in total?")  # USD 0.008
+			ai.ask(SOC, "And last month?")  # 0.016: past the cap from now on
+			with self.assertRaises(frappe.ValidationError) as e:
+				ai.ask(SOC, "And the month before?")
+		self.assertIn("included in the AI Add-on (USD 0.01) is used up", str(e.exception))
+		self.assertEqual(calls, ["sk-ant-softverx-test", "sk-ant-softverx-test"])
+		# the society's own lower limit still counts
+		frappe.db.set_value("AI Settings", {"society": SOC}, "monthly_cost_limit", 0.005)
+		self.assertEqual(ai.cost_limit(SOC), (0.005, "society"))
+
+	def test_without_the_softverx_key_on_the_site_nothing_is_sent(self):
+		self.switch_on(licensed=False)
+		self.softverx(key=None)
+		self.assertFalse(ai.is_on(SOC, "Ask"))
+		fake = FakeClient()
+		with patch.object(ai, "client_for", return_value=fake):
+			with self.assertRaises(frappe.ValidationError) as e:
+				ai.ask(SOC, "What is owed in total?")
+		self.assertIn("hasn't received it yet", str(e.exception))
+		self.assertEqual(fake.sent, [])
