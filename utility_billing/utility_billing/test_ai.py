@@ -421,6 +421,7 @@ class IntegrationTestAskPolish(BillingCase):
 		self.september_posted_with_arrears()
 		self.switch_on()
 		frappe.db.set_value("Property", self.prop, "block", "N")
+		frappe.db.set_value("Society", SOC, "use_block_limits", 1)
 		frappe.get_doc({"doctype": "User Access", "user": RECOVERY_OFFICER, "societies": [{"society": SOC}],
 		                "blocks": [{"society": SOC, "block": "Q"}]}).insert()
 		frappe.set_user(RECOVERY_OFFICER)

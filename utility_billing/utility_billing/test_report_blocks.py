@@ -47,6 +47,7 @@ class IntegrationTestReportBlocks(BillingCase):
 	def setUp(self):
 		super().setUp()
 		frappe.db.set_value("Property", self.prop, "block", "N")
+		frappe.db.set_value("Society", SOC, "use_block_limits", 1)  # the society chose to limit users to their blocks (increment 86)
 		self.september_posted_with_arrears()
 
 	def limit(self, user, *blocks):

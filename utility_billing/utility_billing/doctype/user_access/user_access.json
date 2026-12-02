@@ -64,7 +64,7 @@
    "fieldtype": "Table",
    "label": "Blocks",
    "options": "Access Block",
-   "description": "The blocks the user is limited to in a society: the recovery lists, the reports and Ask show only those blocks' accounts, and reports that can't be limited to a block are closed to the user. Empty: every block."
+   "description": "The blocks the user is limited to in a society: the recovery lists, the reports and Ask show only those blocks' accounts, and reports that can't be limited to a block are closed to the user. Empty: every block. Used only where the society has Limit Users to Their Blocks switched on (Society, Access by block)."
   }
  ],
  "index_web_pages_for_search": 1,

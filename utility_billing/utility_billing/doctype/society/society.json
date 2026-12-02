@@ -171,6 +171,8 @@
   "ra_recalc_tolerance",
   "ra_checks_section",
   "ra_checks",
+  "block_access_section",
+  "use_block_limits",
   "golive_section",
   "opening_balance_account",
   "cb_golive",
@@ -1270,6 +1272,20 @@
    "fieldtype": "Table",
    "label": "Checks on Trial or Off",
    "options": "RA Check Setting"
+  },
+  {
+   "fieldname": "block_access_section",
+   "fieldtype": "Section Break",
+   "label": "Access by block",
+   "collapsible": 1,
+   "description": "Optional. A society that wants some users to work only on certain blocks switches this on and enters each such user's blocks in User Access. Left off, every user sees all the society's blocks, whatever blocks are entered."
+  },
+  {
+   "fieldname": "use_block_limits",
+   "fieldtype": "Check",
+   "label": "Limit Users to Their Blocks",
+   "default": "0",
+   "description": "On: a user with blocks in User Access sees only those blocks' accounts in the lists, records, Consumer 360, the reading and recovery screens, the reports and Ask. Reports and the dashboard that show the whole society are closed to that user. Users with no blocks entered are not limited."
   }
  ],
  "grid_page_length": 50,

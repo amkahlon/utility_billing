@@ -53,6 +53,9 @@ def queue(cycle: str | None = None, society: str | None = None, route: str | Non
 	                              "previous_reading", "present_reading", "units", "expected_low", "expected_high", "expected_average",
 	                              "reading_date", "photo", "assigned_reader", "source", "multiplier", "review_note", "severity",
 	                              "field_reading"])
+	if access.blocks_of(society=c.society):  # only the readings of the user's blocks (increment 86)
+		ok = access.allowed_connections([r.connection for r in rows])
+		rows = [r for r in rows if r.connection in ok]
 	order = {"High": 0, "Medium": 1, "Low": 2}
 	rows.sort(key=lambda r: order.get(r.severity, 1))  # the most serious first; within one level, the route's order stays
 	camera = phone_values([r.field_reading for r in rows if r.field_reading])

@@ -50,6 +50,8 @@ class IntegrationTestAccess(BillingCase):
 		frappe.db.set_value("Property", self.prop, "block", "N")
 		frappe.get_doc({"doctype": "User Access", "user": BILLING_OFFICER, "societies": [{"society": SOC}],
 		                "blocks": [{"society": SOC, "block": "Q"}]}).insert()
+		self.assertIsNone(access.blocks_of(BILLING_OFFICER, SOC))  # increment 86: only where the society chose to limit users to blocks
+		frappe.db.set_value("Society", SOC, "use_block_limits", 1)
 		self.assertEqual(access.blocks_of(BILLING_OFFICER, SOC), ["Q"])
 
 	# ---- personal data (ACC-11)

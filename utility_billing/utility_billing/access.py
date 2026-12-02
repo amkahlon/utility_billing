@@ -71,15 +71,130 @@ def check_record_society(doctype, name):
 		check_society(frappe.db.get_value(doctype, name, "society"))
 
 
-def blocks_of(user=None, society=None) -> list[str] | None:
+def block_limits(user=None) -> dict:
+	"""{society: [blocks]} the user is limited to. Only in the societies that chose to limit users to their blocks (Society, "Limit
+	Users to Their Blocks"; user, 2026-12-02: optional, off unless the society sets it up, so that it can't hold work up), and only
+	for a user with blocks entered in User Access. Empty: not limited anywhere."""
 	user = user or frappe.session.user
-	if not frappe.db.exists("User Access", user):
-		return None
-	filters = {"parent": user, "parenttype": "User Access"}
+	if user == "Administrator" or not frappe.db.exists("User Access", user):
+		return {}
+	rows = frappe.get_all("Access Block", filters={"parent": user, "parenttype": "User Access"}, fields=["society", "block"], order_by="idx")
+	if not rows:
+		return {}
+	using = set(frappe.get_all("Society", filters={"use_block_limits": 1, "name": ["in", list({r.society for r in rows if r.society})]}, pluck="name"))
+	out = {}
+	for r in rows:
+		if r.society in using and r.block:
+			out.setdefault(r.society, []).append(r.block)
+	return out
+
+
+def blocks_of(user=None, society=None) -> list[str] | None:
+	"""The blocks a user is limited to (in one society, or in all), or None when not limited."""
+	limits = block_limits(user)
 	if society:
-		filters["society"] = society
-	rows = frappe.get_all("Access Block", filters=filters, pluck="block")
-	return rows or None
+		return limits.get(society) or None
+	return [b for blocks in limits.values() for b in blocks] or None
+
+
+# ---- block limits in the lists and records (increment 86): the documents of an account, by the field that names the account
+BLOCK_FIELDS = {
+	"Property": None, "Connection": "property",
+	"Utility Bill": "connection", "Meter Reading": "connection", "Payment Receipt": "connection", "Customer Ledger Entry": "connection",
+	"Account Adjustment": "connection", "Bill Dispute": "connection", "Bill Revision": "connection", "Court Hold": "connection",
+	"Due Date Extension": "connection", "Fee Charge": "connection", "Former Occupant Balance": "connection", "Held Amount": "connection",
+	"Installment Plan": "connection", "Legacy Bill": "connection", "Message Log": "connection", "Phone Reading Session": "connection",
+	"RA Finding": "connection", "Recovery Case": "connection", "Recovery Notice": "connection", "Refund": "connection",
+	"Security Deposit": "connection", "Service Agreement": "connection", "Service Request": "connection", "Write Off": "connection",
+	"Meter": "current_connection", "Suspense Payment": "matched_connection",
+}
+
+
+def _property_condition(limits, alias) -> str:
+	"""SQL over a Property table: in one of the user's blocks, or in a society where the user isn't limited."""
+	esc = frappe.db.escape
+	parts = [f"({alias}.society = {esc(s)} and {alias}.block in ({', '.join(esc(b) for b in blocks)}))" for s, blocks in limits.items()]
+	parts.append(f"{alias}.society not in ({', '.join(esc(s) for s in limits)})")
+	return "(" + " or ".join(parts) + ")"
+
+
+def block_query(user=None, doctype=None):
+	"""permission_query_conditions for the DocTypes in BLOCK_FIELDS: a user limited to some blocks lists, searches and picks only
+	the records of those blocks. A record with no account (a meter in the store, a finding about a feeder) is not theirs to see in a
+	society where they are limited."""
+	limits = block_limits(user)
+	if not limits or doctype not in BLOCK_FIELDS:
+		return ""
+	table = f"`tab{doctype}`"
+	if doctype == "Property":
+		return _property_condition(limits, table)
+	props = f"select p.name from `tabProperty` p where {_property_condition(limits, 'p')}"
+	if doctype == "Connection":
+		return f"{table}.property in ({props})"
+	field = BLOCK_FIELDS[doctype]
+	conns = f"select c.name from `tabConnection` c join `tabProperty` p on p.name = c.property where {_property_condition(limits, 'p')}"
+	meta = frappe.get_meta(doctype)
+	parts = [f"{table}.`{field}` in ({conns})"]
+	if meta.has_field("property"):  # raised for a house before it has an account (a new connection request)
+		parts.append(f"(ifnull({table}.`{field}`, '') = '' and {table}.property in ({props}))")
+	if meta.has_field("society"):  # with no account, and of a society where the user isn't limited
+		parts.append(f"(ifnull({table}.`{field}`, '') = '' and {table}.society not in ({', '.join(frappe.db.escape(s) for s in limits)}))")
+	return "(" + " or ".join(parts) + ")"
+
+
+def _place_of(doc):
+	"""(society, block, known) of the house a record belongs to."""
+	if doc.doctype == "Property":
+		return doc.get("society"), doc.get("block"), True
+	field = BLOCK_FIELDS[doc.doctype]
+	prop = doc.get("property") if doc.doctype == "Connection" else None
+	if doc.doctype != "Connection":
+		conn = doc.get(field)
+		prop = frappe.db.get_value("Connection", conn, "property") if conn else doc.get("property")
+	if not prop:
+		return doc.get("society"), None, False
+	society, block = frappe.db.get_value("Property", prop, ["society", "block"]) or (doc.get("society"), None)
+	return society, block, True
+
+
+def block_permission(doc, ptype=None, user=None, **kwargs):
+	"""has_permission for the DocTypes in BLOCK_FIELDS: a record of another block is closed to a user limited to some blocks,
+	to read and to save. A new record with its account not yet chosen is let through; it is checked when it is saved with one."""
+	limits = block_limits(user)
+	if not limits or not doc or isinstance(doc, str) or doc.doctype not in BLOCK_FIELDS:
+		return True
+	society, block, known = _place_of(doc)
+	if society not in limits:
+		return True
+	if not known:
+		return bool(doc.is_new())
+	return block in limits[society]
+
+
+def connection_allowed(connection, user=None) -> bool:
+	"""False when the account is in a block the user is limited away from."""
+	limits = block_limits(user)
+	if not limits or not connection:
+		return True
+	prop = frappe.db.get_value("Connection", connection, "property")
+	society, block = (frappe.db.get_value("Property", prop, ["society", "block"]) if prop else None) or (frappe.db.get_value("Connection", connection, "society"), None)
+	return society not in limits or block in limits[society]
+
+
+def allowed_connections(connections, user=None):
+	"""Those of the accounts given that the user may see (all of them for a user who isn't limited)."""
+	limits = block_limits(user)
+	names = [c for c in connections if c]
+	if not limits or not names:
+		return set(names)
+	rows = frappe.db.sql("""select c.name, c.society, p.block from `tabConnection` c left join `tabProperty` p on p.name = c.property
+	                        where c.name in %s""", (names,), as_dict=True)
+	return {r.name for r in rows if r.society not in limits or r.block in limits[r.society]}
+
+
+def check_connection(connection, user=None):
+	if not connection_allowed(connection, user):
+		raise frappe.PermissionError(_("Account {0} isn't in your blocks.").format(connection))
 
 
 # ---------------------------------------------------------------- personal data (FS-ACC-11)

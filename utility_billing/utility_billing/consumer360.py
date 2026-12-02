@@ -29,8 +29,10 @@ def search(text: str, limit: int = 20):
 		return []
 	like = f"%{text}%"
 	mine = access.societies_of()  # a user limited to some societies finds only their accounts (review 2026-11-16)
+	limits = access.block_limits()  # and one limited to some blocks, only those blocks' accounts (increment 86)
+	in_blocks = access._property_condition(limits, "p") if limits else "1 = 1"
 	rows = frappe.db.sql(
-		"""select c.name, c.consumer_name, c.mobile_no, c.id_number, k.name account, k.reference_no, k.current_meter, k.utility,
+		f"""select c.name, c.consumer_name, c.mobile_no, c.id_number, k.name account, k.reference_no, k.current_meter, k.utility,
 		          k.status account_status, p.property_no house,
 		          case when k.reference_no like %(l)s then 'reference' when k.current_meter like %(l)s then 'meter'
 		               when k.legacy_account_no like %(l)s or k.legacy_collection_no like %(l)s or c.legacy_customer_id like %(l)s then 'old number'
@@ -40,7 +42,7 @@ def search(text: str, limit: int = 20):
 		where (c.consumer_name like %(l)s or c.id_number like %(l)s or c.mobile_no like %(l)s or c.phone like %(l)s
 		   or k.reference_no like %(l)s or k.current_meter like %(l)s or p.property_no like %(l)s
 		   or k.legacy_account_no like %(l)s or k.legacy_collection_no like %(l)s or c.legacy_customer_id like %(l)s)
-		   and (%(all)s or k.society in %(mine)s)
+		   and (%(all)s or k.society in %(mine)s) and {in_blocks}
 		order by (k.reference_no = %(t)s or k.current_meter = %(t)s or p.property_no = %(t)s or k.legacy_account_no = %(t)s) desc, c.consumer_name, k.name
 		limit %(n)s""", {"l": like, "t": text, "n": int(limit), "all": mine is None, "mine": mine or [""]}, as_dict=True)
 	for r in rows:
@@ -63,6 +65,7 @@ def consumer_of(account: str):
 	conn = account_mod_connection(ref)
 	if not conn:
 		frappe.throw(_("No account with number {0}.").format(ref))
+	access.check_connection(conn)
 	return {"consumer": frappe.db.get_value("Connection", conn, "consumer"), "account": conn}
 
 
@@ -190,6 +193,11 @@ def view(consumer: str, account: str | None = None):
 		conns = [k for k in conns if k.society in mine]
 		if not conns:
 			raise frappe.PermissionError(_("This consumer has no account in your societies."))
+	if conns and access.block_limits():  # only the accounts in the user's blocks (increment 86)
+		ok = access.allowed_connections([k.name for k in conns])
+		conns = [k for k in conns if k.name in ok]
+		if not conns:
+			raise frappe.PermissionError(_("This consumer has no account in your blocks."))
 	names = [k.name for k in conns] or [""]
 	today = getdate(nowdate())
 	accounts = []

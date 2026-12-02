@@ -61,10 +61,14 @@ def get_reading_dashboard(society: str | None = None, cycle: str | None = None):
 	rows = frappe.get_all("Meter Reading", filters={"reading_cycle": cycle},
 	                      fields=["name", "connection", "consumer_name", "status", "route", "route_sequence", "assigned_reader", "units",
 	                              "exception_code", "reading_date", "expected_average"])
+	limited = access.blocks_of(society=society)  # a user limited to some blocks counts only those blocks' readings (increment 86)
+	if limited:
+		ok = access.allowed_connections([r.connection for r in rows])
+		rows = [r for r in rows if r.connection in ok]
 	readers = {u.name: u.full_name for u in frappe.get_all("User", filters={"name": ["in", list({r.assigned_reader for r in rows if r.assigned_reader}) or [""]]},
 	                                                     fields=["name", "full_name"])}
 	review = [r for r in rows if r.status in FLAGGED]
-	checks = frappe.get_all("Check Meter Reading", filters={"reading_cycle": cycle},
+	checks = [] if limited else frappe.get_all("Check Meter Reading", filters={"reading_cycle": cycle},  # check meters measure a whole route
 	                        fields=["name", "meter", "measures", "route", "status", "units", "reading_date"], order_by="route, route_sequence")
 	today = frappe.utils.getdate()
 	days_left = (getdate(c.reading_to) - today).days if c.reading_to else None
