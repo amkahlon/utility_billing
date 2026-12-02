@@ -1,0 +1,534 @@
+{
+ "actions": [],
+ "creation": "2026-12-03 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "who_section",
+  "connection",
+  "property",
+  "house_no",
+  "block",
+  "society",
+  "cb_who",
+  "reporter_name",
+  "reporter_mobile",
+  "source",
+  "what_section",
+  "department",
+  "complaint_type",
+  "description",
+  "cb_what",
+  "photo",
+  "location_note",
+  "latitude",
+  "longitude",
+  "progress_section",
+  "status",
+  "priority",
+  "due_by",
+  "time_limit_hours",
+  "cb_progress",
+  "team",
+  "assigned_to",
+  "registered_on",
+  "registered_by",
+  "cb_progress2",
+  "assigned_on",
+  "started_on",
+  "resolved_on",
+  "closed_on",
+  "result_section",
+  "resolution_note",
+  "resolution_photo",
+  "resolved_by",
+  "cb_result",
+  "rating",
+  "rating_note",
+  "closed_reason",
+  "reject_reason",
+  "duplicate_of",
+  "reopen_count",
+  "reopened_on",
+  "bill_dispute",
+  "history_section",
+  "events",
+  "close_after",
+  "complaint_title",
+  "type_name",
+  "department_name",
+  "billing_matter"
+ ],
+ "fields": [
+  {
+   "fieldname": "who_section",
+   "fieldtype": "Section Break",
+   "label": "Who and Where"
+  },
+  {
+   "fieldname": "connection",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "Connection",
+   "in_standard_filter": 1,
+   "description": "The resident's account. Or use Find the House to search by mobile, house number or name."
+  },
+  {
+   "fieldname": "property",
+   "fieldtype": "Link",
+   "label": "House",
+   "options": "Property",
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "house_no",
+   "fieldtype": "Data",
+   "label": "House No",
+   "fetch_from": "property.property_no",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "block",
+   "fieldtype": "Data",
+   "label": "Block",
+   "fetch_from": "property.block",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "label": "Society",
+   "options": "Society",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "cb_who",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "reporter_name",
+   "fieldtype": "Data",
+   "label": "Reported By"
+  },
+  {
+   "fieldname": "reporter_mobile",
+   "fieldtype": "Data",
+   "label": "Mobile"
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Received By",
+   "options": "Office\nPhone\nWalk-in\nApp",
+   "default": "Phone"
+  },
+  {
+   "fieldname": "what_section",
+   "fieldtype": "Section Break",
+   "label": "The Complaint"
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Complaint Department",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "complaint_type",
+   "fieldtype": "Link",
+   "label": "Problem",
+   "options": "Complaint Type",
+   "reqd": 1
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "In the Resident's Words"
+  },
+  {
+   "fieldname": "cb_what",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "photo",
+   "fieldtype": "Attach Image",
+   "label": "Photo"
+  },
+  {
+   "fieldname": "location_note",
+   "fieldtype": "Data",
+   "label": "Where (for a street, park or building)"
+  },
+  {
+   "fieldname": "latitude",
+   "fieldtype": "Float",
+   "label": "Map Pin: Latitude",
+   "precision": "6"
+  },
+  {
+   "fieldname": "longitude",
+   "fieldtype": "Float",
+   "label": "Map Pin: Longitude",
+   "precision": "6"
+  },
+  {
+   "fieldname": "progress_section",
+   "fieldtype": "Section Break",
+   "label": "Progress",
+   "depends_on": "eval:!doc.__islocal"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Registered\nAssigned\nIn Progress\nOn Hold\nResolved\nClosed\nReopened\nRejected\nDuplicate",
+   "default": "Registered",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "label": "Priority",
+   "options": "\nEmergency\nHigh\nMedium\nLow\nNormal",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "due_by",
+   "fieldtype": "Datetime",
+   "label": "Expected By",
+   "in_list_view": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "time_limit_hours",
+   "fieldtype": "Int",
+   "label": "Time Limit (hours)",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cb_progress",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Complaint Team",
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "assigned_to",
+   "fieldtype": "Link",
+   "label": "Assigned To",
+   "options": "User",
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "registered_on",
+   "fieldtype": "Datetime",
+   "label": "Registered",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "registered_by",
+   "fieldtype": "Link",
+   "label": "Registered By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cb_progress2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "assigned_on",
+   "fieldtype": "Datetime",
+   "label": "Assigned",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "started_on",
+   "fieldtype": "Datetime",
+   "label": "Work Started",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "resolved_on",
+   "fieldtype": "Datetime",
+   "label": "Resolved",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "closed_on",
+   "fieldtype": "Datetime",
+   "label": "Closed",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "result_section",
+   "fieldtype": "Section Break",
+   "label": "Result",
+   "depends_on": "eval:['Resolved','Closed','Reopened','Rejected','Duplicate'].includes(doc.status) || doc.bill_dispute"
+  },
+  {
+   "fieldname": "resolution_note",
+   "fieldtype": "Small Text",
+   "label": "What Was Done",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "resolution_photo",
+   "fieldtype": "Attach Image",
+   "label": "Photo After the Fix",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "resolved_by",
+   "fieldtype": "Link",
+   "label": "Resolved By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cb_result",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "rating",
+   "fieldtype": "Int",
+   "label": "Resident's Rating (1 to 5)",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "rating_note",
+   "fieldtype": "Small Text",
+   "label": "What the Resident Said",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "closed_reason",
+   "fieldtype": "Data",
+   "label": "Closed Because",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "reject_reason",
+   "fieldtype": "Small Text",
+   "label": "Why Rejected",
+   "depends_on": "reject_reason",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "duplicate_of",
+   "fieldtype": "Link",
+   "label": "Repeats Complaint",
+   "options": "Complaint",
+   "depends_on": "duplicate_of",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "reopen_count",
+   "fieldtype": "Int",
+   "label": "Times Reopened",
+   "depends_on": "reopen_count",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "reopened_on",
+   "fieldtype": "Datetime",
+   "label": "Last Reopened",
+   "depends_on": "reopen_count",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "bill_dispute",
+   "fieldtype": "Link",
+   "label": "Bill Dispute",
+   "options": "Bill Dispute",
+   "no_copy": 1,
+   "depends_on": "eval:doc.billing_matter || doc.bill_dispute"
+  },
+  {
+   "fieldname": "history_section",
+   "fieldtype": "Section Break",
+   "label": "History",
+   "depends_on": "eval:!doc.__islocal"
+  },
+  {
+   "fieldname": "events",
+   "fieldtype": "Table",
+   "label": "Steps",
+   "options": "Complaint Event",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "close_after",
+   "fieldtype": "Datetime",
+   "label": "Closes By Itself After",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "complaint_title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "type_name",
+   "fieldtype": "Data",
+   "label": "Problem (name)",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "department_name",
+   "fieldtype": "Data",
+   "label": "Department (name)",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "billing_matter",
+   "fieldtype": "Check",
+   "label": "A Billing Matter",
+   "fetch_from": "complaint_type.billing_matter",
+   "hidden": 1,
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-03 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Complaint",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Complaint Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Complaint Supervisor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Field Staff",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1
+  },
+  {
+   "role": "General Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Society Admin",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Billing Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Management",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Auditor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "registered_on",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "complaint_title",
+ "show_title_field_in_link": 1,
+ "search_fields": "complaint_title,house_no,reporter_name,reporter_mobile,status",
+ "track_changes": 1
+}

@@ -41,6 +41,10 @@ JPEG = _jpeg()
 
 class IntegrationTestFieldAPI(IntegrationTestCase):
 	def setUp(self):
+		from utility_billing.utility_billing.testing import licence_modules  # noqa: PLC0415
+
+		licence_modules("Meter Reading App")  # the readers' app is a module of the licence (increment 87)
+		self.addCleanup(frappe.clear_document_cache, "Licence Settings", "Licence Settings")
 		create_default_utilities()
 		create_default_exception_codes()
 		create_default_meter_profiles()
@@ -808,7 +812,8 @@ class IntegrationTestReadingIntelligence(IntegrationTestFieldAPI):
 		self.assertIn("AI Add-on", msg)
 		from utility_billing.utility_billing import licensing  # noqa: PLC0415
 
-		licensing.store_ai_modules([{"module": "AI Add-on", "society": SOC, "plan": "Trial", "from_date": "2026-01-01", "to_date": "2099-12-31"}], source="test")
+		licensing.store_ai_modules([{"module": "AI Add-on", "society": SOC, "plan": "Trial", "from_date": "2026-01-01", "to_date": "2099-12-31"},
+		                            {"module": "Meter Reading App", "plan": "Subscribed", "from_date": "2026-01-01"}], source="test")
 		self.addCleanup(frappe.clear_document_cache, "Licence Settings", "Licence Settings")
 		_c, data, _msg, *_x = mis.run("reader_quality", {"society": SOC, "reading_cycle": self.cycle})
 		(row,) = data

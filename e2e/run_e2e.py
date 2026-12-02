@@ -155,6 +155,13 @@ def case(qa_id, requirement):
 	return wrap
 
 
+def licence_rows(doc) -> list[dict]:
+	"""A Licence Settings document's module rows as new rows, to put them back after a case changed them (a row sent back under its old
+	name isn't written again once it has been deleted)."""
+	return [{k: v for k, v in r.items() if k not in ("name", "creation", "modified", "modified_by", "owner", "idx", "docstatus")}
+	        for r in doc.get("ai_modules") or []]
+
+
 def expect_error(fn, contains=""):
 	try:
 		fn()
@@ -2282,7 +2289,7 @@ def t_ai_add_on_licence(d: Desk):
 		eq({m["plan"] for m in got["ai_modules"]}, {"Suspended"}, "a suspended client's add-on stops")
 	finally:
 		now = d.get("Licence Settings", "Licence Settings")
-		d.save_doc(dict(now, mode="A society's site", ai_modules=before.get("ai_modules") or []))
+		d.save_doc(dict(now, mode="A society's site", ai_modules=licence_rows(before)))
 
 
 
@@ -2320,7 +2327,7 @@ def t_ai_key_choice(d: Desk):
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[dict(row, key_source="Society's own key")]))
 		eq(USERS["bm"].call(f"{ai}.status", society=soc)["key_source"], "Society's own key", "back on the society's own key")
 	finally:
-		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), mode="A society's site", ai_modules=before.get("ai_modules") or []))
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), mode="A society's site", ai_modules=licence_rows(before)))
 
 
 
@@ -2424,6 +2431,94 @@ def t_report_block_limits(d: Desk):
 	again = [r for r in rows_of(run_report(rec, "Defaulters")) if r.get("connection") not in (None, "Total")]
 	eq(len(again), len(open_rows), "without blocks the user sees every block again")
 	eq(bool(rec.call("frappe.client.get_list", doctype="Connection", filters=json.dumps({"society": soc}), limit_page_length=5)), True, "and every account in the list")
+
+
+@case("QA-112", "Increment 87 (PKG-02, 06 to 08; CMP-01 to 06, 11 to 15; OFF-01): the licence's modules; the complaint desk from registering to closing")
+def t_modules_and_complaints(d: Desk):
+	cm, lic = "utility_billing.utility_billing.complaints", "utility_billing.utility_billing.licensing"
+	soc, conn, desk, staff = S["society"], S["conn"]["name"], USERS["cmp"], USERS["fld"]
+	module = "Complaints and Field Jobs"
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != module]
+	licence = lambda *rows: d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, *rows]))  # noqa: E731
+	state = lambda: {m["module"]: m["state"] for m in desk.call(f"{lic}.my_modules", society=soc)}[module]  # noqa: E731
+	def in_menu(who):
+		"""Whether the Complaints section is in the user's menu: it is in the desk page's boot information. Opening the page gives the
+		session a CSRF token, as in a browser, so later calls of this session send it."""
+		import re  # noqa: PLC0415
+
+		page = who.s.get(f"{URL}/desk").text
+		token = re.search(r'csrf_token\s*=\s*"([0-9a-f]+)"', page)
+		if token:
+			who.s.headers["X-Frappe-CSRF-Token"] = token.group(1)
+		return "Complaint Types" in page
+
+	try:
+		# without the module: nothing of it in the menu, and its services refuse with the reason
+		licence()
+		eq(state(), "Not subscribed", "no module on the licence")
+		eq(in_menu(desk), False, "the menu has no Complaints section")
+		expect_error(lambda: d.call(f"{cm}.create_starting_list", society=soc), "isn't part of this society's licence")
+		licence({"module": module, "society": "ANOTHER", "plan": "Subscribed", "from_date": "2026-01-01"})
+		eq(state(), "Not subscribed", "another society's module isn't this one's")
+		# society staff can't switch it on themselves
+		expect_error(lambda: desk.save_doc(dict(desk.get("Licence Settings", "Licence Settings"), ai_modules=[])))
+		licence({"module": module, "society": soc, "plan": "Trial", "from_date": "2026-01-01", "to_date": "2099-12-31"})
+		eq(state(), "Trial", "on trial for this society")
+		eq(in_menu(desk), True, "the menu has the Complaints section")
+		# the society's starting list, once
+		made = d.call(f"{cm}.create_starting_list", society=soc)
+		eq((made["departments"] >= 12, made["types"] >= 25), (True, True), "departments and complaint types")
+		eq(d.call(f"{cm}.create_starting_list", society=soc), {"departments": 0, "types": 0}, "running it again adds nothing")
+		one = lambda doctype, **f: d.call("frappe.client.get_value", doctype=doctype, filters=json.dumps(f), fieldname="name")["name"]  # noqa: E731
+		electricity = one("Complaint Department", society=soc, department_name="Electricity")
+		no_supply = one("Complaint Type", department=electricity, type_name="No supply at the house")
+		light = one("Complaint Type", society=soc, type_name="Street light out")
+		crew = d.save_doc({"doctype": "Complaint Team", "department": electricity, "team_name": f"Line crew {RUN}",
+		                   "members": [{"user": EMAIL["fld"]}]})["name"]
+		# the desk finds the house and registers, as the form does
+		found = desk.call(f"{cm}.house", text=conn[-6:], society=soc)
+		eq(conn in [r["connection"] for r in found], True, "the house is found by its reference number")
+		c = desk.save_doc({"doctype": "Complaint", "connection": conn, "society": soc, "department": electricity, "complaint_type": no_supply,
+		                   "description": "No light since 7 am", "source": "Phone"})
+		eq((c["status"], c["team"], c["priority"], c["time_limit_hours"], bool(c["due_by"]), c["name"].startswith(f"CMP-{soc}-")),
+		   ("Assigned", crew, "High", 4, True, True), "registered, numbered, with its priority, time limit and team")
+		eq([e["action"] for e in c["events"]], ["Registered", "Assigned"], "its first steps are kept")
+		expect_error(lambda: desk.save_doc({"doctype": "Complaint", "connection": conn, "society": soc, "department": electricity,
+		                                    "complaint_type": no_supply}), "already registered")
+		streets = one("Complaint Department", society=soc, department_name="Streets and Lighting")
+		c2 = desk.save_doc({"doctype": "Complaint", "society": soc, "department": streets, "complaint_type": light, "location_note": "Park gate"})
+		eq(int(c2["name"].rsplit("-", 1)[1]), int(c["name"].rsplit("-", 1)[1]) + 1, "one series: the refused repeat took no number")
+		# the field staff member sees their team's complaint, not the other department's
+		mine = [r["name"] for r in staff.call("frappe.client.get_list", doctype="Complaint", filters=json.dumps({"society": soc}), limit_page_length=50)]
+		eq((c["name"] in mine, c2["name"] in mine), (True, False), "a field staff member sees only their team's complaints")
+		expect_error(lambda: staff.get("Complaint", c2["name"]))
+		expect_error(lambda: staff.call(f"{cm}.reject", name=c["name"], reason="x"))  # rejecting is the desk's
+		# the form can't move a complaint on
+		tampered = desk.save_doc(dict(desk.get("Complaint", c["name"]), status="Closed", rating=5))
+		eq((tampered["status"], tampered["rating"]), ("Assigned", 0), "the status changes only through the steps")
+		eq(staff.call(f"{cm}.start", name=c["name"])["status"], "In Progress", "work started")
+		expect_error(lambda: staff.call(f"{cm}.resolve", name=c["name"], note=""), "what was done")
+		eq(staff.call(f"{cm}.resolve", name=c["name"], note="Fuse replaced at the pole.")["status"], "Resolved", "resolved")
+		eq(desk.call(f"{cm}.reopen", name=c["name"], reason="Off again after ten minutes.")["status"], "Reopened", "not fixed: open again")
+		staff.call(f"{cm}.resolve", name=c["name"], note="Cut-out replaced.")
+		desk.call(f"{cm}.add_note", name=c["name"], note="Third fault on this pole.", internal=1)
+		eq(desk.call(f"{cm}.confirm", name=c["name"], rating=4, note="Fine now.")["status"], "Closed", "the resident confirmed")
+		final = desk.get("Complaint", c["name"])
+		eq((final["rating"], final["reopen_count"], final["closed_reason"], [e["action"] for e in final["events"]]),
+		   (4, 1, "Confirmed by the resident", ["Registered", "Assigned", "Started", "Resolved", "Reopened", "Resolved", "Note", "Closed"]),
+		   "the whole history is on the record")
+		eq(desk.call(f"{cm}.reject", name=c2["name"], reason="Reported to the municipality instead.")["status"], "Rejected", "rejected with a reason")
+		expect_error(lambda: d.call("frappe.client.delete", doctype="Complaint", name=c2["name"]), "never deleted")
+		told = d.call("frappe.client.get_list", doctype="Message Log", filters=json.dumps({"reference_doctype": "Complaint", "reference_name": c["name"]}),
+		              fields=json.dumps(["body"]), limit_page_length=20)
+		eq(any(c["name"] in (m["body"] or "") for m in told), True, "the resident was told the complaint's number")
+		# suspended: the records stay, the desk stops
+		licence({"module": module, "society": soc, "plan": "Suspended", "from_date": "2026-01-01"})
+		expect_error(lambda: desk.call(f"{cm}.add_note", name=c2["name"], note="x"), "suspended")
+		eq(d.get("Complaint", c["name"])["status"], "Closed", "its records are still there")
+	finally:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": module, "plan": "Subscribed", "from_date": "2026-01-01"}]))
 
 
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
@@ -3133,6 +3228,8 @@ def main():
 	make_user(d, "auditor", ["Billing Auditor"])
 	make_user(d, "rec", ["Recovery Officer"])
 	make_user(d, "iso", ["Billing Manager"])
+	make_user(d, "cmp", ["Complaint Officer"])
+	make_user(d, "fld", ["Field Staff"])
 	results = []
 	for qa_id, req, fn in CASES:
 		try:

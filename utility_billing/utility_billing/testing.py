@@ -15,6 +15,10 @@ ACCOUNTS_OFFICER = "tst.accounts.officer@example.com"
 MANAGEMENT = "tst.management@example.com"
 AUDITOR = "tst.auditor@example.com"
 RECOVERY_OFFICER = "tst.recovery.officer@example.com"
+COMPLAINT_OFFICER = "tst.complaint.officer@example.com"
+COMPLAINT_SUPERVISOR = "tst.complaint.supervisor@example.com"
+FIELD_STAFF = "tst.field.staff@example.com"
+FIELD_STAFF_2 = "tst.field.staff2@example.com"
 
 USERS = {
 	BILLING_MANAGER: ["Billing Manager"],
@@ -28,7 +32,21 @@ USERS = {
 	MANAGEMENT: ["Management"],
 	AUDITOR: ["Billing Auditor"],
 	RECOVERY_OFFICER: ["Recovery Officer"],
+	COMPLAINT_OFFICER: ["Complaint Officer"],
+	COMPLAINT_SUPERVISOR: ["Complaint Supervisor"],
+	FIELD_STAFF: ["Field Staff"],
+	FIELD_STAFF_2: ["Field Staff"],
 }
+
+
+def licence_modules(*modules, society=None, plan="Subscribed"):
+	"""Put modules on the site's licence for a test (increment 87); the rows of other modules stay. Clear the Licence Settings cache
+	in the test's cleanup: the cache isn't rolled back."""
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	frappe.clear_document_cache("Licence Settings", "Licence Settings")
+	keep = [r.as_dict() for r in frappe.get_doc("Licence Settings").get("ai_modules") or [] if r.module not in modules]
+	licensing.store_ai_modules([*keep, *({"module": m, "society": society, "plan": plan, "from_date": "2026-01-01"} for m in modules)], source="test")
 
 
 def make_users():

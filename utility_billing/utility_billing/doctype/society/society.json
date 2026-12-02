@@ -171,6 +171,10 @@
   "ra_recalc_tolerance",
   "ra_checks_section",
   "ra_checks",
+  "complaints_section",
+  "complaint_auto_close_days",
+  "modules_section",
+  "modules_html",
   "block_access_section",
   "use_block_limits",
   "golive_section",
@@ -1111,7 +1115,7 @@
    "fieldtype": "Percent",
    "label": "Drop: Below % of Similar Accounts",
    "default": "50",
-   "description": "…and below this share of the median of similar accounts (same category and plot size)."
+   "description": "\u2026and below this share of the median of similar accounts (same category and plot size)."
   },
   {
    "fieldname": "ra_history_months",
@@ -1205,7 +1209,7 @@
    "fieldtype": "Select",
    "label": "Defective-Meter Billing",
    "default": "Average of last N months",
-   "options": "Average of last N months\nSame month last year\nLoad × load factor × hours\nMinimum charge only"
+   "options": "Average of last N months\nSame month last year\nLoad \u00d7 load factor \u00d7 hours\nMinimum charge only"
   },
   {
    "fieldname": "defective_average_months",
@@ -1229,14 +1233,14 @@
    "fieldtype": "Percent",
    "label": "Load Factor",
    "default": "30",
-   "depends_on": "eval:doc.defective_billing_method=='Load × load factor × hours'"
+   "depends_on": "eval:doc.defective_billing_method=='Load \u00d7 load factor \u00d7 hours'"
   },
   {
    "fieldname": "defective_hours",
    "fieldtype": "Int",
    "label": "Hours in a Month",
    "default": "720",
-   "depends_on": "eval:doc.defective_billing_method=='Load × load factor × hours'"
+   "depends_on": "eval:doc.defective_billing_method=='Load \u00d7 load factor \u00d7 hours'"
   },
   {
    "fieldname": "disconnected_fixed_charges",
@@ -1274,6 +1278,31 @@
    "options": "RA Check Setting"
   },
   {
+   "fieldname": "complaints_section",
+   "fieldtype": "Section Break",
+   "label": "Complaints",
+   "collapsible": 1
+  },
+  {
+   "fieldname": "complaint_auto_close_days",
+   "fieldtype": "Int",
+   "label": "Close a Resolved Complaint After (days)",
+   "default": "3",
+   "description": "When the resident doesn't answer whether it is fixed. Departments, complaint types and teams are set up under Complaints in the menu."
+  },
+  {
+   "fieldname": "modules_section",
+   "fieldtype": "Section Break",
+   "label": "Modules",
+   "collapsible": 1,
+   "description": "What this society's licence includes. SoftVerx switches modules on and off; they can't be changed here."
+  },
+  {
+   "fieldname": "modules_html",
+   "fieldtype": "HTML",
+   "label": "Modules"
+  },
+  {
    "fieldname": "block_access_section",
    "fieldtype": "Section Break",
    "label": "Access by block",
@@ -1292,7 +1321,7 @@
  "image_field": "logo",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 10:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Society",

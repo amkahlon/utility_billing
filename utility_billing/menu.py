@@ -26,6 +26,7 @@ SECTION_ROLES: dict[str, tuple[str, ...]] = {
 	"Payments": (*MANAGERS, AO, AU),
 	"Messages": (*MANAGERS, BO, SA),
 	"Service Requests": (*MANAGERS, BO, SA),
+	"Complaints": (*MANAGERS, SA, MG, AU, "Complaint Officer", "Complaint Supervisor", "Field Staff"),
 	"Corrections": (*MANAGERS, BO, AU, AO),
 	"Recovery": (*MANAGERS, RO, AO, AU, MG),
 	"Revenue Assurance": (*MANAGERS, AU, MG),
@@ -47,6 +48,36 @@ EXTRA_ROLES: dict[str, tuple[str, ...]] = {
 }
 # pages whose own role list lets in roles that only pass through them
 PAGE_ONLY: dict[str, str] = {"ub-dashboard": "dashboard.view"}  # cashiers and meter readers are sent on to their own screen
+
+
+# What belongs to a module of the licence (increment 87): a module that is off for every society of the site isn't in anyone's menu.
+MODULE_SECTIONS: dict[str, str] = {"Complaints": "Complaints and Field Jobs"}
+MODULE_LINKS: dict[str, str] = {"Phone Reading Session": "Meter Reading App", "Reader Phone": "Meter Reading App",
+                                "Phone App Settings": "Meter Reading App"}
+
+
+def without_modules(items: list[dict], off: set[str]) -> list[dict]:
+	"""The sidebar's items without the sections and links of modules that are off."""
+	if not off:
+		return items
+	out, section = [], None
+	for item in items:
+		if item.get("type") == "Section Break":
+			section = item.get("label")
+			if MODULE_SECTIONS.get(section) in off:
+				continue
+		elif item.get("child") and MODULE_SECTIONS.get(section) in off:
+			continue
+		elif MODULE_LINKS.get(item.get("link_to")) in off:
+			continue
+		out.append(item)
+	return out
+
+
+def modules_off() -> set[str]:
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	return {m for m in {*MODULE_SECTIONS.values(), *MODULE_LINKS.values()} if not licensing.module_on(m)}
 
 
 def shown(link_type: str, link_to: str, section: str | None, roles: set[str]) -> bool:
@@ -86,4 +117,4 @@ def apply(bootinfo, roles=None):
 	roles = set(roles if roles is not None else frappe.get_roles())
 	entry = (bootinfo.get("module_sidebars") or {}).get(SIDEBAR)
 	if entry and entry.get("items"):
-		entry["items"] = trim(entry["items"], roles)
+		entry["items"] = trim(without_modules(entry["items"], modules_off()), roles)

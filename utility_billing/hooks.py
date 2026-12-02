@@ -171,6 +171,8 @@ scheduler_events = {
 		"utility_billing.utility_billing.licensing.daily",
 		# AI Log rows older than each society's retention months are deleted (increment 84)
 		"utility_billing.utility_billing.ai.daily",
+		# A resolved complaint the resident didn't answer closes after the society's days (increment 87, CMP-12)
+		"utility_billing.utility_billing.complaints.daily",
 	],
 }
 
@@ -233,6 +235,9 @@ _BLOCK_DOCTYPES = [
 ]
 permission_query_conditions = {dt: "utility_billing.utility_billing.access.block_query" for dt in _BLOCK_DOCTYPES}
 has_permission = {dt: "utility_billing.utility_billing.access.block_permission" for dt in _BLOCK_DOCTYPES}
+# complaints: a supervisor sees their departments', a field staff member their teams' and their own (increment 87)
+permission_query_conditions["Complaint"] = "utility_billing.utility_billing.complaints.query"
+has_permission["Complaint"] = "utility_billing.utility_billing.complaints.permitted"
 
 # Document Events
 # ---------------
