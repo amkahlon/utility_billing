@@ -742,6 +742,24 @@ class IntegrationTestReadingIntelligence(IntegrationTestFieldAPI):
 		out, r = self.send(self.tou, 20, v, profile_id="GENERIC-3P-TOU")
 		self.assertEqual((out["status"], r.mdi_kw, r.checks), ("Valid", 19.2, None))
 
+	def test_maximum_demand_above_the_sanctioned_load_goes_to_review(self):
+		from utility_billing.utility_billing import reading_review  # noqa: PLC0415
+
+		frappe.db.set_value("Connection", self.tou, "sanctioned_load_kw", 15)
+		frappe.clear_cache(doctype="Connection")
+		v = lambda kw: [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.95},  # noqa: E731
+		                {"register_id": "MDI_KW", "value": kw, "source": "Manual"}]
+		out, r = self.send(self.tou, 21, v(14.5), profile_id="GENERIC-3P-TOU")
+		self.assertEqual((out["status"], r.checks), ("Valid", None))  # within the sanctioned 15 kW
+		frappe.db.set_value("Meter Reading", r.name, "status", "Re-read Requested")
+		out, r = self.send(self.tou, 22, v(19.2), profile_id="GENERIC-3P-TOU")
+		self.assertEqual((out["status"], r.severity), ("Flagged", "Medium"))
+		self.assertIn("Maximum demand 19.2 kW is above the sanctioned load of 15.0 kW.", r.checks)
+		self.assertEqual(reading_review.queue(cycle=self.cycle)["rows"][0]["flag"], "MDI above sanctioned load")
+		readings.approve_reading(r.name, "Load extension request raised", "Confirmed issue")
+		r.reload()
+		self.assertEqual((r.status, r.review_outcome, r.units), ("Approved", "Confirmed issue", 440.0))  # billed as read; the load is followed up
+
 	def test_peak_and_off_peak_that_dont_add_up(self):
 		v = lambda peak: [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.95, "consumption": 440},  # noqa: E731
 		                  {"register_id": "KWH_PEAK", "value": 3350, "source": "OCR", "consumption": peak},

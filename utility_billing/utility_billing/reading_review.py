@@ -89,7 +89,7 @@ def queue(cycle: str | None = None, society: str | None = None, route: str | Non
 
 
 # The phone's findings in a few words for the queue's Flag column (increment 80); the whole sentence is beside the reading.
-SHORT_FLAGS = (("the reader typed", "Camera reading changed"), ("don't add up", "Peak and off-peak don't add up"),
+SHORT_FLAGS = (("above the sanctioned load", "MDI above sanctioned load"), ("the reader typed", "Camera reading changed"), ("don't add up", "Peak and off-peak don't add up"),
                ("differs from the assigned meter", "Meter number differs"), ("the camera was only", "Camera unsure"),
                ("from the property's registered location", "Read far from the property"),
                ("typed by the reader with no camera reading", "Typed, no camera reading"))

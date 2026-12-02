@@ -552,7 +552,7 @@ def t_reader_flag(d: Desk):
 	saved = USERS["reader"].save_doc(dict(r, present_reading="0", reading_date="2026-11-05"))
 	eq(saved["status"], "Flagged", "zero use flagged")
 	# increment 80: how much the check matters, the rules' version, and the queue's extras
-	eq((saved["severity"], saved["checks_version"]), ("Low", "2026.12"), "zero use is a low-severity check, with the rules' version")
+	eq((saved.get("severity"), saved.get("checks_version")), ("Low", "2026.12"), "zero use is a low-severity check, with the rules' version")
 	q = USERS["bo"].call("utility_billing.utility_billing.reading_review.queue", cycle=S["cycle"])
 	row = next(x for x in q["rows"] if x["name"] == r["name"])
 	eq((row["severity"], row["camera"], row["earlier_corrections"], "Valid unusual use" in q["outcomes"], "Data error" in q["outcomes"]),
@@ -562,7 +562,7 @@ def t_reader_flag(d: Desk):
 	USERS["bo"].call(f"{RDG}.correct_reading", name=r["name"], present_reading="264", reason="Reader entered 0 by mistake")
 	fixed = USERS["bo"].get("Meter Reading", r["name"])
 	eq((fixed["status"], float(fixed["units"]), float(fixed["corrected_from"])), ("Valid", 264.0, 0.0), "corrected")
-	eq((fixed["review_outcome"], fixed["severity"]), ("Data error", None), "a correction is counted as a data error; nothing left to look at")
+	eq((fixed.get("review_outcome"), fixed.get("severity")), ("Data error", None), "a correction is counted as a data error; nothing left to look at")
 	run_report(USERS["bm"], "Reader Quality", reading_cycle=S["cycle"])  # part of the AI Add-on: runs, and says so without it
 	expect_error(lambda: run_report(USERS["cashier"], "Reader Quality", reading_cycle=S["cycle"]))
 
