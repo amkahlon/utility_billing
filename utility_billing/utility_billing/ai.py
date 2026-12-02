@@ -360,8 +360,8 @@ def suggestions(society: str) -> list[str]:
 
 
 def report_catalogue(roles, blocks=None) -> list[dict]:
-	"""The reports the roles can run. For a user limited to some blocks (`blocks`), only the reports that can be limited to a block:
-	the others would show every block of the society."""
+	"""The reports the roles can run. For a user limited to some blocks (`blocks`), only the reports that can be limited to them
+	(mis.BLOCK_LIMITED; mis.run keeps their rows to the user's blocks): the others would show every block of the society."""
 	from utility_billing.utility_billing import mis  # noqa: PLC0415
 
 	out = []
@@ -370,7 +370,7 @@ def report_catalogue(roles, blocks=None) -> list[dict]:
 			continue
 		filters = [f"{x['fieldname']} ({x.get('fieldtype', 'Data')}{': ' + x['options'].strip() if x.get('fieldtype') == 'Select' else ''})"
 		           for x in spec["filters"] if x["fieldname"] != "society"]
-		if blocks and not any(x["fieldname"] == "block" for x in spec["filters"]):
+		if blocks and key not in mis.BLOCK_LIMITED:
 			continue
 		out.append({"key": key, "name": spec["name"], "description": spec.get("description") or "", "filters": filters})
 	return out
@@ -387,7 +387,11 @@ def run_tool(society, catalogue, args, allow_names, blocks=None) -> tuple[dict, 
 	filters = {k: str(v) for k, v in ((args or {}).get("filters") or {}).items() if isinstance(k, str)}
 	filters["society"] = society  # always the asking user's society
 	if blocks and filters.get("block") not in blocks:
-		filters["block"] = blocks[0]  # and one of the blocks the user is limited to (increment 84)
+		# never a block that isn't the user's; mis.run keeps the rows to the user's blocks whatever is asked (increment 85)
+		if len(blocks) == 1:
+			filters["block"] = blocks[0]
+		else:
+			filters.pop("block", None)
 	as_of = frappe.utils.now_datetime().strftime("%Y-%m-%d %H:%M")
 	definitions = definitions_for(spec["name"])
 	try:
@@ -417,7 +421,7 @@ def ask(society: str, question: str):
 		raise frappe.PermissionError(_("You can't run any reports.") if not blocks else
 		                             _("None of the reports you can run can be limited to your blocks, so there is nothing to ask about."))
 	tools = [{"name": "run_report", "description": "Run one of the society's reports and get its rows." + (
-		f" This user is limited to these blocks; give one as the block filter: {', '.join(blocks)}." if blocks else "") + " Reports:\n" + "\n".join(
+		f" This user is limited to these blocks, and every report returns only their rows: {', '.join(blocks)}." if blocks else "") + " Reports:\n" + "\n".join(
 		f"- {c['name']}: {c['description']} Filters: {', '.join(c['filters']) or 'none'}" for c in catalogue),
 		"input_schema": {"type": "object", "properties": {
 			"report": {"type": "string", "enum": [c["name"] for c in catalogue], "description": "The report's name."},
