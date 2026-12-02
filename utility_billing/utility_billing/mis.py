@@ -709,6 +709,80 @@ def reading_exceptions(f):
 	        "message": _("Cycle {0}.").format(cycle)}
 
 
+# ================================================================ 10b. reader quality (increment 80; AI-MTR-03, part of the AI Add-on)
+READER_POINTS = (("corrected", 2.0, 40), ("camera_changed", 1.0, 25), ("typed", 0.25, 15), ("far", 1.0, 10), ("mismatch", 1.0, 10))
+
+
+def reader_score(row) -> tuple[int, str]:
+	"""(0 to 100, why): how much a reader's readings of a cycle call for a look. Each share of their readings (%) earns points up to a
+	cap: corrected in the office x2 (40), a sure camera reading changed by the reader x1 (25), typed x0.25 (15), read far from the
+	property x1 (10), meter number differed x1 (10). A reason to look and to train, never proof of anything."""
+	n = row.get("readings") or 0
+	if not n:
+		return 0, ""
+	labels = {"corrected": _("corrected in the office"), "camera_changed": _("camera reading changed"), "typed": _("typed"),
+	          "far": _("far from the property"), "mismatch": _("meter number differed")}
+	score, why = 0.0, []
+	for key, weight, cap in READER_POINTS:
+		share = 100.0 * (row.get(key) or 0) / n
+		points = min(share * weight, cap)
+		score += points
+		if points >= 3:
+			why.append((points, f"{labels[key]} {share:.0f}%"))
+	return round(min(score, 100)), "; ".join(t for _p, t in sorted(why, reverse=True))
+
+
+@report("reader_quality", "Reader Quality", BILLING, CYCLE_FILTERS,
+        "Each meter reader's phone readings of a cycle: how many were typed, changed from what the camera read, corrected in the office, "
+        "read far from the property, and a score of how much they call for a look. Part of the AI Add-on.", ref_doctype="Meter Reading")
+def reader_quality(f):
+	from utility_billing.api import field_v1  # noqa: PLC0415
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	cycle = cycle_of(f)
+	society = frappe.db.get_value("Reading Cycle", cycle, "society")
+	columns = [col("Reader", "reader", "Link", 190, "User"), col("Phone Readings", "readings", "Int", 110), col("Typed", "typed", "Int", 80),
+	           col("Camera Changed", "camera_changed", "Int", 120), col("Camera Sure (%)", "sure", "Float", 110),
+	           col("Flagged", "flagged", "Int", 80), col("Corrected in Office", "corrected", "Int", 130), col("Re-reads", "rereads", "Int", 80),
+	           col("Far from Property", "far", "Int", 120), col("Meter No. Differed", "mismatch", "Int", 120), col("Not Read", "not_read", "Int", 80),
+	           col("Score", "score", "Int", 70), col("Why", "why", width=320)]
+	refused = licensing.ai_refusal(society)
+	if refused:
+		return {"columns": columns, "data": [], "message": _("{0} The Reader Quality report is part of the AI Add-on.").format(refused)}
+	limit = field_v1.settings().gps_tolerance_m or 150
+	least = (field_v1.settings().min_confidence_percent or 80) / 100
+	rows = sql("""select s.reader, count(*) readings,
+			sum(ifnull(s.exception_code, '') != '') not_read,
+			sum(ifnull(r.checks, '') != '') flagged,
+			sum(ifnull(r.correction_reason, '') != '') corrected,
+			sum(s.distance_m - ifnull(s.gps_accuracy_m, 0) > %(limit)s) far,
+			sum(s.serial_check = 'Mismatch confirmed by reader') mismatch,
+			sum((select count(*) from `tabPhone Reading Value` v where v.parent = s.name and v.source = 'Manual' and v.value is not null) > 0) typed,
+			sum((select count(*) from `tabPhone Reading Value` v where v.parent = s.name and v.source = 'Manual' and ifnull(v.ocr_value, '') != ''
+			     and v.ocr_value + 0 != v.value
+			     and (case when v.ocr_confidence > 1 then v.ocr_confidence / 100 else v.ocr_confidence end) >= %(least)s) > 0) camera_changed,
+			(select avg(case when x.c > 1 then x.c / 100 else x.c end) * 100 from (
+			     select s2.reader, r2.reading_cycle, ifnull(nullif(v.ocr_confidence, 0), v.confidence) c from `tabPhone Reading Value` v
+			     join `tabPhone Reading Session` s2 on s2.name = v.parent join `tabMeter Reading` r2 on r2.name = s2.meter_reading
+			     where s2.result = 'Applied' and v.source = 'OCR') x
+			 where x.reader = s.reader and x.reading_cycle = %(c)s and ifnull(x.c, 0) > 0) sure
+		from `tabPhone Reading Session` s join `tabMeter Reading` r on r.name = s.meter_reading
+		where r.reading_cycle = %(c)s and s.result = 'Applied' group by s.reader""", {"c": cycle, "limit": limit, "least": least})
+	again = dict(frappe.db.sql("""select s.reader, count(*) from `tabPhone Reading Session` s join `tabMeter Reading` r on r.name = s.meter_reading
+	                              where r.reading_cycle = %s and s.result = 'Superseded' group by s.reader""", cycle))
+	for r in rows:
+		for k in ("readings", "not_read", "flagged", "corrected", "far", "mismatch", "typed", "camera_changed"):
+			r[k] = cint(r[k])
+		r["rereads"] = cint(again.get(r.reader))
+		r["sure"] = round(flt(r.sure), 1) if r.sure is not None else None
+		r["score"], r["why"] = reader_score(r)
+	rows.sort(key=lambda r: (-r["score"], r["reader"] or ""))
+	return {"columns": columns, "data": rows,
+	        "message": _("Cycle {0}. A score is a reason to look at a reader's work and to train, not proof of anything.").format(cycle),
+	        "summary": [{"value": sum(r["readings"] for r in rows), "label": _("Phone readings"), "datatype": "Int"},
+	                    {"value": sum(1 for r in rows if r["score"] >= 30), "label": _("Readers scored 30 or more"), "datatype": "Int", "indicator": "Orange"}]}
+
+
 # ================================================================ 11. estimated bills (RPT-15)
 @report("estimated_bills", "Estimated Bills", BILLING + ["Accounts Officer"],
         [dict(fieldname="society", label="Society", fieldtype="Link", options="Society"),

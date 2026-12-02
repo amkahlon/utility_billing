@@ -119,3 +119,30 @@ class TestReadingEngine(UnitTestCase):
 	def test_meter_changed_in_cycle(self):
 		# Old meter used 150 up to its removal; new meter 0 -> 50.
 		self.assertEqual(evaluate(0, 50, old_meter_units=150).units, D(200))
+
+
+class UnitTestSeverityAndReaderScore(UnitTestCase):
+	"""Increment 80: how much a reading's checks matter; a reader's score."""
+
+	def test_the_highest_line_decides(self):
+		from utility_billing.utility_billing import reading_engine as e  # noqa: PLC0415
+
+		self.assertIsNone(e.severity(None))
+		self.assertEqual(e.severity("Zero use"), "Low")
+		self.assertEqual(e.severity("Above expected range"), "Medium")
+		self.assertEqual(e.severity("Phone: the camera was only 61% sure of Total kWh."), "Medium")
+		self.assertEqual(e.severity("Zero use\nPhone: the camera read 3985 for Total kWh (93% sure); the reader typed 3905."), "High")
+		self.assertEqual(e.severity("Lower than previous reading (120 entered): taken as the same reading, 0 units"), "High")
+		self.assertEqual(e.severity("Phone: peak and off-peak units (300) don't add up to the total's units (440)."), "High")
+		self.assertEqual(e.severity("Phone: Total kWh was typed by the reader with no camera reading."), "Low")
+		self.assertTrue(e.RULES_VERSION)
+
+	def test_reader_score(self):
+		from utility_billing.utility_billing import mis  # noqa: PLC0415
+
+		self.assertEqual(mis.reader_score({"readings": 0}), (0, ""))
+		self.assertEqual(mis.reader_score({"readings": 100, "typed": 8})[0], 2)  # some typing is normal
+		score, why = mis.reader_score({"readings": 100, "corrected": 10, "camera_changed": 12, "typed": 60, "far": 2, "mismatch": 0})
+		self.assertEqual(score, 49)  # 20 + 12 + 15 + 2
+		self.assertTrue(why.startswith("corrected in the office 10%"))
+		self.assertEqual(mis.reader_score({"readings": 10, "corrected": 10, "camera_changed": 10, "typed": 10, "far": 10, "mismatch": 10})[0], 100)

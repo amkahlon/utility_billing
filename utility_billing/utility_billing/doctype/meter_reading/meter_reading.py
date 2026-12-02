@@ -33,6 +33,9 @@ class MeterReading(Document):
 		self.check_smart_meter()
 		self.evaluate()
 		self.check_mdi()
+		# how much the checks matter, and the rules that made them (increment 80)
+		self.severity = engine.severity(self.checks)
+		self.checks_version = engine.RULES_VERSION if self.checks else None
 
 	def check_smart_meter(self):
 		"""A smart (AMI) meter's reading comes from the MDM and isn't typed, uploaded or corrected by hand (increment 47; user,
@@ -74,7 +77,9 @@ class MeterReading(Document):
 					label, engine.plain(value), self.meter, digits))
 
 	def check_mdi(self):
-		"""The maximum demand (MDI) read from the meter: never negative; above the sanctioned load it is noted for a load extension."""
+		"""The maximum demand (MDI) read from the meter: never negative; above the sanctioned load the reading goes to review, for a
+		load extension or a look at the connection (user, 2026-12-02: "connections with MDI greater than sanctioned load should also be
+		flagged"; until increment 80 it was only noted on a reading that stayed Valid)."""
 		if flt(self.mdi_kw) < 0:
 			frappe.throw(_("The maximum demand can't be negative."))
 		sanctioned = flt((readcache.connection_info(self.connection) or {}).get("sanctioned_load_kw"))
@@ -82,6 +87,8 @@ class MeterReading(Document):
 		lines = [x for x in (self.checks or "").split("\n") if x and not x.startswith(prefix)]  # an earlier note is replaced
 		if flt(self.mdi_kw) and sanctioned and flt(self.mdi_kw) > sanctioned:
 			lines.append(_("{0} {1} kW is above the sanctioned load of {2} kW.").format(prefix, flt(self.mdi_kw), sanctioned))
+			if self.status == "Valid":  # a reviewer's approval of the reading as it stands settles it
+				self.status = "Approved" if self.flags.approve_as_is else "Flagged"
 		self.checks = "\n".join(lines) or None
 
 	def on_update(self):

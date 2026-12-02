@@ -64,7 +64,8 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 	paint() {
 		const d = this.d;
 		if (!d.cycle) return this.$root.html(`<div class="ub-card ub-empty">${__("No reading cycle yet.")}</div>`);
-		const tone = (r) => (r.exception_code ? "amber" : "red");
+		// the colour says how much the checks matter (increment 80): High red, Medium amber, Low grey
+		const tone = (r) => ({ High: "red", Medium: "amber", Low: "gray" }[r.severity] || (r.exception_code ? "amber" : "red"));
 		const cycles = d.cycles.map((c) => `<option value="${this.esc(c.name)}" ${c.name === d.cycle ? "selected" : ""}>${this.esc(c.utility)} ${this.esc(moment(c.billing_month).format("MMMM YYYY"))}${c.status === "Closed" ? " (" + __("closed") + ")" : ""}</option>`).join("");
 		const list = d.rows.length
 			? `<div style="overflow-x:auto"><table class="ub-tbl ub-rv-list"><thead><tr><th>${__("House / meter")}</th><th>${__("Flag")}</th><th class="num">${__("Previous")}</th>
@@ -90,7 +91,7 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 		if (!r) return "";
 		const can = this.d.can_decide;
 		return `<section class="ub-card">
-			<div class="ub-cardhead"><h2>${this.esc(r.house)} · ${__("meter")} ${this.esc(r.meter || "")}</h2><span class="ub-pill ${r.exception_code ? "amber" : "red"}">${this.esc(r.flag)}</span></div>
+			<div class="ub-cardhead"><h2>${this.esc(r.house)} · ${__("meter")} ${this.esc(r.meter || "")}</h2><span class="ub-pill ${{ High: "red", Medium: "amber", Low: "gray" }[r.severity] || "amber"}">${r.severity ? this.esc(__(r.severity)) + " · " : ""}${this.esc(r.flag)}</span></div>
 			${r.photo ? `<a href="${this.esc(r.photo)}" target="_blank"><img class="ub-rv-photo" src="${this.esc(r.photo)}" alt="${__("Meter photo")}"></a>`
 				: `<div class="ub-rv-nophoto">${__("No photo with this reading")}</div>`}
 			<dl class="ub-c360-dl">
@@ -98,13 +99,18 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 				<dt>${__("Reader")}</dt><dd>${this.esc(r.reader || __("not assigned"))}${r.route ? ", " + __("route {0}", [this.esc(r.route)]) : ""}</dd>
 				<dt>${__("Taken")}</dt><dd>${r.reading_date ? this.esc(moment(r.reading_date).format("D MMM YYYY")) : "—"} · ${this.esc(__(r.source || ""))}</dd>
 				<dt>${__("Usual")}</dt><dd>${r.expected_average ? __("about {0} units ({1}–{2})", [this.n(r.expected_average), this.n(r.expected_low), this.n(r.expected_high)]) : "—"}</dd>
-				${r.checks ? `<dt>${__("Checks found")}</dt><dd>${this.esc(r.checks)}</dd>` : ""}
+				${r.camera && r.camera.length ? `<dt>${__("How it was read")}</dt><dd>${r.camera.map((v) => this.esc(v.source === "OCR"
+					? __("{0}: {1} by the camera{2}", [v.register, v.value, v.sure != null ? " (" + __("{0}% sure", [v.sure]) + ")" : ""])
+					: __("{0}: {1} typed{2}", [v.register, v.value, v.camera_read ? " (" + __("the camera read {0}", [v.camera_read]) + (v.sure != null ? ", " + __("{0}% sure", [v.sure]) : "") + ")" : ""]))).join("<br>")}</dd>` : ""}
+				${r.earlier_corrections ? `<dt>${__("Earlier corrections")}</dt><dd>${this.esc(__("{0} of this account's readings in the 6 months before were corrected in the office", [r.earlier_corrections]))}</dd>` : ""}
+				${r.checks ? `<dt>${__("Checks found")}</dt><dd>${this.esc(r.checks).replace(/\n/g, "<br>")}</dd>` : ""}
 				${r.review_note ? `<dt>${__("Note")}</dt><dd>${this.esc(r.review_note)}</dd>` : ""}
 			</dl>
 			<div class="ub-te-example">${this.esc(r.consequence)}</div>
 			${can ? `<div class="ub-te-fields" style="grid-template-columns:1fr">
 				<label>${__("Corrected reading (if the reader made an error)")}<input class="ub-select ub-rv-value" type="number" step="1" placeholder="${this.esc(r.present_reading || "")}"></label>
-				<label>${__("Why (kept with the reading)")}<input class="ub-select ub-rv-note" placeholder="${__("For example: confirmed with the consumer by phone")}"></label></div>
+				<label>${__("Why (kept with the reading)")}<input class="ub-select ub-rv-note" placeholder="${__("For example: confirmed with the consumer by phone")}"></label>
+					<label>${__("What you found (when approving)")}<select class="ub-select ub-rv-outcome"><option value="">${__("Choose…")}</option>${(this.d.outcomes || []).map((o) => `<option value="${this.esc(o)}" ${r.exception_code && o === "Estimated" ? "selected" : ""}>${this.esc(__(o))}</option>`).join("")}</select></label></div>
 				<div class="ub-cash-actions"><button class="ub-btn ub-rv-reread">${__("Send for re-read")}</button><button class="ub-btn ub-rv-correct">${__("Save correction")}</button>
 					<button class="ub-btn ub-btn-primary ub-rv-approve">${r.exception_code ? __("Approve as {0}", [this.esc(r.exception_code)]) : __("Approve as read")}</button></div>
 				<div class="ub-kpi-note">${__("↑ ↓ move through the queue")}</div>` : ""}
@@ -116,7 +122,11 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 		const note = this.$root.find(".ub-rv-note").val() || "";
 		const base = "utility_billing.utility_billing.readings.";
 		let call;
-		if (what === "approve") call = frappe.xcall(base + "approve_reading", { name: r.name, note });
+		if (what === "approve") {
+			const outcome = this.$root.find(".ub-rv-outcome").val();
+			if (!outcome) return frappe.msgprint(__("Choose what you found, so it can be counted."));
+			call = frappe.xcall(base + "approve_reading", { name: r.name, note, outcome });
+		}
 		if (what === "reread") call = frappe.xcall(base + "request_reread", { name: r.name, note });
 		if (what === "correct") {
 			const value = this.$root.find(".ub-rv-value").val();

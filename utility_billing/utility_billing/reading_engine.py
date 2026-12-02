@@ -31,6 +31,26 @@ FLAG_NEGATIVE_TRUE_UP = "True-up below zero"
 # Information only: these don't send a reading to the review queue.
 INFO_FLAGS = {FLAG_ROLLOVER}
 
+# The rules' version, kept with each reading's checks (AI-MTR-08): change it whenever a rule or a threshold's meaning changes.
+RULES_VERSION = "2026.12"
+# How much a check matters (AI-MTR-05), by the words its line carries; a line that matches neither list is Medium.
+HIGH_MARKS = ("Lower than previous reading", "differs from the assigned meter", "the reader typed", "don't add up", "True-up below zero")
+LOW_MARKS = ("Zero use", "Meter roll-over", "typed by the reader with no camera reading")
+SEVERITIES = ("Low", "Medium", "High")
+
+
+def severity(checks) -> str | None:
+	"""Low, Medium or High for a reading's checks (the highest of its lines), or None when there are none."""
+	lines = [x for x in str(checks or "").split("\n") if x.strip()]
+	if not lines:
+		return None
+	best = 0
+	for line in lines:
+		level = 2 if any(m in line for m in HIGH_MARKS) else 0 if any(m in line for m in LOW_MARKS) else 1
+		best = max(best, level)
+	return SEVERITIES[best]
+
+
 AVG_3 = "Average of last 3 months"
 AVG_6 = "Average of last 6 months"
 SAME_MONTH = "Same month last year"
