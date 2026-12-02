@@ -1,7 +1,8 @@
 # Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
-"""RA Finding: one revenue assurance finding as a case (FS-RA-09). The checks create it (revenue_assurance.py); people assign it,
-investigate, and close it with a result and the document that settled it (a detection bill, a bill revision, a correction).
-Only a Billing Manager or General Manager reopens a closed finding."""
+"""RA Finding: one revenue assurance finding as a case (FS-RA-09). The checks create it (revenue_assurance.py); people acknowledge
+it, assign it, investigate, escalate it when it is beyond them, and close it with a result and the document that settled it (a
+detection bill, a bill revision, a correction). Only a Billing Manager or General Manager reopens a closed finding; an escalated
+one is decided by the person it was escalated to or by one of those managers (increment 83, AI-RA-06)."""
 
 import frappe
 from frappe import _
@@ -21,6 +22,17 @@ class RAFinding(Document):
 			self.status = "Assigned"
 		if self.status == "Assigned" and not self.assigned_to:
 			frappe.throw(_("Choose who the finding is assigned to."))
+		user = frappe.session.user
+		if self.status != "Open" and not self.acknowledged_on:  # the first time someone takes it up, whatever they do with it
+			self.acknowledged_by, self.acknowledged_on = user, now_datetime()
+		if was == "Escalated" and self.status != "Escalated" and not (rights.can("ra.manage") or user == before.escalated_to):
+			raise frappe.PermissionError(_("An escalated finding is decided by the person it was escalated to, or by a Billing Manager or General Manager."))
+		if self.status == "Escalated":
+			if not self.escalated_to or not (self.escalation_reason or "").strip():
+				frappe.throw(_("Choose who the finding is escalated to, and say why."))
+			if was != "Escalated":
+				self.escalated_by, self.escalated_on = user, now_datetime()
+				self.flags.tell_escalated = True
 		if self.status == "Closed":
 			if not self.result:
 				frappe.throw(_("Choose the result before closing the finding."))
@@ -34,3 +46,9 @@ class RAFinding(Document):
 			if not rights.can("ra.manage"):
 				raise frappe.PermissionError(_("Only a Billing Manager or General Manager reopens a closed finding."))
 			self.closed_by = self.closed_on = None
+
+	def on_update(self):
+		if self.flags.tell_escalated:
+			from utility_billing.utility_billing import access  # noqa: PLC0415
+
+			access._notify([self.escalated_to], self, _("Revenue assurance finding {0} was escalated to you: {1}").format(self.name, self.finding_title))

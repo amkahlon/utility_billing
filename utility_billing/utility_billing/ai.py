@@ -1,6 +1,6 @@
 # Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
 """AI analytics through the Claude API (increment 24; notes/ai-analytics-roadmap.md). User decisions 2026-11-16: insights summary, ask your
-data and explanations for theft suspicion first; the Claude API, switched on per society with the society's own key.
+data and explanations for unusual consumption first; the Claude API, switched on per society with the society's own key.
 
 Principles kept here:
 - **Off by default.** Each feature is off until a society's AI Settings switch it on; with no key, nothing is sent anywhere.
@@ -359,7 +359,7 @@ def ask(society: str, question: str):
 	return {"answer": answer, "reports": used, "warning": usage_warning(society)}
 
 
-# ---------------------------------------------------------------- 3. theft suspicion, explained
+# ---------------------------------------------------------------- 3. an unusual consumption score, explained
 EXPLAIN_SYSTEM = (
 	"You explain to a utility's revenue protection officer why an account was flagged by the system's rules. Use only the reasons and "
 	"monthly units given. Write two or three plain sentences: what stands out, and what an inspector should check on site. The score is a "

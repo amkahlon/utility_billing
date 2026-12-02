@@ -15,11 +15,11 @@
  "modified": "2026-11-28 13:03:28.807560",
  "modified_by": "Administrator",
  "module": "Utility Billing",
- "name": "Theft Suspicion",
+ "name": "Unusual Consumption Scores",
  "owner": "Administrator",
  "prepared_report": 0,
  "ref_doctype": "Connection",
- "report_name": "Theft Suspicion",
+ "report_name": "Unusual Consumption Scores",
  "report_type": "Script Report",
  "roles": [
   {

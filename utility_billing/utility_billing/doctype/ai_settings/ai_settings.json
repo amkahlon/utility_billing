@@ -55,8 +55,8 @@
   {
    "fieldname": "enable_anomaly",
    "fieldtype": "Check",
-   "label": "Explanations for Theft Suspicion",
-   "description": "The suspicion scores themselves are worked out by rules without AI; this adds a written explanation per account."
+   "label": "Explanations for Unusual Consumption",
+   "description": "The scores themselves are worked out by rules without AI; this adds a written explanation per account."
   },
   {
    "fieldname": "cb1",

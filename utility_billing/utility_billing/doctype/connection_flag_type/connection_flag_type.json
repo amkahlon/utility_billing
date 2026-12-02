@@ -12,6 +12,7 @@
   "hold_billing",
   "no_surcharge",
   "hold_recovery",
+  "no_revenue_assurance",
   "enabled"
  ],
  "fields": [
@@ -61,6 +62,12 @@
    "fieldtype": "Check",
    "label": "Hold Recovery",
    "description": "The account is kept out of recovery runs (reason shown) while the flag is on."
+  },
+  {
+   "fieldname": "no_revenue_assurance",
+   "fieldtype": "Check",
+   "label": "Leave Out of Revenue Assurance Checks",
+   "description": "No revenue assurance finding is raised on the account while the flag is on (a house known to be vacant, for example)."
   },
   {
    "fieldname": "enabled",

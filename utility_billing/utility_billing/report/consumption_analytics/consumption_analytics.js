@@ -19,8 +19,8 @@ frappe.query_reports["Consumption Analytics"] = {
   "fieldname": "show",
   "label": "Show",
   "fieldtype": "Select",
-  "options": "Theft Suspicion\nSeasonality\nRevenue Forecast",
-  "default": "Theft Suspicion"
+  "options": "Unusual Consumption\nSeasonality\nRevenue Forecast",
+  "default": "Unusual Consumption"
  }
 ],
 };

@@ -309,20 +309,20 @@ def revenue_vs_target(f):
 # ---------------------------------------------------------------- consumption analytics (RPT-03)
 @report("consumption_analytics", "Consumption Analytics", BILLING + ["Recovery Officer"],
         [PERIOD[0], dict(fieldname="month", label="Month", fieldtype="Date", default="@month_start"),
-         dict(fieldname="show", label="Show", fieldtype="Select", options="Theft Suspicion\nSeasonality\nRevenue Forecast", default="Theft Suspicion")],
+         dict(fieldname="show", label="Show", fieldtype="Select", options="Unusual Consumption\nSeasonality\nRevenue Forecast", default="Unusual Consumption")],
         "Rule-based analytics: accounts whose use dropped sharply or is far below similar properties, the seasonal pattern, and a revenue forecast.")
 def consumption_analytics(f):
 	s = society_of(f)
 	month = month_start(f.get("month") or nowdate())
-	show = f.get("show") or "Theft Suspicion"
+	show = f.get("show") or "Unusual Consumption"
 	if show == "Seasonality":
 		return _seasonality(s, month)
 	if show == "Revenue Forecast":
 		return _forecast(s, month)
-	return _theft(s, month)
+	return _unusual(s, month)
 
 
-def _theft(s, month):
+def _unusual(s, month):
 	bills = sql(f"""select b.connection, b.consumer_name, {DELIVERED} units, b.consumer_category cat, ifnull(p.plot_size_class, '') size, {BLOCK} block
 	               from `tabUtility Bill` b left join `tabProperty` p on p.name = b.property
 	               where b.society = %(s)s and b.docstatus = 1 and b.billing_month = %(m)s""", {"s": s, "m": month})
@@ -407,8 +407,9 @@ def _forecast(s, month):
 # ---------------------------------------------------------------- revenue assurance (FS-RA-09; increment 21)
 @report("revenue_assurance", "Revenue Assurance Findings", EXEC + ["Recovery Officer"],
         [PERIOD[0], dict(fieldname="from_month", label="From Month", fieldtype="Date"), dict(fieldname="to_month", label="To Month", fieldtype="Date"),
-         dict(fieldname="view", label="Show", fieldtype="Select", options="By Check\nBy Officer\nOpen Findings", default="By Check")],
-        "Revenue assurance findings: how many each check raised, how many are open or closed, the revenue at risk and what was recovered; or the open findings to work.",
+         dict(fieldname="view", label="Show", fieldtype="Select", options="By Check\nBy Officer\nBy Age\nBy Month\nOpen Findings", default="By Check")],
+        "Revenue assurance findings: how many each check raised, how many are open or closed, the revenue at risk and what was recovered; "
+        "the open findings by age; the findings month by month with the false alarms; or the open findings to work.",
         ref_doctype="RA Finding")
 def revenue_assurance(f):
 	s = society_of(f)
@@ -428,6 +429,59 @@ def revenue_assurance(f):
 		                    col("Subject", "subject", width=130), col("Account", "connection", "Link", 110, "Connection"), col("Score", "score", "Int", 65),
 		                    col("At Risk", "amount_at_risk", "Currency", 100), col("Status", "status", width=95), col("Assigned To", "assigned_to", width=150),
 		                    col("Details", "details", width=380)], "data": data}
+	if view == "By Age":  # increment 83 (AI-RA-07): how long the open findings have waited
+		from utility_billing.utility_billing.mis import BANDS, band_of  # noqa: PLC0415
+
+		rows = sql(f"""select status, amount_at_risk, datediff(curdate(), date(creation)) age from `tabRA Finding` where {where} and status != 'Closed'""", values)
+		by = OrderedDict((b, {"band": _("{0} days").format(b), "findings": 0, "not_acknowledged": 0, "in_hand": 0, "escalated": 0, "at_risk": 0.0}) for b in BANDS)
+		for r in rows:
+			d = by[band_of(r.age)]
+			d["findings"] += 1
+			d["not_acknowledged" if r.status == "Open" else "escalated" if r.status == "Escalated" else "in_hand"] += 1
+			d["at_risk"] += flt(r.amount_at_risk)
+		data = list(by.values()) if rows else []
+		chart = {"data": {"labels": [d["band"] for d in data], "datasets": [{"name": _("Open findings"), "values": [d["findings"] for d in data]}]},
+		         "type": "bar"} if data else None
+		if data:
+			data.append(total_row("band", _("Total"), data, ("findings", "not_acknowledged", "in_hand", "escalated", "at_risk")))
+		return {"columns": [col("Raised", "band", width=150), col("Open Findings", "findings", "Int", 140), col("Not Acknowledged", "not_acknowledged", "Int", 165),
+		                    col("In Hand", "in_hand", "Int", 100), col("Escalated", "escalated", "Int", 110), col("At Risk", "at_risk", "Currency", 130)],
+		        "data": data, "chart": chart,
+		        "message": _("Open findings by the days since they were raised. In hand: acknowledged, assigned or being investigated."),
+		        "summary": [{"value": len(rows), "label": _("Open findings"), "datatype": "Int", "indicator": "Orange"},
+		                    {"value": sum(1 for r in rows if r.status == "Open"), "label": _("Not acknowledged"), "datatype": "Int", "indicator": "Red"},
+		                    {"value": sum(1 for r in rows if r.status == "Escalated"), "label": _("Escalated"), "datatype": "Int", "indicator": "Purple"},
+		                    {"value": max(cint(r.age) for r in rows), "label": _("Oldest, days"), "datatype": "Int"}] if rows else []}
+	if view == "By Month":  # increment 83 (AI-RA-07): the trend, and how many of each month's findings proved right
+		if not f.get("from_month"):
+			where += " and ifnull(billing_month, date(creation)) >= %(since)s"
+			values["since"] = add_months(month_start(nowdate()), -11)
+		data = sql(f"""select date_format(ifnull(billing_month, creation), '%%Y-%%m-01') m, count(*) raised, sum(status != 'Closed') open,
+		                      sum(status = 'Closed' and result not in ('No issue', 'Other') and ifnull(result, '') != '') confirmed,
+		                      sum(status = 'Closed' and result = 'No issue') false_alarm,
+		                      sum(case when status != 'Closed' then amount_at_risk else 0 end) at_risk, sum(amount_recovered) recovered
+		               from `tabRA Finding` where {where} group by m order by m""", values)
+		for d in data:
+			for k in ("raised", "open", "confirmed", "false_alarm"):
+				d[k] = cint(d[k])
+			d["month"] = getdate(d.pop("m")).strftime("%b %Y")
+			d["false_alarm_pct"] = pct(d["false_alarm"], d["confirmed"] + d["false_alarm"]) if (d["confirmed"] + d["false_alarm"]) else None
+		chart = {"data": {"labels": [d["month"] for d in data],
+		                  "datasets": [{"name": _("Raised"), "values": [d["raised"] for d in data]},
+		                               {"name": _("Confirmed"), "values": [d["confirmed"] for d in data]},
+		                               {"name": _("False alarms"), "values": [d["false_alarm"] for d in data]}]}, "type": "bar"} if data else None
+		decided = sum(d["confirmed"] + d["false_alarm"] for d in data)
+		return {"columns": [col("Month", "month", width=110), col("Raised", "raised", "Int", 80), col("Open", "open", "Int", 70),
+		                    col("Confirmed", "confirmed", "Int", 115), col("False Alarms", "false_alarm", "Int", 130),
+		                    col("False Alarms %", "false_alarm_pct", "Percent", 145), col("At Risk (open)", "at_risk", "Currency", 145),
+		                    col("Recovered", "recovered", "Currency", 120)],
+		        "data": data, "chart": chart,
+		        "message": _("Each finding counts in its own month (the month it was raised, for a finding about records). Confirmed: closed with a "
+		                     "result other than No issue or Other. False alarms %: of those decided either way. Without a From Month, the last 12 months."),
+		        "summary": [{"value": sum(d["raised"] for d in data), "label": _("Raised"), "datatype": "Int"},
+		                    {"value": pct(sum(d["false_alarm"] for d in data), decided) if decided else 0, "label": _("False alarms, % of those decided"),
+		                     "datatype": "Percent", "indicator": "Orange"},
+		                    {"value": sum(flt(d["recovered"]) for d in data), "label": _("Recovered"), "datatype": "Currency", "indicator": "Green"}] if data else []}
 	key = "check_type" if view == "By Check" else "ifnull(assigned_to, 'Not assigned')"
 	data = sql(f"""select {key} item, count(*) findings, sum(status != 'Closed') open, sum(status = 'Closed') closed,
 	                      sum(status = 'Closed' and result = 'No issue') no_issue, sum(case when status != 'Closed' then amount_at_risk else 0 end) at_risk,
@@ -441,7 +495,9 @@ def revenue_assurance(f):
 		data.append(total_row("item", _("Total"), data, ("findings", "open", "closed", "no_issue", "at_risk", "recovered")))
 	summary = [{"value": sum(cint(d["open"]) for d in data[:-1]), "label": _("Open findings"), "datatype": "Int", "indicator": "Orange"},
 	           {"value": sum(flt(d["at_risk"]) for d in data[:-1]), "label": _("Revenue at risk (open)"), "datatype": "Currency", "indicator": "Red"},
-	           {"value": sum(flt(d["recovered"]) for d in data[:-1]), "label": _("Recovered"), "datatype": "Currency", "indicator": "Green"}] if data else []
+	           {"value": sum(flt(d["recovered"]) for d in data[:-1]), "label": _("Recovered"), "datatype": "Currency", "indicator": "Green"},
+	           {"value": pct(data[-1]["no_issue"], data[-1]["closed"]) if data[-1]["closed"] else 0, "label": _("False alarms, % of closed"),
+	            "datatype": "Percent"}] if data else []
 	return {"columns": [col("Check" if view == "By Check" else "Officer", "item", width=240), col("Findings", "findings", "Int", 85),
 	                    col("Open", "open", "Int", 70), col("Closed", "closed", "Int", 70), col("No Issue", "no_issue", "Int", 80),
 	                    col("Confirmed %", "hit_rate", "Percent", 100), col("At Risk (open)", "at_risk", "Currency", 120),
@@ -667,13 +723,13 @@ def licence_revenue(f):
 	                  "type": "bar"}}
 
 
-# ---------------------------------------------------------------- consumption anomaly and theft suspicion (AI analytics 3, increment 24)
-@report("theft_suspicion", "Theft Suspicion", sorted(set(RECOVERY + ["Billing Officer", "Billing Manager"])),
+# ---------------------------------------------------------------- unusual consumption scores (AI analytics 3, increment 24; named so since 83)
+@report("unusual_consumption_scores", "Unusual Consumption Scores", sorted(set(RECOVERY + ["Billing Officer", "Billing Manager"])),
         [PERIOD[0], dict(fieldname="month", label="Month", fieldtype="Date", default="@month_start"),
          dict(fieldname="min_score", label="Lowest Score", fieldtype="Int", default="30")],
         "Accounts whose readings stand out (a fall, stuck or flat units, far below similar properties, repeated estimates, a fall after "
         "a meter change), scored by rules. A reason to inspect, not proof.", ref_doctype="Connection")
-def theft_suspicion(f):
+def unusual_consumption_scores(f):
 	from utility_billing.utility_billing import anomaly  # noqa: PLC0415
 
 	month = month_start(f.get("month") or add_months(month_start(nowdate()), -1))

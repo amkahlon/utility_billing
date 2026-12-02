@@ -274,6 +274,109 @@ class IntegrationTestRevenueAssurance(IntegrationTestCase):
 		f.save()
 		self.assertIsNone(f.closed_by)
 
+	# ---- increment 83: acknowledged and escalated, found again, accounts left out, the findings by age and by month
+	def test_a_finding_is_acknowledged_and_escalated(self):
+		self.october()
+		ra.run_checks(SOC, OCT)
+		name = self.findings("RA-01")[0].name
+		frappe.set_user(RECOVERY_OFFICER)
+		f = frappe.get_doc("RA Finding", name)
+		f.status = "Acknowledged"
+		f.save()
+		self.assertEqual((f.acknowledged_by, bool(f.acknowledged_on)), (RECOVERY_OFFICER, True))
+		f.status = "Escalated"
+		self.assertRaises(frappe.ValidationError, f.save)  # to whom, and why
+		f.reload()
+		f.status = "Escalated"
+		f.update({"escalated_to": BILLING_MANAGER, "escalation_reason": "The consumer refuses entry to the meter"})
+		f.save()
+		self.assertEqual((f.status, f.escalated_by, bool(f.escalated_on)), ("Escalated", RECOVERY_OFFICER, True))
+		self.assertTrue(frappe.db.exists("Notification Log", {"for_user": BILLING_MANAGER, "document_type": "RA Finding", "document_name": name}))
+		f.status = "Investigating"
+		self.assertRaises(frappe.PermissionError, f.save)  # it is now with the person it was escalated to
+		frappe.set_user(BILLING_MANAGER)
+		f = frappe.get_doc("RA Finding", name)
+		f.update({"status": "Closed", "result": "Detection bill", "notes": "Inspected with the estate office", "amount_recovered": 9000})
+		f.save()
+		self.assertEqual((f.status, f.closed_by), ("Closed", BILLING_MANAGER))
+		frappe.set_user("Administrator")
+		# a finding closed straight away is acknowledged by whoever closed it
+		g = frappe.get_doc("RA Finding", self.findings("RA-06")[0].name)
+		g.update({"status": "Closed", "result": "No issue"})
+		g.save()
+		self.assertEqual(g.acknowledged_by, "Administrator")
+
+	def test_an_account_found_in_three_months_is_flagged_once_while_open(self):
+		big = self.house(load=12)  # residential with 12 kW: RA-04 finds it every month
+		for month in ("2026-08-01", "2026-09-01"):
+			ra.run_checks(SOC, month)
+		self.assertEqual(self.findings("RA-13"), [])  # two months
+		ra.run_checks(SOC, OCT)
+		(f,) = self.findings("RA-13")
+		self.assertEqual((f.subject, f.connection, f.score), (big, big, 85))
+		details = frappe.db.get_value("RA Finding", f.name, "details")
+		self.assertIn("3 of the last 6 months (Aug 2026, Sep 2026, Oct 2026)", details)
+		self.assertIn("Tariff or load mismatch", details)
+		self.assertIn("3 of those findings are still open", details)
+		out = ra.run_checks(SOC, "2026-11-01")  # still open: brought up to date, not raised again
+		self.assertEqual((len(self.findings("RA-13")), out["by_check"][ra.REPEAT]), (1, {"updated": 1}))
+		self.assertIn("4 of the last 6 months", frappe.db.get_value("RA Finding", f.name, "details"))
+		# findings closed as No issue don't count
+		frappe.db.delete("RA Finding", {"society": SOC, "check_type": ra.REPEAT})
+		for x in self.findings("RA-04")[:2]:
+			frappe.db.set_value("RA Finding", x.name, {"status": "Closed", "result": "No issue"})
+		for x in self.findings("RA-04")[2:]:
+			frappe.db.set_value("RA Finding", x.name, "billing_month", "2026-11-01")
+		frappe.db.set_value("RA Finding", self.findings("RA-04")[2].name, "billing_month", OCT)
+		ra.run_checks(SOC, "2026-11-01")
+		self.assertEqual(self.findings("RA-13"), [])
+
+	def test_a_flag_keeps_an_account_out_of_the_checks(self):
+		from utility_billing.utility_billing import flags
+
+		flags.create_default_flags()
+		self.assertEqual(frappe.db.get_value("Connection Flag Type", "VACANT", flags.NO_RA), 1)
+		self.october()
+		c = frappe.get_doc("Connection", self.houses[0])  # the house whose use dropped
+		c.append("connection_flags", {"flag": "VACANT", "from_date": "2026-09-15", "remarks": "Family abroad"})
+		c.save()
+		out = ra.run_checks(SOC, OCT)
+		self.assertEqual((self.findings("RA-01"), out["excluded"], len(self.findings("RA-06"))), ([], 1, 1))
+		frappe.db.set_value("Connection Flag Row", {"parent": c.name}, "to_date", "2026-10-10")  # the flag ended before the month did
+		self.assertEqual((ra.run_checks(SOC, OCT)["excluded"], len(self.findings("RA-01"))), (0, 1))
+
+	def test_findings_by_age_and_by_month(self):
+		self.october()
+		ra.run_checks(SOC, OCT)
+		drop, mult = self.findings("RA-01")[0].name, self.findings("RA-06")[0].name
+		frappe.db.set_value("RA Finding", drop, "creation", frappe.utils.add_days(frappe.utils.now_datetime(), -45), update_modified=False)
+		f = frappe.get_doc("RA Finding", mult)
+		f.update({"status": "Escalated", "escalated_to": BILLING_MANAGER, "escalation_reason": "Needs the meter tested"})
+		f.save()
+		run = lambda view, **kw: mis.REPORTS["revenue_assurance"]["fn"](frappe._dict(society=SOC, view=view, **kw))  # noqa: E731
+		age = run("By Age")
+		rows = {r["band"]: r for r in age["data"]}
+		self.assertEqual((rows["0-30 days"]["findings"], rows["0-30 days"]["escalated"]), (1, 1))
+		self.assertEqual((rows["31-60 days"]["findings"], rows["31-60 days"]["not_acknowledged"]), (1, 1))
+		self.assertEqual((rows["Total"]["findings"], [s["value"] for s in age["summary"]]), (2, [2, 1, 1, 45]))
+		frappe.set_user(BILLING_MANAGER)
+		f = frappe.get_doc("RA Finding", mult)
+		f.update({"status": "Closed", "result": "No issue"})
+		f.save()
+		frappe.set_user("Administrator")
+		g = frappe.get_doc("RA Finding", drop)
+		g.update({"status": "Closed", "result": "Detection bill", "notes": "Meter bypassed", "amount_recovered": 11000})
+		g.save()
+		month = run("By Month", from_month="2026-01-01")
+		self.assertEqual([(r["month"], r["raised"], r["open"], r["confirmed"], r["false_alarm"], r["false_alarm_pct"], r["recovered"]) for r in month["data"]],
+		                 [("Oct 2026", 2, 0, 1, 1, 50.0, 11000.0)])
+		self.assertEqual(run("By Age")["data"], [])  # nothing open
+		self.assertEqual(run("By Check")["summary"][-1]["value"], 50.0)  # false alarms, % of closed
+		# every view's rows fit its columns (mis.run)
+		for view in ("By Age", "By Month", "By Check"):
+			cols, data, *_rest = mis.run("revenue_assurance", {"society": SOC, "view": view, "from_month": "2026-01-01"})
+			self.assertLessEqual({k for r in data for k in r}, {c["fieldname"] for c in cols}, view)
+
 	def test_who_runs_the_checks_and_the_report(self):
 		self.october()
 		frappe.set_user(CASHIER)

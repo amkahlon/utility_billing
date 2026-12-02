@@ -167,6 +167,8 @@
   "ra_residential_max_kw",
   "ra_adjustment_limit",
   "ra_outlier_z",
+  "ra_repeat_months",
+  "ra_recalc_tolerance",
   "ra_checks_section",
   "ra_checks",
   "golive_section",
@@ -1143,6 +1145,20 @@
    "fieldtype": "Float",
    "label": "Outlier Threshold (standard deviations)",
    "default": "3"
+  },
+  {
+   "fieldname": "ra_repeat_months",
+   "fieldtype": "Int",
+   "label": "Found Again: Months Out of the Last 6",
+   "default": "3",
+   "description": "Flag an account, meter or user found by the checks in this many different months of the last 6 (findings closed as No issue don't count)."
+  },
+  {
+   "fieldname": "ra_recalc_tolerance",
+   "fieldtype": "Currency",
+   "label": "Recalculated Bill: Ignore a Difference Up To",
+   "default": "1",
+   "description": "Each posted bill of the month is worked out again from the tariff, taxes and records as they are now. A difference in the current charges above this amount is a finding."
   },
   {
    "fieldname": "golive_section",

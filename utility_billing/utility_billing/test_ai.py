@@ -1,5 +1,5 @@
 # Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
-"""Increment 24 part B: AI analytics (insights, ask your data, theft suspicion explained) - off by default, explainable, logged, limited.
+"""Increment 24 part B: AI analytics (insights, ask your data, unusual consumption explained) - off by default, explainable, logged, limited.
 The Claude API is never called here: a fake client returns scripted responses, so these tests check what is sent and what is done
 with the answer. House N 2308 (spec test case 1) owes Rs 1,104 after September."""
 
@@ -35,7 +35,7 @@ class FakeClient:
 		return self.responses.pop(0)
 
 
-class UnitTestTheftRules(UnitTestCase):
+class UnitTestUnusualConsumptionRules(UnitTestCase):
 	def hist(self, units, statuses=None):
 		start = getdate("2026-01-01")
 		return [(add_months(start, i), u, (statuses or {}).get(i, "Valid")) for i, u in enumerate(units)]

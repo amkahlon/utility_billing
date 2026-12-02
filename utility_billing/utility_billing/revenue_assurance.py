@@ -21,7 +21,7 @@ from utility_billing.utility_billing.mis import month_start
 from utility_billing.utility_billing import rights
 
 # The rules' version, kept on each finding (AI spec 9.2): change it whenever a check or a threshold's meaning changes.
-RULES_VERSION = "2026.12"
+RULES_VERSION = "2026.12.2"  # increment 83: RA-12, RA-13, accounts left out by a flag
 ON, TRIAL, OFF = "On", "Trial", "Off"
 RESIDENTIAL_WORDS = ("resid", "domestic", "house")
 COMMERCIAL_PROPERTY = ("Shop", "Office", "Commercial Building")
@@ -104,6 +104,23 @@ def zscore(value, history):
 	return (flt(value) - mean) / sd
 
 
+def bill_differences(posted: dict, again: dict, tolerance=1.0) -> list:
+	"""RA-12: [(part, posted amount, recalculated amount)] for each part of a bill ({label: amount}) that differs by more than the
+	tolerance, the parts only one side has included."""
+	out = []
+	for part in [*posted, *(k for k in again if k not in posted)]:
+		a, b = flt(posted.get(part)), flt(again.get(part))
+		if abs(a - b) > flt(tolerance):
+			out.append((part, round(a, 2), round(b, 2)))
+	return out
+
+
+def repeated(months, month, need) -> bool:
+	"""RA-13: found this month, and in at least `need` different months of those given (never fewer than two)."""
+	months = {getdate(m) for m in months if m}
+	return getdate(month) in months and len(months) >= max(2, cint(need))
+
+
 def is_residential(category) -> bool:
 	return any(w in (category or "").lower() for w in RESIDENTIAL_WORDS)
 
@@ -118,10 +135,12 @@ def size_band(area, plot_size_class=None) -> str:
 # ---------------------------------------------------------------- settings and data
 def settings(society) -> frappe._dict:
 	s = frappe.db.get_value("Society", society, ["ra_drop_own_percent", "ra_drop_peer_percent", "ra_history_months", "ra_max_estimates",
-	                                             "ra_residential_max_kw", "ra_adjustment_limit", "ra_outlier_z"], as_dict=True) or frappe._dict()
+	                                             "ra_residential_max_kw", "ra_adjustment_limit", "ra_outlier_z", "ra_repeat_months",
+	                                             "ra_recalc_tolerance"], as_dict=True) or frappe._dict()
 	return frappe._dict(own_pct=flt(s.ra_drop_own_percent) or 50, peer_pct=flt(s.ra_drop_peer_percent) or 50,
 	                    months=cint(s.ra_history_months) or 6, max_estimates=cint(s.ra_max_estimates) or 2,
-	                    residential_kw=flt(s.ra_residential_max_kw) or 7, adjustment_limit=flt(s.ra_adjustment_limit), z=flt(s.ra_outlier_z) or 3)
+	                    residential_kw=flt(s.ra_residential_max_kw) or 7, adjustment_limit=flt(s.ra_adjustment_limit), z=flt(s.ra_outlier_z) or 3,
+	                    repeat_months=cint(s.ra_repeat_months) or 3, recalc_tolerance=flt(s.ra_recalc_tolerance) or 1)
 
 
 def _bills(society, month):
@@ -387,8 +406,121 @@ def check_solar(society, month, s):
 			           evidence={"carried_forward": carried}, key_extra="growing")
 
 
+RECALCULATION, REPEAT = "RA-12 Bill differs when recalculated", "RA-13 Found in several months"
+RECALC_GROUP = 200  # bills read and worked out together, as a bill run does
+REPEAT_WINDOW = 6  # months looked back over for RA-13
+
+
+def _bill_parts(lines, taxes) -> dict:
+	out = defaultdict(float)
+	for l in lines:
+		out[l.get("label") or l.get("charge_type") or "?"] += flt(l.get("amount"))
+	for t in taxes:
+		out[t.get("tax_name") or t.get("tax") or "?"] += flt(t.get("amount"))
+	return dict(out)
+
+
+def check_recalculation(society, month, s):
+	"""RA-12 (AI-RA-03; increment 83): each posted bill of the month worked out again by the billing engine from the tariff, taxes,
+	adjustments and records as they are now, and its current charges compared with what was posted. A difference says the bill, or
+	a record behind it, changed since. Left to a person: the two bills of a month in which the holder changed, a revised solar bill,
+	bills not made by a bill run, and a bill that can't be worked out now (its reason would be a bill run problem, not a finding)."""
+	from utility_billing.utility_billing import bill_print, billing, runcache  # noqa: PLC0415
+
+	bills = frappe.db.sql("""select name, connection, utility, bill_run, units, nm_method, consumer_category, current_amount, arrears, tariff,
+	                                revises, final_bill, period_note, installment_due, installment_plan, installment_no
+	                         from `tabUtility Bill` where society = %s and billing_month = %s and docstatus = 1 and ifnull(superseded_by, '') = ''
+	                         order by utility, name""", (society, month), as_dict=True)
+	per = defaultdict(int)
+	for b in bills:
+		per[(b.utility, b.connection)] += 1
+	bills = [b for b in bills if b.bill_run and per[(b.utility, b.connection)] == 1 and not cint(b.final_bill) and not b.period_note
+	         and not (b.revises and b.nm_method)]
+	if not bills:
+		return
+	category_now = dict(frappe.get_all("Connection", filters={"society": society}, fields=["name", "consumer_category"], as_list=True))
+	soc = frappe.get_cached_doc("Society", society)
+	runs, found = {}, []
+	for utility in sorted({b.utility for b in bills}):
+		mine = [b for b in bills if b.utility == utility]
+		with runcache.for_run(society, utility):
+			for at in range(0, len(mine), RECALC_GROUP):
+				group = mine[at:at + RECALC_GROUP]
+				names = [b.name for b in group]
+				posted = defaultdict(lambda: defaultdict(float))
+				for l in frappe.db.sql("select parent, label, charge_type, amount from `tabBill Line` where parenttype = 'Utility Bill' and parent in %s",
+				                       (names,), as_dict=True):
+					posted[l.parent][l.label or l.charge_type or "?"] += flt(l.amount)
+				for t in frappe.db.sql("select parent, tax_name, tax, amount from `tabBill Tax` where parenttype = 'Utility Bill' and parent in %s",
+				                       (names,), as_dict=True):
+					posted[t.parent][t.tax_name or t.tax or "?"] += flt(t.amount)
+				runcache.prime([b.connection for b in group], month, bill_print.history_months(soc))
+				for b in group:
+					if b.bill_run not in runs:
+						runs[b.bill_run] = frappe.get_doc("Bill Run", b.bill_run) if frappe.db.exists("Bill Run", b.bill_run) else None
+					if not runs[b.bill_run]:
+						continue
+					# the arrears and the installment are the bill's own: only the current charges are compared
+					override = {"arrears": flt(b.arrears), "installment": flt(b.installment_due) or None, "installment_plan": b.installment_plan,
+					            "installment_no": b.installment_no}
+					if b.revises:
+						override["units"] = flt(b.units)  # a revision's units were decided by a person
+					if b.consumer_category and b.consumer_category != category_now.get(b.connection):
+						override["category"] = b.consumer_category  # the account changed category since: the bill is checked on its own
+					try:
+						again = billing.build_bill(runs[b.bill_run], b.connection, override)
+					except billing.BillProblem:
+						continue
+					old, new = flt(b.current_amount), flt(again["current_amount"])
+					if abs(old - new) <= s.recalc_tolerance:
+						continue
+					parts = bill_differences(dict(posted[b.name]), _bill_parts(again["lines"], again["taxes"]), s.recalc_tolerance)
+					why = "; ".join(_("{0}: {1} posted, {2} now").format(part, f"{a:,.2f}", f"{n:,.2f}") for part, a, n in parts[:4])
+					if again["tariff"] != b.tariff:
+						why = "; ".join(x for x in (why, _("tariff {0} then, {1} now").format(b.tariff or _("(none)"), again["tariff"])) if x)
+					found.append(dict(
+						check=RECALCULATION, subject_type="Utility Bill", subject=b.name, connection=b.connection,
+						score=min(100, 50 + round(abs(new - old) / max(abs(old), 1) * 100)), amount=round(max(0, new - old), 2),
+						details=_("Bill {0} was posted with current charges of Rs {1}; worked out again from the tariff, taxes and records as "
+						          "they are now it comes to Rs {2}. {3} Check whether the bill or a record behind it changed since.").format(
+						              b.name, f"{old:,.2f}", f"{new:,.2f}", (why[:1].upper() + why[1:] + ".") if why else ""),
+						evidence={"posted": old, "recalculated": new, "parts": parts[:12], "tariff_then": b.tariff, "tariff_now": again["tariff"],
+						          "units_posted": flt(b.units), "units_now": flt(again["units"])}))
+			runcache.active()["primed"] = None
+	yield from found
+
+
+def check_repeats(society, month, s):
+	"""RA-13 (AI-RA-04; increment 83): the same account (or meter, feeder or user, where a finding has no account) found by the
+	checks in several different months of the last six, this month among them. Findings of a check on trial and those closed as
+	No issue don't count. While its finding is open, later months refresh it instead of raising another."""
+	rows = frappe.db.sql("""select name, check_type, billing_month, subject_type, subject, connection, status from `tabRA Finding`
+	                        where society = %s and ifnull(trial, 0) = 0 and left(check_type, 5) != 'RA-13' and billing_month between %s and %s
+	                        and not (status = 'Closed' and ifnull(result, '') = 'No issue') order by billing_month, name""",
+	                     (society, add_months(month, -(REPEAT_WINDOW - 1)), month), as_dict=True)
+	by = defaultdict(list)
+	for r in rows:
+		by[("Connection", r.connection) if r.connection else (r.subject_type, r.subject)].append(r)
+	for (subject_type, subject), found in by.items():
+		if not subject or not repeated([r.billing_month for r in found], month, s.repeat_months):
+			continue
+		months = sorted({getdate(r.billing_month) for r in found})
+		checks = sorted({r.check_type[6:] for r in found})
+		still = sum(1 for r in found if r.status != "Closed")
+		f = dict(check=REPEAT, subject_type=subject_type, subject=subject, connection=subject if subject_type == "Connection" else None,
+		         score=min(100, 40 + 15 * len(months)), amount=0,
+		         details=_("Found in {0} of the last {1} months ({2}) by: {3}. {4} of those findings are still open.").format(
+		             len(months), REPEAT_WINDOW, ", ".join(m.strftime("%b %Y") for m in months), "; ".join(checks), still),
+		         evidence={"months": [str(m) for m in months], "findings": [r.name for r in found], "still_open": still})
+		earlier = frappe.db.get_value("RA Finding", {"society": society, "check_type": REPEAT, "subject_type": subject_type, "subject": subject,
+		                                             "status": ["!=", "Closed"]}, "billing_month", order_by="billing_month asc")
+		if earlier:
+			f["month"] = getdate(earlier)  # the open finding is brought up to date
+		yield f
+
+
 CHECKS = (check_drop_and_outliers, check_reading_multiplier, check_unbilled, check_meter_records, check_tariff_load, check_estimates,
-          check_network, check_reversals, check_solar)
+          check_network, check_reversals, check_solar, check_recalculation, check_repeats)  # check_repeats last: it reads the others' findings
 
 
 # ---------------------------------------------------------------- run
@@ -424,22 +556,29 @@ def record(society, month, f, trial=False) -> str:
 
 
 def run_checks(society, month) -> dict:
-	"""Run every check for one society and month; {check: {new, updated, kept}} and the totals."""
+	"""Run every check for one society and month; {check: {new, updated, kept}} and the totals (`excluded`: accounts with something
+	to report that a flag keeps out of the checks)."""
 	month = month_start(month)
 	s = settings(society)
 	mode = modes(society)
+	from utility_billing.utility_billing import flags  # noqa: PLC0415
+
+	left_out = flags.held(society, flags.NO_RA, get_last_day(month))  # accounts a flag keeps out of the checks (increment 83)
 	summary = defaultdict(lambda: defaultdict(int))
-	trial_new = 0
+	trial_new, excluded = 0, set()
 	for check in CHECKS:
 		for f in check(society, month, s):
 			m = mode.get(f["check"], ON)
 			if m == OFF:
 				continue  # the society switched this check off
+			if f.get("connection") in left_out:
+				excluded.add(f["connection"])
+				continue
 			outcome = record(society, month, f, trial=m == TRIAL)
 			summary[f["check"]][outcome] += 1
 			trial_new += 1 if (m == TRIAL and outcome == "new") else 0
 	return {"society": society, "month": str(month), "by_check": {k: dict(v) for k, v in summary.items()},
-	        "new": sum(v["new"] for v in summary.values()), "updated": sum(v["updated"] for v in summary.values()), "trial": trial_new}
+	        "new": sum(v["new"] for v in summary.values()), "updated": sum(v["updated"] for v in summary.values()), "trial": trial_new, "excluded": len(excluded)}
 
 
 @frappe.whitelist()

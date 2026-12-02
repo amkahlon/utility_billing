@@ -109,7 +109,7 @@ class IntegrationTestReportsMore(BillingCase):
 		self.assertEqual(mis_more.season_factor([(100, 200)] * 19), 1.0)  # too few to tell the season from the accounts
 		self.assertEqual(mis_more.season_factor([(100, 200)] * 19 + [(100, 0)]), 1.0)  # no history doesn't count
 
-	def test_theft_suspicion_and_analytics_read_the_previous_systems_bills(self):
+	def test_unusual_consumption_and_analytics_read_the_previous_systems_bills(self):
 		from utility_billing.utility_billing import anomaly  # noqa: PLC0415
 
 		# 2,000 then 3,000 a month in the previous system until June, then 100: September's 811 is well under half
@@ -120,7 +120,7 @@ class IntegrationTestReportsMore(BillingCase):
 		row = next(r for r in anomaly.scores(SOC, "2026-09-01") if r["connection"] == self.conn)
 		self.assertGreaterEqual(row["score"], 30)
 		self.assertIn("Units fell from about 2667", row["reasons"][0])  # October to June
-		_c, data, *_x = run("consumption_analytics", month="2026-09-01", show="Theft Suspicion")
+		_c, data, *_x = run("consumption_analytics", month="2026-09-01", show="Unusual Consumption")
 		mine = next(r for r in data if r["connection"] == self.conn)
 		self.assertEqual(mine["own_average"], 2033)  # March to August: (4 × 3,000 + 2 × 100) / 6
 		self.assertIn("dropped to 40% of what its own 6-month average (2033)", mine["why"])
@@ -149,7 +149,7 @@ class IntegrationTestReportsMore(BillingCase):
 		self.assertEqual((sep["budget_billed"], sep["billed"], sep["billed_diff"]), (20000, bill.current_amount, round(bill.current_amount - 20000, 2)))
 
 	def test_analytics_run_for_every_view(self):
-		for show in ("Theft Suspicion", "Seasonality", "Revenue Forecast"):
+		for show in ("Unusual Consumption", "Seasonality", "Revenue Forecast"):
 			cols, data, *_x = run("consumption_analytics", month="2026-09-01", show=show)
 			self.assertTrue(cols, show)
 		_c, data, *_x = run("consumption_analytics", month="2026-09-01", show="Seasonality")
