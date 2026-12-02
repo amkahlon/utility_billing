@@ -11,7 +11,7 @@ import frappe
 from frappe.tests import UnitTestCase
 from frappe.utils import add_months, getdate
 
-from utility_billing.utility_billing import ai, anomaly
+from utility_billing.utility_billing import ai, anomaly, licensing
 from utility_billing.utility_billing.test_billing import SOC, BillingCase
 from utility_billing.utility_billing.testing import BILLING_MANAGER, CASHIER
 
@@ -55,8 +55,16 @@ class IntegrationTestAI(BillingCase):
 		super().setUp()
 		frappe.db.delete("AI Settings", {"society": SOC})
 		frappe.cache.delete_keys("ub-insights:")  # the cache isn't rolled back between tests
+		self.licence()  # no AI module on the site's licence until a test lists one
+		self.addCleanup(frappe.clear_document_cache, "Licence Settings", "Licence Settings")
 
-	def switch_on(self, **kw):
+	def licence(self, *rows):
+		"""The site's AI modules (increment 78): (module, plan, from, to) each."""
+		licensing.store_ai_modules([{"module": m, "plan": p, "from_date": a, "to_date": b} for m, p, a, b in rows], source="test")
+
+	def switch_on(self, licensed=True, **kw):
+		if licensed:
+			self.licence(*[(m, "Subscribed", "2026-01-01", None) for m in licensing.AI_MODULES])
 		s = frappe.get_doc({"doctype": "AI Settings", "society": SOC, "enable_insights": 1, "enable_ask": 1, "enable_anomaly": 1,
 		                    "model": "claude-opus-5-5", "monthly_call_limit": 100, **kw})
 		s.api_key = "sk-ant-test-not-a-real-key"
@@ -145,3 +153,93 @@ class IntegrationTestAI(BillingCase):
 		self.assertIn("not proof", fake.sent[0]["system"])
 		self.assertIn("No units for the last 3 months", fake.sent[0]["messages"][0]["content"])
 		self.assertRaises(frappe.ValidationError, ai.explain_account, "Some Other Society", self.conn)
+
+
+class UnitTestAILicence(UnitTestCase):
+	"""Increment 78: a module's state on a day."""
+
+	def test_states(self):
+		on = "2026-12-10"
+		for plan, a, b, state in (("Trial", "2026-12-01", "2026-12-31", "Trial"), ("Trial", "2026-11-01", "2026-12-09", "Expired"),
+		                          ("Trial", "2026-12-10", "2026-12-10", "Trial"), ("Subscribed", "2026-01-01", None, "Active"),
+		                          ("Subscribed", "2026-12-11", None, "Not started"), ("Subscribed", "2026-01-01", "2026-11-30", "Expired"),
+		                          ("Suspended", "2026-01-01", None, "Suspended")):
+			self.assertEqual(licensing.ai_state(plan, a, b, on), state, (plan, a, b))
+
+
+class IntegrationTestAILicence(IntegrationTestAI):
+	"""Increment 78: the AI features are modules of the site's licence; the society's own cost and per-user limits."""
+
+	def states(self):
+		return {f["feature"]: (f["state"], f["on"]) for f in ai.status(SOC)["features"]}
+
+	def test_a_module_not_on_the_licence_stays_off_and_nothing_is_sent(self):
+		self.september_posted_with_arrears()
+		self.switch_on(licensed=False)  # the society switched everything on and entered its key
+		fake = FakeClient()
+		with patch.object(ai, "client_for", return_value=fake):
+			r = ai.insights(SOC, "2026-09-01")
+			self.assertEqual((r["ai"], r["summary"], bool(r["facts"])), (False, None, True))  # the rule facts stay
+			with self.assertRaises(frappe.ValidationError) as e:
+				ai.ask(SOC, "What is owed in total?")
+			self.assertIn("isn't part of this site's licence", str(e.exception))
+		self.assertEqual(fake.sent, [])
+		self.assertEqual([x.status for x in self.logs("Ask")], ["Not licensed"])
+		self.assertEqual(self.states(), {f: ("Not subscribed", False) for f in ("Insights", "Ask", "Anomaly")})
+		self.assertEqual(ai.month_usage(SOC)[0], 0)  # a refused call isn't counted against the society's limit
+
+	def test_a_trial_runs_to_its_end_date_and_a_suspended_module_stops(self):
+		from frappe.utils import add_days, nowdate  # noqa: PLC0415
+
+		self.switch_on(licensed=False)
+		self.licence(("Ask", "Trial", add_days(nowdate(), -14), nowdate()),  # the trial's last day
+		             ("Insights", "Trial", add_days(nowdate(), -30), add_days(nowdate(), -1)),
+		             ("Explanations", "Suspended", "2026-01-01", None))
+		self.assertEqual(self.states(), {"Ask": ("Trial", True), "Insights": ("Expired", False), "Anomaly": ("Suspended", False)})
+		self.assertIn("ended on", ai.licence_refusal("Insights"))
+		self.assertIn("suspended", ai.licence_refusal("Anomaly"))
+		with patch.object(ai, "client_for", return_value=FakeClient(text("Nothing is owed."))):
+			self.assertEqual(ai.ask(SOC, "What is owed in total?")["answer"], "Nothing is owed.")
+		# the same module listed twice: the row in force wins over the one that ended
+		self.licence(("Insights", "Trial", "2026-01-01", "2026-01-31"), ("Insights", "Subscribed", "2026-02-01", None))
+		self.assertEqual(self.states()["Insights"], ("Active", True))
+
+	def test_the_site_wide_switch_stops_everything(self):
+		self.switch_on()
+		self.assertTrue(ai.is_on(SOC, "Ask"))
+		with patch.dict(frappe.local.conf, {"ub_ai_off": 1}):
+			self.assertEqual([ai.is_on(SOC, f) for f in ai.FEATURES], [False, False, False])
+			fake = FakeClient()
+			with patch.object(ai, "client_for", return_value=fake):
+				self.assertRaises(frappe.ValidationError, ai.ask, SOC, "What is owed in total?")
+			self.assertEqual(fake.sent, [])
+
+	def test_the_cost_limit_the_warning_and_the_longest_answer(self):
+		# one answered question costs (1000 x 4 + 200 x 20) / 1,000,000 = USD 0.008
+		self.switch_on(monthly_cost_limit=0.01, warn_at_percent=50, max_tokens_per_call=500)
+		self.assertIsNone(ai.usage_warning(SOC))
+		fake = FakeClient(text("First."), text("Second."), text("Third."))
+		with patch.object(ai, "client_for", return_value=fake):
+			r = ai.ask(SOC, "What is owed in total?")
+			self.assertIn("USD 0.01 of 0.01", r["warning"])  # 0.008 of 0.01 is past the 50% set
+			self.assertEqual(fake.sent[0]["max_tokens"], 500)
+			ai.ask(SOC, "And last month?")  # 0.008 is still under the limit
+			with self.assertRaises(frappe.ValidationError) as e:
+				ai.ask(SOC, "And the month before?")
+			self.assertIn("cost limit", str(e.exception))
+		self.assertEqual(len(fake.sent), 2)
+		self.assertEqual([x.status for x in self.logs("Ask")], ["Answered", "Answered", "Limit reached"])
+
+	def test_each_user_has_a_daily_number_of_calls(self):
+		self.switch_on(daily_calls_per_user=1)
+		fake = FakeClient(text("One."), text("Two."))
+		with patch.object(ai, "client_for", return_value=fake):
+			frappe.set_user(BILLING_MANAGER)
+			try:
+				ai.ask(SOC, "What is owed in total?")
+				with self.assertRaises(frappe.ValidationError) as e:
+					ai.ask(SOC, "And last month?")
+				self.assertIn("today's 1 AI calls", str(e.exception))
+			finally:
+				frappe.set_user("Administrator")
+			self.assertEqual(ai.ask(SOC, "What is owed in total?")["answer"], "Two.")  # another user has their own

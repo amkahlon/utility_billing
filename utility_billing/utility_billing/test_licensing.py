@@ -48,7 +48,7 @@ class IntegrationTestLicensing(BillingCase):
 			self.control_mode()
 			frappe.flags.licence_key = headers[licensing.KEY_HEADER]
 			try:
-				reply = licensing.receive_usage(**json)
+				reply = licensing.licence_status() if url.endswith("licence_status") else licensing.receive_usage(**json)
 				status = 200
 			except frappe.AuthenticationError as e:
 				reply, status = {"error": str(e)}, 401
@@ -121,3 +121,60 @@ class IntegrationTestLicensing(BillingCase):
 		inv = frappe.get_doc("Licence Invoice", inv)
 		self.assertEqual((inv.amount, inv.minimum_applied, inv.net_amount, inv.total), (3000, 1, 50000, 58000))
 		self.assertEqual(licensing.missing_usage(LAST_MONTH), [c for c in licensing.missing_usage(LAST_MONTH) if c != client])
+
+
+class IntegrationTestAIAddOn(IntegrationTestLicensing):
+	"""Increment 78: SoftVerx lists a client's AI modules; the client's site reads them every day; subscribed modules are invoiced."""
+
+	MODULES = [{"module": "Ask", "plan": "Subscribed", "from_date": "2026-01-01", "monthly_fee": 5000},
+	           {"module": "Insights", "plan": "Trial", "from_date": "2026-01-01", "to_date": "2099-12-31", "monthly_fee": 3000},
+	           {"module": "Explanations", "plan": "Subscribed", "from_date": "2099-01-01", "monthly_fee": 2000}]
+
+	def test_the_sites_modules_come_from_the_control_site_without_the_fees(self):
+		from utility_billing.utility_billing import ai  # noqa: PLC0415
+
+		client, key = self.client(ai_modules=self.MODULES)
+		ai.log(SOC, "Ask", "Answered", question="q", cost_usd=0.25)
+		frappe.db.sql("update `tabAI Log` set creation = %s where society = %s", (LAST_MONTH, SOC))
+		with self.fake_control(key):
+			licensing.daily()
+		s = frappe.get_doc("Licence Settings")
+		self.assertEqual([(r.module, r.plan, r.monthly_fee) for r in s.ai_modules],
+		                 [("Ask", "Subscribed", 0), ("Insights", "Trial", 0), ("Explanations", "Subscribed", 0)])
+		self.assertIn("control site", s.ai_source)
+		self.assertEqual({m: e["state"] for m, e in licensing.ai_entitlement().items()},
+		                 {"Ask": "Active", "Insights": "Trial", "Explanations": "Not started"})
+		received = frappe.get_doc("Licence Usage", {"month": LAST_MONTH, "client": client})
+		self.assertEqual((received.ai_calls, received.ai_cost_usd), (1, 0.25))  # the month's AI use travels with the accounts
+		# the client stops paying: SoftVerx suspends it, and within a day every module stops on its site
+		frappe.db.set_value("Licence Client", client, "status", "Suspended")
+		with self.fake_control(key):
+			self.assertTrue(licensing.fetch_ai_modules())
+		self.assertEqual({e["state"] for e in licensing.ai_entitlement().values()}, {"Suspended"})
+		self.assertIn("suspended", licensing.ai_refusal("Ask"))
+		# the control site can't be reached: what the site has stays
+		with patch("requests.post", side_effect=OSError("no route")):
+			self.assertFalse(licensing.fetch_ai_modules())
+		self.assertEqual(len(frappe.get_doc("Licence Settings").ai_modules), 3)
+
+	def test_subscribed_modules_are_invoiced_and_trials_are_not(self):
+		client, key = self.client(monthly_minimum=50000, ai_modules=self.MODULES)
+		self.control_mode()
+		frappe.flags.licence_key = key
+		reply = licensing.receive_usage(month=str(LAST_MONTH), site="tst", lines=[{"society": SOC, "utility": "Electricity", "accounts": 120}])
+		frappe.flags.licence_key = None
+		frappe.set_user("Administrator")
+		self.assertNotIn("monthly_fee", reply["ai_modules"][0])
+		(inv,) = licensing.raise_invoices(getdate(nowdate()).replace(day=6))
+		inv = frappe.get_doc("Licence Invoice", inv)
+		# the accounts (or the minimum), plus Ask; Insights is on trial and Explanations hasn't started
+		self.assertEqual([(x.module, x.monthly_fee) for x in inv.ai_lines], [("Ask", 5000)])
+		self.assertEqual((inv.amount, inv.minimum_applied, inv.ai_amount, inv.net_amount, inv.total), (3000, 1, 5000, 55000, 63800))
+		html = licensing.invoice_html(inv.name)
+		for part in ("AI add-on: Ask", "5,000.00", "50,000.00", "63,800.00"):
+			self.assertIn(part, html, part)
+		self.assertNotIn("AI add-on: Insights", html)
+
+	def test_a_module_cant_end_before_it_starts(self):
+		self.assertRaises(frappe.ValidationError, self.client,
+		                  ai_modules=[{"module": "Ask", "plan": "Trial", "from_date": "2026-12-10", "to_date": "2026-12-01"}])

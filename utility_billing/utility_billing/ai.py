@@ -7,7 +7,10 @@ Principles kept here:
 - **Explainable.** The model only words what the system has already worked out: insights come from numbered facts the rules produced,
   answers from the existing reports run with the asking user's own rights. Every figure shown links back to its report.
 - **Minimal data.** Account numbers, not names, phone or ID numbers, unless the society allows names; the model never changes data.
-- **Logged and limited.** Every call is an AI Log row (who, what, tokens, cost); a monthly call limit per society."""
+- **Logged and limited.** Every call is an AI Log row (who, what, tokens, cost); a monthly call limit per society.
+- **Licensed apart (increment 78).** Each feature is a module of the AI add-on on the site's licence (licensing.ai_refusal): a module
+  that isn't licensed, or whose trial or term has ended, stays off whatever AI Settings say, and the rest of the product runs as before.
+  A society also sets a monthly cost limit, a daily limit per user and the share of a limit at which a warning shows."""
 
 import hashlib
 import json
@@ -19,6 +22,7 @@ from frappe.utils import add_months, cint, flt, getdate, nowdate
 from utility_billing.utility_billing import rights
 
 FEATURES = {"Insights": "enable_insights", "Ask": "enable_ask", "Anomaly": "enable_anomaly"}
+MODULE = {"Insights": "Insights", "Ask": "Ask", "Anomaly": "Explanations"}  # the licence module each feature belongs to
 PRICE = {"claude-opus-5-5": (4, 20), "claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.10, 0.50), "claude-fable-5-2": (8, 40)}  # USD per 1M tokens
 PRIVATE_FIELDS = {"consumer_name", "owner_name", "mobile_no", "phone", "email", "id_number", "cnic", "address", "assigned_to"}
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -33,15 +37,69 @@ def settings_for(society):
 	return frappe.get_doc("AI Settings", name) if name else None
 
 
+def licence_refusal(feature) -> str | None:
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	return licensing.ai_refusal(MODULE[feature])
+
+
 def is_on(society, feature) -> bool:
 	s = settings_for(society)
-	return bool(s and cint(s.get(FEATURES[feature])) and s.api_key)
+	return bool(s and cint(s.get(FEATURES[feature])) and s.api_key and not licence_refusal(feature))
+
+
+def calls_today(society, user) -> int:
+	return cint(frappe.db.sql("""select count(*) from `tabAI Log` where society = %s and user = %s and creation >= %s
+	                             and status not in ('Limit reached', 'Not licensed')""", (society, user, getdate(nowdate())))[0][0])
+
+
+def limit_refusal(s, society) -> str | None:
+	"""Why the society's own limits stop a call now, or None."""
+	calls, cost = month_usage(society)
+	if cint(s.monthly_call_limit) and calls >= cint(s.monthly_call_limit):
+		return _("This month's limit of {0} AI calls is used up.").format(cint(s.monthly_call_limit))
+	if flt(s.monthly_cost_limit) and cost >= flt(s.monthly_cost_limit):
+		return _("This month's AI cost limit of USD {0} is used up.").format(f"{flt(s.monthly_cost_limit):,.2f}")
+	if cint(s.daily_calls_per_user) and calls_today(society, frappe.session.user) >= cint(s.daily_calls_per_user):
+		return _("You have used today's {0} AI calls; ask again tomorrow.").format(cint(s.daily_calls_per_user))
+	return None
+
+
+def usage_warning(society) -> str | None:
+	"""A sentence once the society has used the warning share of its call or cost limit this month."""
+	s = settings_for(society)
+	if not s:
+		return None
+	calls, cost = month_usage(society)
+	share = flt(s.warn_at_percent) or 80
+	parts = []
+	if cint(s.monthly_call_limit) and calls * 100 >= cint(s.monthly_call_limit) * share:
+		parts.append(_("{0} of {1} AI calls").format(calls, cint(s.monthly_call_limit)))
+	if flt(s.monthly_cost_limit) and cost * 100 >= flt(s.monthly_cost_limit) * share:
+		parts.append(_("USD {0} of {1}").format(f"{cost:,.2f}", f"{flt(s.monthly_cost_limit):,.2f}"))
+	return _("This month's AI use is near its limit: {0}.").format(_(" and ").join(parts)) if parts else None
+
+
+@frappe.whitelist()
+def status(society: str):
+	"""What the AI Settings form and the Ask page show: each feature's licence state and switch, this month's use and any warning."""
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	frappe.has_permission("Society", "read", society, throw=True)
+	s = settings_for(society)
+	ent = licensing.ai_entitlement()
+	calls, cost = month_usage(society)
+	return {"features": [{"feature": f, "module": MODULE[f], "state": ent[MODULE[f]]["state"], "to_date": ent[MODULE[f]]["to_date"],
+	                      "refusal": licence_refusal(f), "switched_on": bool(s and cint(s.get(field))), "on": is_on(society, f)}
+	                     for f, field in FEATURES.items()],
+	        "calls": calls, "cost_usd": round(cost, 2), "call_limit": cint(s.monthly_call_limit) if s else 0,
+	        "cost_limit": flt(s.monthly_cost_limit) if s else 0, "warning": usage_warning(society)}
 
 
 def month_usage(society):
 	start = getdate(nowdate()).replace(day=1)
 	row = frappe.db.sql("""select count(*), ifnull(sum(cost_usd), 0) from `tabAI Log` where society = %s and creation >= %s
-	                       and status != 'Limit reached'""", (society, start))[0]
+	                       and status not in ('Limit reached', 'Not licensed')""", (society, start))[0]
 	return cint(row[0]), flt(row[1])
 
 
@@ -66,15 +124,21 @@ def call(society, feature, system, messages, tools=None, max_tokens=4000, questi
 	"""One request to Claude for a society, within its settings and limit; returns the response. Logs every outcome."""
 	import anthropic  # noqa: PLC0415
 
+	refused = licence_refusal(feature)
+	if refused:  # the licence comes first: nothing is sent for a module the site hasn't got
+		log(society, feature, "Not licensed", question=question, error=refused)
+		raise AIError(refused)
 	s = settings_for(society)
 	if not (s and cint(s.get(FEATURES[feature]))):
 		raise AIError(_("{0} isn't switched on for this society (AI Settings).").format(_(feature)))
 	if not s.api_key:
 		raise AIError(_("Enter the society's Anthropic API key in AI Settings first."))
-	calls, _cost = month_usage(society)
-	if cint(s.monthly_call_limit) and calls >= cint(s.monthly_call_limit):
-		log(society, feature, "Limit reached", question=question)
-		raise AIError(_("This month's limit of {0} AI calls is used up.").format(cint(s.monthly_call_limit)))
+	stopped = limit_refusal(s, society)
+	if stopped:
+		log(society, feature, "Limit reached", question=question, error=stopped)
+		raise AIError(stopped)
+	if cint(s.max_tokens_per_call):
+		max_tokens = min(max_tokens, max(cint(s.max_tokens_per_call), 200))
 	kwargs = {"model": s.model or "claude-opus-5-5", "max_tokens": max_tokens, "system": system, "messages": messages,
 	          "output_config": {"effort": "low"}, "betas": [FALLBACK_BETA], "fallbacks": "default"}
 	if tools:
@@ -251,7 +315,7 @@ def ask(society: str, question: str):
 	log(society, "Ask", "Answered", question=question, answer=answer, model=response.model if response else None,
 	    reports_used="; ".join(f"{u['report']} {json.dumps({k: v for k, v in u['filters'].items() if k != 'society'})}" for u in used),
 	    **{k: round(v, 4) for k, v in totals.items()})
-	return {"answer": answer, "reports": used}
+	return {"answer": answer, "reports": used, "warning": usage_warning(society)}
 
 
 # ---------------------------------------------------------------- 3. theft suspicion, explained

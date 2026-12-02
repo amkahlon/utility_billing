@@ -25,7 +25,8 @@
 		<thead><tr><th>Description</th><th class="num">Accounts</th><th class="num">Rate ({{ inv.currency }})</th><th class="num">Amount ({{ inv.currency }})</th></tr></thead>
 		<tbody>
 			<tr><td>Active accounts in {{ month }}</td><td class="num">{{ "{:,}".format(inv.accounts) }}</td><td class="num">{{ money(inv.rate) }}</td><td class="num">{{ money(inv.amount) }}</td></tr>
-			{% if inv.minimum_applied %}<tr><td colspan="3">Monthly minimum applies</td><td class="num">{{ money(inv.net_amount) }}</td></tr>{% endif %}
+			{% if inv.minimum_applied %}<tr><td colspan="3">Monthly minimum applies</td><td class="num">{{ money(inv.net_amount - (inv.ai_amount or 0)) }}</td></tr>{% endif %}
+			{% for l in inv.ai_lines or [] %}<tr><td colspan="3">AI add-on: {{ l.module }}</td><td class="num">{{ money(l.monthly_fee) }}</td></tr>{% endfor %}
 			{% if inv.tax_amount %}<tr><td colspan="3">Tax {{ inv.tax_percent }}%</td><td class="num">{{ money(inv.tax_amount) }}</td></tr>{% endif %}
 			<tr class="total"><td colspan="3">Total due by {{ date(inv.due_date) }}</td><td class="num">{{ inv.currency }} {{ money(inv.total) }}</td></tr>
 		</tbody>
@@ -35,5 +36,6 @@
 		{% for l in usage.lines %}<tr><td>{{ l.society }}</td><td>{{ l.utility }}</td><td class="num">{{ "{:,}".format(l.accounts) }}</td></tr>{% endfor %}
 	</tbody></table>
 	{% endif %}
+	{% if usage and usage.ai_calls %}<p class="muted" style="margin-top:10px">AI use in {{ month }}: {{ "{:,}".format(usage.ai_calls) }} calls, about USD {{ money(usage.ai_cost_usd) }} paid by the societies to the AI provider with their own keys (not charged here).</p>{% endif %}
 	{% if seller.payment_instructions %}<p class="muted" style="margin-top:14px">{{ seller.payment_instructions | replace("\n", "<br>") }}</p>{% endif %}
 </div>

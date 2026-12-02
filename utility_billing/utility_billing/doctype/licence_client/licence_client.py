@@ -2,6 +2,9 @@
 
 from frappe.model.document import Document
 
+from utility_billing.utility_billing.doctype.licence_settings.licence_settings import check_ai_modules
+
 
 class LicenceClient(Document):
-	pass
+	def validate(self):
+		check_ai_modules(self)
