@@ -17,6 +17,7 @@
   "warn_at_percent",
   "daily_calls_per_user",
   "max_tokens_per_call",
+  "log_retention_months",
   "model_section",
   "model",
   "api_key",
@@ -136,6 +137,13 @@
    "fieldtype": "Int",
    "label": "Longest Answer (tokens)",
    "description": "Empty: 4,000."
+  },
+  {
+   "fieldname": "log_retention_months",
+   "fieldtype": "Int",
+   "label": "Keep the AI Log (months)",
+   "default": "24",
+   "description": "Older AI Log rows of this society are deleted each night. 0 keeps everything; never fewer than 3 months, because the licence invoice reads last month's use."
   },
   {
    "fieldname": "licence_html",
