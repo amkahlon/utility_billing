@@ -736,6 +736,12 @@ class IntegrationTestReadingIntelligence(IntegrationTestFieldAPI):
 		out, r = self.send(self.tou, 8, [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.5}], profile_id="GENERIC-3P-TOU")
 		self.assertEqual(out["status"], "Valid")  # the unsure-camera rule is switched off
 
+	def test_maximum_demand_is_never_judged_by_the_cameras_confidence(self):
+		v = [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.95},
+		     {"register_id": "MDI_KW", "value": 19.2, "source": "OCR", "confidence": 0.5}]  # the phone never rates a kW page highly
+		out, r = self.send(self.tou, 20, v, profile_id="GENERIC-3P-TOU")
+		self.assertEqual((out["status"], r.mdi_kw, r.checks), ("Valid", 19.2, None))
+
 	def test_peak_and_off_peak_that_dont_add_up(self):
 		v = lambda peak: [{"register_id": "KWH_TOTAL", "value": 12890, "source": "OCR", "confidence": 0.95, "consumption": 440},  # noqa: E731
 		                  {"register_id": "KWH_PEAK", "value": 3350, "source": "OCR", "consumption": peak},

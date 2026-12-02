@@ -201,7 +201,8 @@
    "fieldname": "min_confidence_percent",
    "fieldtype": "Int",
    "label": "Camera Must Be at Least This Sure (%)",
-   "default": "80"
+   "default": "80",
+   "description": "For the unit readings that feed the bill (not maximum demand). Keep it at 88 or lower: a reading the reader confirmed by hand on the phone arrives at just under 89."
   },
   {
    "fieldname": "flag_camera_overridden",

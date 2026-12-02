@@ -96,13 +96,19 @@ def _share(c):
 def _signal_notes(s, values, feeds, profile) -> list[str]:
 	"""What the registers themselves say (increment 80; AI-MTR-03): the camera unsure of a reading that was accepted, a reading the
 	camera was sure of that the reader changed, a reading typed with no camera reading, peak and off-peak that don't add up to the
-	total. Only the registers that feed the bill are judged for the first three."""
+	total. Only the unit registers that feed the bill (the total, and a net meter's export) are judged for the first three.
+
+	What the phone sends (app 0.3.0+, from the phone app's session, 2026-12-02): a typed value is Manual with no confidence, the
+	camera's own reading in ocr_value and its confidence in ocr_confidence; a camera value the reader confirmed on a guided capture
+	arrives as OCR just under the profile's high level (0.89 by default), so a level above 88 here would flag those too."""
 	notes = []
 	least = (s.min_confidence_percent or 80) / 100
 	labels = {r.register_id: r.label or r.register_id for r in profile.registers} if profile else {}
 	for v in values or []:
 		if v.register_id not in (feeds or {}) or v.get("value") in (None, ""):
 			continue
+		if feeds[v.register_id] == "mdi_kw":
+			continue  # by design the phone never gives a demand (kW) page a high confidence: the reader ticks that they checked it
 		name = labels.get(v.register_id) or v.register_id
 		conf = _camera_confidence(v)
 		if conf is None and v.source == "OCR" and v.get("confidence") is not None:
