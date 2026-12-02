@@ -18,6 +18,7 @@
   "question",
   "reports_used",
   "answer",
+  "figures_not_found",
   "error"
  ],
  "fields": [
@@ -102,6 +103,13 @@
    "fieldname": "answer",
    "fieldtype": "Text",
    "label": "Answer"
+  },
+  {
+   "fieldname": "figures_not_found",
+   "fieldtype": "Small Text",
+   "label": "Figures Not Found in the Report Rows",
+   "read_only": 1,
+   "description": "Numbers in the answer that aren't in the rows the reports returned as such: totals, rounded or worked-out figures, or mistakes."
   },
   {
    "fieldname": "error",

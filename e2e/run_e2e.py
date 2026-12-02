@@ -2379,6 +2379,19 @@ def t_ra_steps_views_and_exclusion(d: Desk):
 		d.save_doc(dict(d.get("Society", soc), ra_checks=[]))
 
 
+@case("QA-110", "Increment 84 (AI spec 3.3, 8): suggested questions by role; the AI Log's retention months; nothing sent without the add-on")
+def t_ask_polish(d: Desk):
+	ai, soc = "utility_billing.utility_billing.ai", S["society"]
+	manager = USERS["bm"].call(f"{ai}.suggestions", society=soc)
+	cashier = USERS["cashier"].call(f"{ai}.suggestions", society=soc)
+	eq((0 < len(manager) <= 6, "Who are the ten biggest defaulters today?" in manager), (True, True), "a manager is offered questions")
+	eq(("Who are the ten biggest defaulters today?" in cashier, len(cashier) < len(manager)), (False, True), "a cashier only those a cashier's reports answer")
+	saved = d.save_doc({"doctype": "AI Settings", "society": soc, "enable_ask": 1, "log_retention_months": 12})
+	eq(int(saved["log_retention_months"]), 12, "the society's months of AI Log kept")
+	expect_error(lambda: USERS["bm"].call(f"{ai}.ask", society=soc, question="Who are the ten biggest defaulters today?"))  # no add-on: nothing is sent
+	d.call("frappe.client.delete", doctype="AI Settings", name=saved["name"])
+
+
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
 def t_rights_and_users(d: Desk):
 	rights, users = "utility_billing.utility_billing.rights", "utility_billing.utility_billing.users"

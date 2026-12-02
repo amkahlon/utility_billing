@@ -16,6 +16,7 @@ frappe.pages["ub-ask"].on_page_load = function (wrapper) {
 			<section class="ub-card"><div class="ub-ask-box">
 				<input class="form-control ub-q" placeholder="${__("For example: which blocks collected least last month?")}">
 				<button class="ub-btn ub-btn-primary ub-go">${__("Ask")}</button></div>
+				<div class="ub-suggest" style="margin-top:10px;display:flex;flex-wrap:wrap;gap:6px"></div>
 				<div class="ub-out" style="margin-top:14px"></div></section>
 			<section class="ub-card"><div class="ub-cardhead"><h2>${__("Explain an unusual consumption score")}</h2></div>
 				<div class="ub-ask-box"><input class="form-control ub-acc" placeholder="${__("Account number")}">
@@ -46,12 +47,29 @@ frappe.pages["ub-ask"].on_page_load = function (wrapper) {
 							return `<a href="/app/query-report/${encodeURIComponent(u.report)}">${e(u.report)}</a>${f ? " (" + e(f) + ")" : ""}`;
 						}).join("; ")}</div>`
 						: "";
-					out.html(`<div class="ub-answer">${e(r.answer)}</div>${used}`);
+					const defs = r.reports.flatMap((u) => u.definitions || []);
+					const extra = (r.as_of ? `<div class="ub-kpi-note" style="margin-top:4px">${__("Data as of {0}", [e(r.as_of)])}</div>` : "")
+						+ (defs.length ? `<div class="ub-kpi-note" style="margin-top:6px"><b>${__("What the figures mean")}</b>: ${defs.map((d) => `${e(d.name)}: ${e(d.definition)}`).join(" · ")}</div>` : "")
+						+ ((r.figures_not_found || []).length ? `<div class="alert alert-warning ub-unfound" style="margin-top:10px">${__("These figures aren't in the report rows as such, so they may be totals, rounded or worked out: {0}. Check them in the report.", [e(r.figures_not_found.join(", "))])}</div>` : "");
+					out.html(`<div class="ub-answer">${e(r.answer)}</div>${used}${extra}`);
 					if (r.warning) note(r.warning, "warning");
 				})
 				.catch(() => out.html(""));
 		};
 		$root.on("click", ".ub-go", ask);
+		// suggested questions for the user's roles (increment 84): a click puts one in the box and asks it
+		const suggest = () => {
+			if (!society) return;
+			frappe.xcall("utility_billing.utility_billing.ai.suggestions", { society }).then((qs) => {
+				$root.find(".ub-suggest").html((qs || []).map((q) => `<button class="ub-btn ub-sq" style="font-size:12px;padding:4px 10px">${e(q)}</button>`).join(""));
+			});
+		};
+		suggest();
+		$root.on("change", ".ub-soc", () => suggest());
+		$root.on("click", ".ub-sq", (ev) => {
+			$root.find(".ub-q").val($(ev.currentTarget).text());
+			ask();
+		});
 		// a block body: an arrow returning false (any key but Enter) makes jQuery cancel the key, so nothing could be typed
 		$root.on("keydown", ".ub-q", (ev) => {
 			if (ev.key === "Enter") ask();

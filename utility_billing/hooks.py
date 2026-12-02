@@ -169,6 +169,8 @@ scheduler_events = {
 		"utility_billing.utility_billing.doctype.service_agreement.service_agreement.daily",
 		# SoftVerx licence: a society site reports last month's usage; the control site invoices and marks overdue (increment 24)
 		"utility_billing.utility_billing.licensing.daily",
+		# AI Log rows older than each society's retention months are deleted (increment 84)
+		"utility_billing.utility_billing.ai.daily",
 	],
 }
 
