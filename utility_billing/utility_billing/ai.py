@@ -330,6 +330,9 @@ def explain_account(society: str, connection: str):
 	from utility_billing.utility_billing import anomaly  # noqa: PLC0415
 
 	anomaly.require_viewer()
+	refused = licence_refusal("Anomaly")  # said before the account is looked at, also when nothing about it stands out (QA-106)
+	if refused:
+		frappe.throw(refused)
 	if frappe.db.get_value("Connection", connection, "society") != society:
 		frappe.throw(_("Account {0} isn't an account of {1}.").format(connection, society))
 	row = anomaly.score_account(connection)

@@ -148,7 +148,7 @@ class IntegrationTestAI(BillingCase):
 		fake = FakeClient(text("Units fell sharply; check the meter seal."))
 		row = {"connection": self.conn, "category": self.cat, "score": 55, "reasons": ["No units for the last 3 months while active"], "history": "300, 0, 0, 0"}
 		with patch.object(ai, "client_for", return_value=fake), patch.object(anomaly, "score_account", return_value=row):
-			r = ai.explain_account(SOC, self.conn)
+			r = ai.explain_account(SOC, self.conn.name if hasattr(self.conn, 'name') else self.conn)
 		self.assertEqual(r["explanation"], "Units fell sharply; check the meter seal.")
 		self.assertIn("not proof", fake.sent[0]["system"])
 		self.assertIn("No units for the last 3 months", fake.sent[0]["messages"][0]["content"])
@@ -198,6 +198,9 @@ class IntegrationTestAILicence(IntegrationTestAI):
 		self.assertEqual(self.states(), {"Ask": ("Trial", True), "Insights": ("Expired", False), "Anomaly": ("Suspended", False)})
 		self.assertIn("ended on", ai.licence_refusal("Insights"))
 		self.assertIn("suspended", ai.licence_refusal("Anomaly"))
+		with self.assertRaises(frappe.ValidationError) as e:  # also for an account where nothing stands out (found by QA-106)
+			ai.explain_account(SOC, self.conn.name if hasattr(self.conn, 'name') else self.conn)
+		self.assertIn("suspended", str(e.exception))
 		with patch.object(ai, "client_for", return_value=FakeClient(text("Nothing is owed."))):
 			self.assertEqual(ai.ask(SOC, "What is owed in total?")["answer"], "Nothing is owed.")
 		# the same module listed twice: the row in force wins over the one that ended
