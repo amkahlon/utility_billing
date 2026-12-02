@@ -1,5 +1,5 @@
 // Ask Your Data (AI analytics 2, increment 24): a question in plain language, answered from the society's own reports.
-// Also explains a theft-suspicion score (AI analytics 3). Everything is logged in AI Log; nothing runs unless AI Settings allow it.
+// Also explains an unusual consumption score (AI analytics 3). Everything is logged in AI Log; nothing runs unless AI Settings allow it.
 frappe.pages["ub-ask"].on_page_load = function (wrapper) {
 	const page = frappe.ui.make_app_page({ parent: wrapper, title: __("Ask Your Data"), single_column: true });
 	$(wrapper).addClass("ub-page");
@@ -17,10 +17,10 @@ frappe.pages["ub-ask"].on_page_load = function (wrapper) {
 				<input class="form-control ub-q" placeholder="${__("For example: which blocks collected least last month?")}">
 				<button class="ub-btn ub-btn-primary ub-go">${__("Ask")}</button></div>
 				<div class="ub-out" style="margin-top:14px"></div></section>
-			<section class="ub-card"><div class="ub-cardhead"><h2>${__("Explain a theft-suspicion score")}</h2></div>
+			<section class="ub-card"><div class="ub-cardhead"><h2>${__("Explain an unusual consumption score")}</h2></div>
 				<div class="ub-ask-box"><input class="form-control ub-acc" placeholder="${__("Account number")}">
 				<button class="ub-btn ub-explain">${__("Explain")}</button></div><div class="ub-exp" style="margin-top:12px"></div>
-				<div class="ub-kpi-note">${__("Scores are in the Theft Suspicion report. A score is a reason to inspect, not proof.")}</div></section>`);
+				<div class="ub-kpi-note">${__("Scores are in the Unusual Consumption Scores report. A score is a reason to inspect, not proof.")}</div></section>`);
 		// the licence and the limits (increment 78): said before a question is typed, not only as an error after it
 		const note = (text, kind) => $root.find(".ub-ai-note").html(text ? `<div class="alert alert-${kind}" style="margin-bottom:12px">${e(text)}</div>` : "");
 		const check = () => {

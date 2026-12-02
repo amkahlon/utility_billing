@@ -1,5 +1,5 @@
 # Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
-"""Consumption anomaly and theft suspicion (AI analytics 3; increment 24). A score per account from rules, no model: what stands out in
+"""Unusual consumption scores (AI analytics 3; increment 24). A score per account from rules, no model: what stands out in
 its own readings and against similar properties. The score is a reason to inspect, never proof: nobody is accused by it, and the
 written explanation (ai.explain_account) only words the reasons found here.
 
@@ -28,7 +28,7 @@ MIGRATED = "Migrated"  # a month billed by the previous system
 
 def require_viewer():
 	if not rights.can("anomaly.view"):
-		raise frappe.PermissionError(_("You don't have permission to see theft suspicion scores."))
+		raise frappe.PermissionError(_("You don't have permission to see unusual consumption scores."))
 
 
 def histories(society, month, connections=None):

@@ -29,7 +29,7 @@ ACTIONS = {
 	                 [*EXEC, "Billing Officer", "Society Admin", "Accounts Officer"]),
 	"network.view": ("Dashboards", "See network losses", "Feeder and transformer losses and the loss alerts.",
 	                 ["Society Admin", "Billing Manager", "General Manager", "Billing Officer", "Management", "Billing Auditor", "Accounts Officer"]),
-	"anomaly.view": ("Dashboards", "See theft suspicion scores", "Accounts scored for unusual use, with the reasons.",
+	"anomaly.view": ("Dashboards", "See unusual consumption scores", "Accounts scored for unusual use, with the reasons.",
 	                 [*RECOVERY, "Billing Officer", "Billing Manager"]),
 	# consumers
 	"consumer360.view": ("Consumers", "Open Consumer 360", "Search consumers and see everything about an account on one page.",

@@ -47,3 +47,20 @@ class UnitTestRevenueAssuranceRules(UnitTestCase):
 		self.assertTrue(ra.is_residential("Electricity-Domestic A"))
 		self.assertFalse(ra.is_residential("Electricity-Commercial"))
 		self.assertEqual((ra.size_band(10), ra.size_band(11), ra.size_band(0), ra.size_band(10, "1 Kanal")), ("~10", "~10", "?", "1 Kanal"))
+
+
+class UnitTestRevenueAssuranceCompleteness(UnitTestCase):
+	"""Increment 83: a bill worked out again (RA-12) and a subject found in several months (RA-13)."""
+
+	def test_bill_differences_names_the_parts_that_differ(self):
+		posted = {"Energy Charges": 21000, "Service Charges": 1700, "GST": 3570}
+		again = {"Energy Charges": 21000.4, "Service Charges": 2000, "GST": 3621, "Meter Rent": 50}
+		self.assertEqual(ra.bill_differences(posted, again, 1), [("Service Charges", 1700, 2000), ("GST", 3570, 3621), ("Meter Rent", 0, 50)])
+		self.assertEqual(ra.bill_differences(posted, dict(posted), 1), [])
+		self.assertEqual(ra.bill_differences({"Old Charge": 100}, {}, 1), [("Old Charge", 100, 0)])
+
+	def test_repeated_needs_this_month_and_enough_different_months(self):
+		self.assertTrue(ra.repeated(["2026-08-01", "2026-09-01", "2026-10-01"], "2026-10-01", 3))
+		self.assertFalse(ra.repeated(["2026-09-01", "2026-10-01", "2026-10-01"], "2026-10-01", 3))  # two months, one of them twice
+		self.assertFalse(ra.repeated(["2026-07-01", "2026-08-01", "2026-09-01"], "2026-10-01", 3))  # not found this month
+		self.assertFalse(ra.repeated(["2026-10-01"], "2026-10-01", 1))  # one month is never a repeat

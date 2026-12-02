@@ -23,7 +23,7 @@ frappe.query_reports["Revenue Assurance Findings"] = {
   "fieldname": "view",
   "label": "Show",
   "fieldtype": "Select",
-  "options": "By Check\nBy Officer\nOpen Findings",
+  "options": "By Check\nBy Officer\nBy Age\nBy Month\nOpen Findings",
   "default": "By Check"
  }
 ],

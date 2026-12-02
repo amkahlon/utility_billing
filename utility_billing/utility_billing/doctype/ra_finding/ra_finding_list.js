@@ -2,7 +2,7 @@
 // RA Finding list: run the revenue assurance checks for a society and month (FS-RA); they also run by themselves on the 1st.
 frappe.listview_settings["RA Finding"] = {
 	get_indicator(doc) {
-		const colour = { Open: "red", Assigned: "orange", Investigating: "blue", Closed: "green" }[doc.status] || "gray";
+		const colour = { Open: "red", Acknowledged: "yellow", Assigned: "orange", Investigating: "blue", Escalated: "purple", Closed: "green" }[doc.status] || "gray";
 		return [__(doc.status), colour, "status,=," + doc.status];
 	},
 	onload(listview) {

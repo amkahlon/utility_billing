@@ -2205,8 +2205,8 @@ def t_licence_and_ai(d: Desk):
 	got = USERS["bm"].call(f"{ai}.insights", society=S["society"])
 	eq((got["ai"], got["summary"], bool(got["facts"])), (False, None, True), "insights are the rule facts only")
 	expect_error(lambda: USERS["bm"].call(f"{ai}.ask", society=S["society"], question="Who owes us the most?"))
-	run_report(USERS["rec"], "Theft Suspicion", min_score="0")
-	expect_error(lambda: run_report(USERS["cashier"], "Theft Suspicion"))
+	run_report(USERS["rec"], "Unusual Consumption Scores", min_score="0")
+	expect_error(lambda: run_report(USERS["cashier"], "Unusual Consumption Scores"))
 
 
 # ---------------------------------------------------------------- increment 78
@@ -2344,6 +2344,39 @@ def t_check_modes_and_accuracy(d: Desk):
 		expect_error(lambda: run_report(USERS["cashier"], "Check Accuracy"))
 	finally:
 		d.save_doc(dict(d.get("Society", S["society"]), ra_checks=[]))
+
+
+@case("QA-109", "Increment 83 (AI-RA-06, 07, 09, 10): a finding acknowledged and escalated; findings by age and by month; a flag that leaves an account out")
+def t_ra_steps_views_and_exclusion(d: Desk):
+	soc, rec, bm = S["society"], USERS["rec"], USERS["bm"]
+	made = d.save_doc({"doctype": "RA Finding", "society": soc, "check_type": "RA-13 Found in several months", "subject_type": "Society", "subject": soc,
+	                   "finding_key": f"QA{RUN}-83", "score": 70, "details": "Made by the end-to-end run", "billing_month": "2026-11-01"})
+	eq(made["status"], "Open", "a new finding is open")
+	f = rec.save_doc(dict(rec.get("RA Finding", made["name"]), status="Acknowledged"))
+	eq((f["status"], f["acknowledged_by"]), ("Acknowledged", EMAIL["rec"]), "acknowledged by the recovery officer")
+	expect_error(lambda: rec.save_doc(dict(rec.get("RA Finding", made["name"]), status="Escalated")), "escalated to")
+	f = rec.save_doc(dict(rec.get("RA Finding", made["name"]), status="Escalated", escalated_to=EMAIL["bm"], escalation_reason="Beyond the recovery office"))
+	eq((f["status"], f["escalated_by"]), ("Escalated", EMAIL["rec"]), "escalated to the billing manager")
+	expect_error(lambda: rec.save_doc(dict(rec.get("RA Finding", made["name"]), status="Investigating")), "escalated")
+	age = run_report(bm, "Revenue Assurance Findings", society=soc, view="By Age")
+	eq({"band", "findings", "not_acknowledged", "in_hand", "escalated", "at_risk"} <= {c["fieldname"] for c in age["columns"]}, True, "by age: the columns")
+	total = next(r for r in rows_of(age) if r.get("band") == "Total")
+	eq(int(total["escalated"]) >= 1, True, "by age: the escalated finding is counted")
+	closed = bm.save_doc(dict(bm.get("RA Finding", made["name"]), status="Closed", result="No issue"))
+	eq((closed["status"], closed["closed_by"]), ("Closed", EMAIL["bm"]), "decided by the person it was escalated to")
+	month = run_report(bm, "Revenue Assurance Findings", society=soc, view="By Month", from_month="2026-01-01")
+	row = next((r for r in rows_of(month) if r.get("month") == "Nov 2026"), None)
+	eq(bool(row) and int(row["false_alarm"]) >= 1, True, "by month: November has its false alarm")
+	# the checks' new names are offered to the society, and a flag type can leave an account out of them
+	flag = d.get("Connection Flag Type", "VACANT")
+	eq(int(flag["no_revenue_assurance"]), 1, "the Vacant flag leaves an account out of the checks")
+	saved = d.save_doc(dict(d.get("Society", soc), ra_checks=[{"check_type": "RA-12 Bill differs when recalculated", "mode": "Trial"}]))
+	try:
+		eq(saved["ra_checks"][0]["check_type"], "RA-12 Bill differs when recalculated", "the recalculation check can be put on trial")
+		out = bm.call("utility_billing.utility_billing.revenue_assurance.run_now", society=soc)
+		eq("excluded" in out, True, "the run says how many accounts a flag left out")
+	finally:
+		d.save_doc(dict(d.get("Society", soc), ra_checks=[]))
 
 
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")

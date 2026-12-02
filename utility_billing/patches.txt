@@ -33,3 +33,4 @@ utility_billing.patches.v0_1.universal_profile_mdi_and_net_tou
 utility_billing.patches.v0_1.universal_profile_units_are_not_identifiers
 utility_billing.patches.v0_1.ai_modules_in_use_stay_licensed
 utility_billing.patches.v0_1.ai_add_on_one_bundle
+utility_billing.patches.v0_1.unusual_consumption_scores_report

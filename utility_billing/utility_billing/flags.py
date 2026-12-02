@@ -6,6 +6,7 @@ import frappe
 from frappe.utils import getdate
 
 HOLD_BILLING, NO_SURCHARGE, HOLD_RECOVERY = "hold_billing", "no_surcharge", "hold_recovery"
+NO_RA = "no_revenue_assurance"  # left out of the revenue assurance checks (increment 83)
 
 DEFAULTS = (
 	("STAFF", "Staff", "A member of staff of the society or the client. Recorded for reports; billed as usual.", 0, 0, 0),
@@ -13,14 +14,16 @@ DEFAULTS = (
 	("DISPUTE", "Under dispute", "The consumer disputes the account; kept out of recovery while it is decided.", 0, 0, 1),
 	("COURT", "Court case", "A court case is open; no surcharge and kept out of recovery.", 0, 1, 1),
 	("BILL-HOLD", "Bill on hold", "The bill is held back from bill runs until the flag is removed.", 1, 0, 0),
+	("VACANT", "Vacant or locked", "Known to be vacant or locked, with little or no use. Billed as usual; left out of the revenue "
+	 "assurance checks.", 0, 0, 0, 1),
 )
 
 
 def create_default_flags():
-	for code, name, text, hold_bill, no_sur, hold_rec in DEFAULTS:
+	for code, name, text, hold_bill, no_sur, hold_rec, *more in DEFAULTS:
 		if not frappe.db.exists("Connection Flag Type", code):
 			frappe.get_doc({"doctype": "Connection Flag Type", "flag_code": code, "flag_name": name, "description": text, "hold_billing": hold_bill,
-			                "no_surcharge": no_sur, "hold_recovery": hold_rec}).insert(ignore_permissions=True)
+			                "no_surcharge": no_sur, "hold_recovery": hold_rec, NO_RA: more[0] if more else 0}).insert(ignore_permissions=True)
 
 
 def active(connection, start, end=None) -> list[dict]:
