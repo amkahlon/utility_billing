@@ -753,7 +753,7 @@ def reader_quality(f):
 	least = (field_v1.settings().min_confidence_percent or 80) / 100
 	rows = sql("""select s.reader, count(*) readings,
 			sum(ifnull(s.exception_code, '') != '') not_read,
-			sum(ifnull(r.checks, '') != '') flagged,
+			sum(ifnull(r.checks, '') != '' or ifnull(r.flagged_for, '') != '') flagged,
 			sum(ifnull(r.correction_reason, '') != '') corrected,
 			sum(s.distance_m - ifnull(s.gps_accuracy_m, 0) > %(limit)s) far,
 			sum(s.serial_check = 'Mismatch confirmed by reader') mismatch,

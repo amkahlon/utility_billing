@@ -412,7 +412,7 @@ def _forecast(s, month):
         ref_doctype="RA Finding")
 def revenue_assurance(f):
 	s = society_of(f)
-	cond, values = ["society = %(s)s"], {"s": s}
+	cond, values = ["society = %(s)s", "ifnull(trial, 0) = 0"], {"s": s}  # findings of a check on trial are in Check Accuracy only
 	if f.get("from_month"):
 		cond.append("(billing_month is null or billing_month >= %(fm)s)")
 		values["fm"] = month_start(f.from_month)
@@ -446,6 +446,89 @@ def revenue_assurance(f):
 	                    col("Open", "open", "Int", 70), col("Closed", "closed", "Int", 70), col("No Issue", "no_issue", "Int", 80),
 	                    col("Confirmed %", "hit_rate", "Percent", 100), col("At Risk (open)", "at_risk", "Currency", 120),
 	                    col("Recovered", "recovered", "Currency", 120)], "data": data, "summary": summary}
+
+
+# ---------------------------------------------------------------- increment 82: how often each check was right (AI spec 9.2, 10.2)
+RIGHT_OUTCOMES = ("Confirmed issue", "Data error", "Meter replaced or reset")  # the flag pointed at something real
+FALSE_ALARM = "Valid unusual use"
+
+
+def accuracy(right, false_alarm):
+	"""Right as a share of the decided findings that say either way, or None with none."""
+	return round(100.0 * right / (right + false_alarm), 1) if (right + false_alarm) else None
+
+
+def reading_check_accuracy(society, from_month=None, to_month=None) -> list[dict]:
+	"""Per kind of reading check: how many readings it sent to review and what the reviewers found. A reading flagged for several
+	things counts under each. `flagged_for` keeps the checks after a correction cleared them."""
+	from utility_billing.utility_billing import reading_review, readings  # noqa: PLC0415
+
+	cond, values = ["society = %(s)s", "(ifnull(flagged_for, '') != '' or (status in ('Flagged', 'Approved') and ifnull(checks, '') != ''))"], {"s": society}
+	if from_month:
+		cond.append("billing_month >= %(fm)s")
+		values["fm"] = month_start(from_month)
+	if to_month:
+		cond.append("billing_month <= %(tm)s")
+		values["tm"] = month_start(to_month)
+	out = OrderedDict()
+	for r in sql(f"""select status, review_outcome, ifnull(nullif(flagged_for, ''), checks) flagged from `tabMeter Reading`
+	                 where {" and ".join(cond)}""", values):
+		for kind in {readings._kind(x) for x in (r.flagged or "").split("\n") if x.strip()}:
+			row = out.setdefault(kind, {"source": _("Reading check"), "item": reading_review.short_flag(kind) or kind, "mode": "On", "raised": 0, "waiting": 0,
+			                            "right": 0, "false_alarm": 0, "other": 0, "not_recorded": 0, "recovered": None})
+			row["raised"] += 1
+			if r.status in ("Flagged", "Re-read Requested"):
+				row["waiting"] += 1
+			elif r.review_outcome in RIGHT_OUTCOMES:
+				row["right"] += 1
+			elif r.review_outcome == FALSE_ALARM:
+				row["false_alarm"] += 1
+			elif r.review_outcome:
+				row["other"] += 1
+			else:
+				row["not_recorded"] += 1
+	return sorted(out.values(), key=lambda x: (-x["raised"], x["item"]))
+
+
+@report("check_accuracy", "Check Accuracy", EXEC + ["Recovery Officer"],
+        [PERIOD[0], dict(fieldname="from_month", label="From Month", fieldtype="Date"), dict(fieldname="to_month", label="To Month", fieldtype="Date")],
+        "How often each check was right: for every revenue assurance check (also those on trial) and every kind of reading check, what it "
+        "raised and what the people who looked found. Right % counts only the cases decided either way.", ref_doctype="RA Finding")
+def check_accuracy(f):
+	s = society_of(f)
+	cond, values = ["society = %(s)s"], {"s": s}
+	if f.get("from_month"):
+		cond.append("(billing_month is null or billing_month >= %(fm)s)")
+		values["fm"] = month_start(f.from_month)
+	if f.get("to_month"):
+		cond.append("(billing_month is null or billing_month <= %(tm)s)")
+		values["tm"] = month_start(f.to_month)
+	data = sql(f"""select check_type item, ifnull(trial, 0) trial, count(*) raised, sum(status != 'Closed') waiting,
+	                      sum(status = 'Closed' and result not in ('No issue', 'Other') and ifnull(result, '') != '') right_n,
+	                      sum(status = 'Closed' and result = 'No issue') false_alarm, sum(status = 'Closed' and result = 'Other') other,
+	                      sum(amount_recovered) recovered
+	               from `tabRA Finding` where {" and ".join(cond)} group by check_type, ifnull(trial, 0) order by check_type, ifnull(trial, 0)""", values)
+	for d in data:
+		d.update({"source": _("Revenue assurance"), "mode": _("Trial") if cint(d.pop("trial")) else _("On"), "right": cint(d.pop("right_n")),
+		          "not_recorded": 0})
+		for k in ("raised", "waiting", "false_alarm", "other"):
+			d[k] = cint(d[k])
+	data += reading_check_accuracy(s, f.get("from_month"), f.get("to_month"))
+	for d in data:
+		d["right_pct"] = accuracy(d["right"], d["false_alarm"])
+	decided = sum(d["right"] + d["false_alarm"] for d in data)
+	return {"columns": [col("From", "source", width=140), col("Check", "item", width=260), col("Mode", "mode", width=70),
+	                    col("Raised", "raised", "Int", 80), col("Waiting", "waiting", "Int", 80), col("Right", "right", "Int", 70),
+	                    col("False Alarm", "false_alarm", "Int", 100), col("Other", "other", "Int", 70),
+	                    col("No Outcome Recorded", "not_recorded", "Int", 150), col("Right %", "right_pct", "Percent", 90),
+	                    col("Recovered", "recovered", "Currency", 120)],
+	        "data": data,
+	        "message": _("Right: a finding closed with a result other than No issue, or a reading reviewed as a confirmed issue, a data error or a "
+	                     "replaced meter. False alarm: No issue, or valid unusual use. Right % leaves out what is waiting or has no outcome."),
+	        "summary": [{"value": sum(d["raised"] for d in data), "label": _("Raised"), "datatype": "Int"},
+	                    {"value": sum(d["waiting"] for d in data), "label": _("Waiting"), "datatype": "Int", "indicator": "Orange"},
+	                    {"value": accuracy(sum(d["right"] for d in data), sum(d["false_alarm"] for d in data)) if decided else 0,
+	                     "label": _("Right % of those decided"), "datatype": "Percent", "indicator": "Green"}] if data else []}
 
 
 # ---------------------------------------------------------------- increment 22: defective meters (FS-WF-08), former occupants (SC-13)

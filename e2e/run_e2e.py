@@ -2323,6 +2323,29 @@ def t_ai_key_choice(d: Desk):
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), mode="A society's site", ai_modules=before.get("ai_modules") or []))
 
 
+
+@case("QA-108", "Increment 82 (AI spec 9.2): a revenue assurance check on Trial or Off per society; the Check Accuracy report")
+def t_check_modes_and_accuracy(d: Desk):
+	ra = "utility_billing.utility_billing.revenue_assurance"
+	soc = d.get("Society", S["society"])
+	drop = "RA-01 Consumption drop"
+	try:
+		expect_error(lambda: d.save_doc(dict(soc, ra_checks=[{"check_type": drop, "mode": "Trial"}, {"check_type": drop, "mode": "Off"}])), "listed twice")
+		saved = d.save_doc(dict(d.get("Society", S["society"]), ra_checks=[{"check_type": drop, "mode": "Trial", "note": "New for this society"},
+		                                                                   {"check_type": "RA-04 Tariff or load mismatch", "mode": "Off"}]))
+		eq([(r["check_type"], r["mode"]) for r in saved["ra_checks"]], [(drop, "Trial"), ("RA-04 Tariff or load mismatch", "Off")], "the society's modes")
+		out = USERS["bm"].call(f"{ra}.run_now", society=S["society"])
+		eq(("trial" in out, "RA-04 Tariff or load mismatch" in out["by_check"]), (True, False), "the run reports its trial findings; the Off check didn't run")
+		res = run_report(USERS["bm"], "Check Accuracy")
+		eq({"source", "item", "mode", "raised", "right_pct"} <= {c["fieldname"] for c in res["columns"]}, True, "the report's columns")
+		for r in rows_of(run_report(USERS["bm"], "Revenue Assurance Findings", view="Open Findings")):
+			if r.get("check_type") == drop:
+				raise AssertionError("a finding of a check on trial is on the work list")
+		expect_error(lambda: run_report(USERS["cashier"], "Check Accuracy"))
+	finally:
+		d.save_doc(dict(d.get("Society", S["society"]), ra_checks=[]))
+
+
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
 def t_rights_and_users(d: Desk):
 	rights, users = "utility_billing.utility_billing.rights", "utility_billing.utility_billing.users"

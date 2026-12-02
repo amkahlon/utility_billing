@@ -10,6 +10,8 @@
   "billing_month",
   "cb1",
   "status",
+  "trial",
+  "rules_version",
   "score",
   "amount_at_risk",
   "subject_section",
@@ -207,11 +209,26 @@
    "fieldtype": "Datetime",
    "label": "Closed On",
    "read_only": 1
+  },
+  {
+   "fieldname": "trial",
+   "fieldtype": "Check",
+   "label": "On Trial",
+   "read_only": 1,
+   "in_standard_filter": 1,
+   "in_list_view": 1,
+   "description": "Raised by a check on trial: recorded and measured, kept off the work list and the dashboard."
+  },
+  {
+   "fieldname": "rules_version",
+   "fieldtype": "Data",
+   "label": "Rules Version",
+   "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-18 16:00:00.000000",
+ "modified": "2026-12-03 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "RA Finding",

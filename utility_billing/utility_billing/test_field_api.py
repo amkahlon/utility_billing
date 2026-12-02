@@ -793,6 +793,15 @@ class IntegrationTestReadingIntelligence(IntegrationTestFieldAPI):
 		self.assertEqual((r.review_outcome, r2.review_outcome, r2.status), ("Data error", "Valid unusual use", "Approved"))
 		# next month's queue tells the reviewer this account was corrected before
 		self.assertEqual(reading_review.earlier_corrections([self.plain], frappe.utils.add_months(MONTH, 1)), {self.plain: 1})
+		# what each was flagged for stays after the correction cleared the checks, so the checks' accuracy can be counted (increment 82)
+		self.assertEqual((r.checks, r.status), (None, "Valid"))
+		self.assertIn("the reader typed 3905", r.flagged_for)
+		from utility_billing.utility_billing import mis_more  # noqa: PLC0415
+
+		acc = {x["item"]: x for x in mis_more.reading_check_accuracy(SOC)}
+		self.assertEqual({k: (v["raised"], v["right"], v["false_alarm"], v["waiting"]) for k, v in acc.items()},
+		                 {"Camera reading changed": (1, 1, 0, 0), "Camera unsure": (1, 0, 1, 0)})
+		self.assertEqual(mis_more.reading_check_accuracy(SOC, from_month=frappe.utils.add_months(MONTH, 1)), [])
 		# the reader's figures (part of the AI Add-on)
 		_c, data, msg, *_x = mis.run("reader_quality", {"society": SOC, "reading_cycle": self.cycle})
 		self.assertEqual(data, [])
