@@ -2392,6 +2392,30 @@ def t_ask_polish(d: Desk):
 	d.call("frappe.client.delete", doctype="AI Settings", name=saved["name"])
 
 
+@case("QA-111", "Increment 85 (FS-ACC-01): a user limited to some blocks sees only them in reports; a report that can't be limited is closed")
+def t_report_block_limits(d: Desk):
+	user, soc, rec = EMAIL["rec"], S["society"], USERS["rec"]
+	name = d.call("frappe.client.get_value", doctype="User Access", filters=json.dumps({"user": user}), fieldname="name")
+	before = d.get("User Access", name["name"]) if name else None
+	open_rows = [r for r in rows_of(run_report(rec, "Defaulters")) if r.get("connection") not in (None, "Total")]
+	try:
+		d.save_doc(dict(before or {"doctype": "User Access", "user": user, "societies": [{"society": soc}]},
+		                blocks=[{"society": soc, "block": f"NOBLOCK{RUN}"}]))
+		res = run_report(rec, "Defaulters")
+		eq((rows_of(res), "Limited to your blocks" in (res.get("message") or "")), ([], True), "no account of another block is listed")
+		eq(rows_of(run_report(rec, "Defaulters", block="A")), [], "asking for another block doesn't open it")
+		expect_error(lambda: run_report(rec, "Recovery against Target"), "limited to your blocks")
+	finally:
+		if before:
+			d.save_doc(dict(d.get("User Access", before["name"]), blocks=[]))
+		else:
+			made = d.call("frappe.client.get_value", doctype="User Access", filters=json.dumps({"user": user}), fieldname="name")
+			if made:
+				d.call("frappe.client.delete", doctype="User Access", name=made["name"])
+	again = [r for r in rows_of(run_report(rec, "Defaulters")) if r.get("connection") not in (None, "Total")]
+	eq(len(again), len(open_rows), "without blocks the user sees every block again")
+
+
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
 def t_rights_and_users(d: Desk):
 	rights, users = "utility_billing.utility_billing.rights", "utility_billing.utility_billing.users"

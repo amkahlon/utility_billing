@@ -64,7 +64,7 @@
    "fieldtype": "Table",
    "label": "Blocks",
    "options": "Access Block",
-   "description": "A meter reader's or recovery officer's blocks: their lists (reading routes, defaulters) are limited to them."
+   "description": "The blocks the user is limited to in a society: the recovery lists, the reports and Ask show only those blocks' accounts, and reports that can't be limited to a block are closed to the user. Empty: every block."
   }
  ],
  "index_web_pages_for_search": 1,

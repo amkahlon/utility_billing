@@ -433,6 +433,7 @@ class IntegrationTestAskPolish(BillingCase):
 		read = json.loads(fake.sent[1]["messages"][-1]["content"][0]["content"])
 		self.assertEqual((read["filters"]["block"], read["row_count"]), ("Q", 0))  # block N, where the debtor lives, was not read
 		self.assertIn("limited to these blocks", fake.sent[0]["tools"][0]["description"])
+		self.assertIn("Disconnection List", allowed)  # increment 85: every report that can be limited, not only those with a Block filter
 		self.assertNotIn("Collections", fake.sent[0]["tools"][0]["input_schema"]["properties"]["report"]["enum"])
 
 	def test_old_log_rows_go_after_the_societys_months(self):

@@ -43,12 +43,84 @@ def report(key, name, roles, filters=(), description="", ref_doctype="Utility Bi
 	return wrap
 
 
+# Increment 85 (FS-ACC-01; user, 2026-12-02): the reports a user limited to some blocks may run. Each has rows that carry an account
+# (`connection`) or a `block`, so run() can keep the rows of the user's blocks and work the total out again. Every other report is
+# refused to such a user: its figures are for the whole society (feeders, cash counters, taxes, the licence), and showing them would
+# give away what the limit is there to hide. A new report is refused until it is listed here.
+BLOCK_LIMITED = frozenset({
+	# rows are accounts, or documents of an account
+	"adjustments_register", "surcharge_register", "reading_exceptions", "estimated_bills", "meter_register", "payment_reversals", "defaulters",
+	"held_register", "disconnection_list", "recovery_notices", "refunds_register", "corrections_register", "consumer_statement", "deposits_held",
+	"credit_balances", "installment_plans", "disconnections_register", "nodues_certificates", "detection_bills", "abnormal_consumption",
+	"consumption_analytics", "revenue_assurance", "defective_meters", "former_occupant_balances", "unusual_consumption_scores",
+	"net_metering_register",
+	# rows are bills or groups that carry their block
+	"bill_register", "collection_vs_billing", "arrears_ageing", "bill_delivery_status", "consumer_census",
+})
+
+
+def connections_in_blocks(blocks, society=None) -> set:
+	cond, values = "p.block in %(b)s", {"b": tuple(blocks)}
+	if society:
+		cond += " and c.society = %(s)s"
+		values["s"] = society
+	return set(frappe.db.sql(f"select c.name from `tabConnection` c join `tabProperty` p on p.name = c.property where {cond}", values, pluck=True))
+
+
+def limit_rows(out, blocks, allowed, keep_extras=False) -> dict:
+	"""A report's result for a user limited to `blocks`: only the rows of an allowed account (`connection`) or, for a row without
+	one, of an allowed block; rows that carry neither go (they are sums over the whole society), except that the Total row is worked
+	out again from the rows kept, in the columns it had figures in. Cards and charts are for the whole society, so they go too,
+	unless the report itself was run for one of the user's blocks (`keep_extras`). `allowed`: the accounts of the blocks, or a
+	function that returns them (asked for only when a row has an account)."""
+	accounts, kept, total = None, [], None
+	for r in out.get("data") or []:
+		if not isinstance(r, dict):
+			continue
+		if any(isinstance(v, str) and v == _("Total") for v in r.values()):  # whichever column carries the word, the account's too
+			total = total or r
+		elif r.get("connection"):
+			if accounts is None:
+				accounts = allowed() if callable(allowed) else allowed
+			if r["connection"] in accounts:
+				kept.append(r)
+		elif r.get("block") not in (None, ""):
+			if r["block"] in blocks:
+				kept.append(r)
+	if total is not None and kept:
+		percents = {c["fieldname"] for c in out.get("columns") or [] if isinstance(c, dict) and c.get("fieldtype") == "Percent"}
+		again = {k: v for k, v in total.items() if isinstance(v, str)}
+		for k, v in total.items():
+			if isinstance(v, (int, float)) and not isinstance(v, bool):
+				again[k] = None if k in percents else round(sum(flt(r.get(k)) for r in kept), 2)
+		kept.append(again)
+	note = _("Limited to your blocks: {0}.").format(", ".join(blocks))
+	if not keep_extras and (out.get("summary") or out.get("chart")):
+		note += " " + _("The cards and the chart are for the whole society, so they are left out.")
+	return {**out, "data": kept, "message": " ".join(x for x in (out.get("message"), note) if x),
+	        "summary": out.get("summary") if keep_extras else None, "chart": out.get("chart") if keep_extras else None}
+
+
 def run(key, filters=None):
-	"""Frappe Script Report entry point: (columns, data, message, chart, report_summary)."""
+	"""Frappe Script Report entry point: (columns, data, message, chart, report_summary). For a user limited to some blocks
+	(User Access), only the rows of those blocks, and only the reports that can be limited (BLOCK_LIMITED)."""
 	spec = REPORTS[key]
 	f = frappe._dict(filters or {})
-	out = spec["fn"](f)
 	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	blocks = access.blocks_of(society=f.get("society") or None)
+	native = False
+	if blocks:
+		if key not in BLOCK_LIMITED:
+			frappe.throw(_("{0} can't be limited to your blocks ({1}), so it isn't available to you.").format(
+				_(spec["name"]), ", ".join(blocks)), frappe.PermissionError)
+		if any(x["fieldname"] == "block" for x in spec["filters"]):  # the report can run for one block itself: its cards stay
+			if f.get("block") not in blocks:
+				f.block = blocks[0] if len(blocks) == 1 else None
+			native = bool(f.get("block"))
+	out = spec["fn"](f)
+	if blocks:
+		out = limit_rows(out, blocks, lambda: connections_in_blocks(blocks, f.get("society") or None), keep_extras=native)
 
 	access.mask_rows(out["data"])  # CNIC and phone numbers for roles that don't need them (FS-ACC-11)
 	return out["columns"], out["data"], out.get("message"), out.get("chart"), out.get("summary")
