@@ -8,9 +8,9 @@ frappe.ui.form.on("Licence Settings", {
 				frm.reload_doc();
 			}));
 		// the AI add-on (increment 78): the modules are read every day; this reads them now
-		frm.add_custom_button(__("Read AI Modules Now"), () =>
+		frm.add_custom_button(__("Read AI Add-on Now"), () =>
 			frappe.xcall("utility_billing.utility_billing.licensing.fetch_ai_now").then((r) => {
-				frappe.show_alert({ message: r.received ? __("AI modules received.") : __("The control site didn't answer; the modules stay as they are."), indicator: r.received ? "green" : "orange" });
+				frappe.show_alert({ message: r.received ? __("AI Add-on received.") : __("The control site didn't answer; the AI Add-on stays as it is."), indicator: r.received ? "green" : "orange" });
 				frm.reload_doc();
 			}));
 	},

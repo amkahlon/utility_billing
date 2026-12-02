@@ -124,57 +124,82 @@ class IntegrationTestLicensing(BillingCase):
 
 
 class IntegrationTestAIAddOn(IntegrationTestLicensing):
-	"""Increment 78: SoftVerx lists a client's AI modules; the client's site reads them every day; subscribed modules are invoiced."""
+	"""Increment 78: SoftVerx lists a client's AI Add-on (one bundle, per society, monthly or annual); the client's site reads it every
+	day; subscribed rows are invoiced, trials are free."""
 
-	MODULES = [{"module": "Ask", "plan": "Subscribed", "from_date": "2026-01-01", "monthly_fee": 5000},
-	           {"module": "Insights", "plan": "Trial", "from_date": "2026-01-01", "to_date": "2099-12-31", "monthly_fee": 3000},
-	           {"module": "Explanations", "plan": "Subscribed", "from_date": "2099-01-01", "monthly_fee": 2000}]
+	def prices(self, monthly=5000, discount=15):
+		s = frappe.get_doc("Licence Settings")
+		s.ai_monthly_fee, s.ai_annual_discount = monthly, discount
+		s.save()
+		frappe.clear_document_cache("Licence Settings", "Licence Settings")
+		return s
 
-	def test_the_sites_modules_come_from_the_control_site_without_the_fees(self):
+	def test_the_price_list_fills_a_rows_fee(self):
+		self.assertEqual(self.prices().ai_annual_fee, 51000)
+		client, _key = self.client(ai_modules=[{"society": "A", "plan": "Subscribed", "billing": "Monthly", "from_date": "2026-01-01"},
+		                                       {"society": "B", "plan": "Subscribed", "billing": "Annual", "from_date": "2026-01-01"},
+		                                       {"society": "C", "plan": "Subscribed", "billing": "Annual", "from_date": "2026-01-01", "fee": 45000}])
+		c = frappe.get_doc("Licence Client", client)
+		self.assertEqual([(r.module, r.society, r.fee) for r in c.ai_modules], [("AI Add-on", "A", 5000), ("AI Add-on", "B", 51000), ("AI Add-on", "C", 45000)])
+
+	def test_the_sites_add_on_comes_from_the_control_site_without_the_fees(self):
 		from utility_billing.utility_billing import ai  # noqa: PLC0415
 
-		client, key = self.client(ai_modules=self.MODULES)
+		self.prices()
+		client, key = self.client(ai_modules=[{"society": SOC, "plan": "Subscribed", "billing": "Annual", "from_date": "2026-01-01"},
+		                                      {"society": "OTHER", "plan": "Trial", "from_date": "2026-01-01", "to_date": "2099-12-31"}])
 		ai.log(SOC, "Ask", "Answered", question="q", cost_usd=0.25)
 		frappe.db.sql("update `tabAI Log` set creation = %s where society = %s", (LAST_MONTH, SOC))
 		with self.fake_control(key):
 			licensing.daily()
 		s = frappe.get_doc("Licence Settings")
-		self.assertEqual([(r.module, r.plan, r.monthly_fee) for r in s.ai_modules],
-		                 [("Ask", "Subscribed", 0), ("Insights", "Trial", 0), ("Explanations", "Subscribed", 0)])
+		self.assertEqual([(r.module, r.society, r.plan, r.billing, r.fee) for r in s.ai_modules],
+		                 [("AI Add-on", SOC, "Subscribed", "Annual", 0), ("AI Add-on", "OTHER", "Trial", "Monthly", 0)])
 		self.assertIn("control site", s.ai_source)
-		self.assertEqual({m: e["state"] for m, e in licensing.ai_entitlement().items()},
-		                 {"Ask": "Active", "Insights": "Trial", "Explanations": "Not started"})
+		self.assertEqual((licensing.ai_entitlement(SOC)["state"], licensing.ai_entitlement("OTHER")["state"], licensing.ai_entitlement("THIRD")["state"]),
+		                 ("Active", "Trial", "Not subscribed"))
 		received = frappe.get_doc("Licence Usage", {"month": LAST_MONTH, "client": client})
 		self.assertEqual((received.ai_calls, received.ai_cost_usd), (1, 0.25))  # the month's AI use travels with the accounts
-		# the client stops paying: SoftVerx suspends it, and within a day every module stops on its site
+		# the client stops paying: SoftVerx suspends it, and within a day the add-on stops on its site
 		frappe.db.set_value("Licence Client", client, "status", "Suspended")
 		with self.fake_control(key):
 			self.assertTrue(licensing.fetch_ai_modules())
-		self.assertEqual({e["state"] for e in licensing.ai_entitlement().values()}, {"Suspended"})
-		self.assertIn("suspended", licensing.ai_refusal("Ask"))
-		# the control site can't be reached: what the site has stays
-		with patch("requests.post", side_effect=OSError("no route")):
+		self.assertEqual(licensing.ai_entitlement(SOC)["state"], "Suspended")
+		self.assertIn("suspended", licensing.ai_refusal(SOC))
+		with patch("requests.post", side_effect=OSError("no route")):  # the control site can't be reached: what the site has stays
 			self.assertFalse(licensing.fetch_ai_modules())
-		self.assertEqual(len(frappe.get_doc("Licence Settings").ai_modules), 3)
+		self.assertEqual(len(frappe.get_doc("Licence Settings").ai_modules), 2)
 
-	def test_subscribed_modules_are_invoiced_and_trials_are_not(self):
-		client, key = self.client(monthly_minimum=50000, ai_modules=self.MODULES)
+	def test_monthly_rows_are_charged_each_month_annual_ones_once_a_year_and_trials_never(self):
+		self.prices()
+		start = LAST_MONTH.replace(day=10)
+		client, key = self.client(monthly_minimum=50000, ai_modules=[
+			{"society": "A", "plan": "Subscribed", "billing": "Monthly", "from_date": "2026-01-01"},
+			{"society": "B", "plan": "Subscribed", "billing": "Annual", "from_date": str(start)},  # its year starts last month
+			{"society": "C", "plan": "Subscribed", "billing": "Annual", "from_date": str(add_months(start, -1))},  # mid-year: nothing this month
+			{"society": "D", "plan": "Trial", "from_date": "2026-01-01", "to_date": "2099-12-31"}])
 		self.control_mode()
 		frappe.flags.licence_key = key
 		reply = licensing.receive_usage(month=str(LAST_MONTH), site="tst", lines=[{"society": SOC, "utility": "Electricity", "accounts": 120}])
 		frappe.flags.licence_key = None
 		frappe.set_user("Administrator")
-		self.assertNotIn("monthly_fee", reply["ai_modules"][0])
+		self.assertNotIn("fee", reply["ai_modules"][0])
 		(inv,) = licensing.raise_invoices(getdate(nowdate()).replace(day=6))
 		inv = frappe.get_doc("Licence Invoice", inv)
-		# the accounts (or the minimum), plus Ask; Insights is on trial and Explanations hasn't started
-		self.assertEqual([(x.module, x.monthly_fee) for x in inv.ai_lines], [("Ask", 5000)])
-		self.assertEqual((inv.amount, inv.minimum_applied, inv.ai_amount, inv.net_amount, inv.total), (3000, 1, 5000, 55000, 63800))
+		self.assertEqual([(x.society, x.billing, x.fee) for x in inv.ai_lines], [("A", "Monthly", 5000), ("B", "Annual", 51000)])
+		# the accounts 3,000 under the 50,000 minimum, plus 5,000 and 51,000; 16% tax
+		self.assertEqual((inv.amount, inv.minimum_applied, inv.ai_amount, inv.net_amount, inv.total), (3000, 1, 56000, 106000, 122960))
 		html = licensing.invoice_html(inv.name)
-		for part in ("AI add-on: Ask", "5,000.00", "50,000.00", "63,800.00"):
+		for part in ("AI Add-on for A, monthly", "AI Add-on for B, annual", "51,000.00", "122,960.00"):
 			self.assertIn(part, html, part)
-		self.assertNotIn("AI add-on: Insights", html)
+		self.assertNotIn("for D", html)
+		self.assertNotIn("for C", html)
 
-	def test_a_module_cant_end_before_it_starts(self):
+	def test_a_row_cant_end_before_it_starts_or_overlap_another_for_the_same_society(self):
 		self.assertRaises(frappe.ValidationError, self.client,
-		                  ai_modules=[{"module": "Ask", "plan": "Trial", "from_date": "2026-12-10", "to_date": "2026-12-01"}])
+		                  ai_modules=[{"plan": "Trial", "from_date": "2026-12-10", "to_date": "2026-12-01"}])
+		self.assertRaises(frappe.ValidationError, self.client,
+		                  ai_modules=[{"society": "A", "plan": "Trial", "from_date": "2026-01-01", "to_date": "2026-03-31"},
+		                              {"society": "A", "plan": "Subscribed", "from_date": "2026-03-01"}])
+		self.client(client_name="TST Client 2", ai_modules=[{"society": "A", "plan": "Trial", "from_date": "2026-01-01", "to_date": "2026-02-28"},
+		                                                    {"society": "A", "plan": "Subscribed", "from_date": "2026-03-01"}])  # one after the other

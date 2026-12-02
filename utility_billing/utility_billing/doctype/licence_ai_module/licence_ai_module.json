@@ -5,21 +5,33 @@
  "engine": "InnoDB",
  "field_order": [
   "module",
+  "society",
   "plan",
+  "billing",
   "from_date",
   "to_date",
-  "monthly_fee",
+  "fee",
   "note"
  ],
  "fields": [
   {
    "fieldname": "module",
    "fieldtype": "Select",
-   "label": "AI Module",
-   "options": "Insights\nAsk\nExplanations",
+   "label": "Add-on",
+   "options": "AI Add-on",
+   "default": "AI Add-on",
    "reqd": 1,
+   "in_list_view": 0,
+   "columns": 1,
+   "description": "Insights, Ask Your Data and the written explanations, sold together."
+  },
+  {
+   "fieldname": "society",
+   "fieldtype": "Data",
+   "label": "Society",
    "in_list_view": 1,
-   "columns": 2
+   "columns": 2,
+   "description": "The society's code on the client's site. Empty: every society on that site."
   },
   {
    "fieldname": "plan",
@@ -30,7 +42,17 @@
    "default": "Trial",
    "in_list_view": 1,
    "columns": 2,
-   "description": "A trial is free and ends on its To date. Suspended stops the module at once."
+   "description": "A trial is free and ends on its To date. Suspended stops the add-on at once."
+  },
+  {
+   "fieldname": "billing",
+   "fieldtype": "Select",
+   "label": "Billing",
+   "options": "Monthly\nAnnual",
+   "default": "Monthly",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "Monthly: the fee each month. Annual: the year's fee once, on the invoice of the month the year starts."
   },
   {
    "fieldname": "from_date",
@@ -38,23 +60,23 @@
    "label": "From",
    "reqd": 1,
    "in_list_view": 1,
-   "columns": 2
+   "columns": 1
   },
   {
    "fieldname": "to_date",
    "fieldtype": "Date",
    "label": "To",
    "in_list_view": 1,
-   "columns": 2,
-   "description": "Empty: no end date."
+   "columns": 1,
+   "description": "Empty: renews until stopped."
   },
   {
-   "fieldname": "monthly_fee",
+   "fieldname": "fee",
    "fieldtype": "Currency",
-   "label": "Monthly Fee",
+   "label": "Fee",
    "in_list_view": 1,
    "columns": 2,
-   "description": "Charged on the licence invoice for each month the module is subscribed. Kept on the control site."
+   "description": "A month's fee (Monthly) or a year's (Annual). Empty: from the price list in Licence Settings. Kept on the control site."
   },
   {
    "fieldname": "note",
@@ -73,5 +95,5 @@
  "istable": 1,
  "editable_grid": 1,
  "permissions": [],
- "modified": "2026-12-02 10:00:00.000000"
+ "modified": "2026-12-02 14:00:00.000000"
 }

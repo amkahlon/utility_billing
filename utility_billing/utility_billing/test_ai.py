@@ -59,12 +59,13 @@ class IntegrationTestAI(BillingCase):
 		self.addCleanup(frappe.clear_document_cache, "Licence Settings", "Licence Settings")
 
 	def licence(self, *rows):
-		"""The site's AI modules (increment 78): (module, plan, from, to) each."""
-		licensing.store_ai_modules([{"module": m, "plan": p, "from_date": a, "to_date": b} for m, p, a, b in rows], source="test")
+		"""The site's AI Add-on rows (increment 78): (society or None, plan, from, to) each."""
+		licensing.store_ai_modules([{"module": "AI Add-on", "society": soc, "plan": p, "from_date": a, "to_date": b} for soc, p, a, b in rows],
+		                           source="test")
 
 	def switch_on(self, licensed=True, **kw):
 		if licensed:
-			self.licence(*[(m, "Subscribed", "2026-01-01", None) for m in licensing.AI_MODULES])
+			self.licence((SOC, "Subscribed", "2026-01-01", None))
 		s = frappe.get_doc({"doctype": "AI Settings", "society": SOC, "enable_insights": 1, "enable_ask": 1, "enable_anomaly": 1,
 		                    "model": "claude-opus-5-5", "monthly_call_limit": 100, **kw})
 		s.api_key = "sk-ant-test-not-a-real-key"
@@ -156,7 +157,7 @@ class IntegrationTestAI(BillingCase):
 
 
 class UnitTestAILicence(UnitTestCase):
-	"""Increment 78: a module's state on a day."""
+	"""Increment 78: the add-on's state on a day; the annual fee and the months an annual subscription is charged."""
 
 	def test_states(self):
 		on = "2026-12-10"
@@ -166,14 +167,25 @@ class UnitTestAILicence(UnitTestCase):
 		                          ("Suspended", "2026-01-01", None, "Suspended")):
 			self.assertEqual(licensing.ai_state(plan, a, b, on), state, (plan, a, b))
 
+	def test_annual_fee_and_the_year_it_is_charged(self):
+		self.assertEqual(licensing.annual_fee(5000, 15), 51000)  # 60,000 less 15%: about two months free
+		self.assertEqual(licensing.annual_fee(5000, 0), 60000)
+		y = licensing.year_starting_in
+		self.assertEqual(y("2026-03-15", None, "2026-03-01"), getdate("2026-03-15"))  # the first year, in the month it starts
+		self.assertIsNone(y("2026-03-15", None, "2026-04-01"))  # not the months in between
+		self.assertEqual(y("2026-03-15", None, "2027-03-01"), getdate("2027-03-15"))  # each anniversary
+		self.assertIsNone(y("2026-03-15", "2027-03-01", "2027-03-01"))  # stopped before the second year begins
+		self.assertIsNone(y("2026-03-15", None, "2026-02-01"))
+
 
 class IntegrationTestAILicence(IntegrationTestAI):
-	"""Increment 78: the AI features are modules of the site's licence; the society's own cost and per-user limits."""
+	"""Increment 78: the three features are one paid AI Add-on per society; the society's own cost and per-user limits."""
 
-	def states(self):
-		return {f["feature"]: (f["state"], f["on"]) for f in ai.status(SOC)["features"]}
+	def state(self):
+		r = ai.status(SOC)
+		return r["licence"]["state"], [f["on"] for f in r["features"]]
 
-	def test_a_module_not_on_the_licence_stays_off_and_nothing_is_sent(self):
+	def test_without_the_add_on_nothing_is_sent(self):
 		self.september_posted_with_arrears()
 		self.switch_on(licensed=False)  # the society switched everything on and entered its key
 		fake = FakeClient()
@@ -182,30 +194,40 @@ class IntegrationTestAILicence(IntegrationTestAI):
 			self.assertEqual((r["ai"], r["summary"], bool(r["facts"])), (False, None, True))  # the rule facts stay
 			with self.assertRaises(frappe.ValidationError) as e:
 				ai.ask(SOC, "What is owed in total?")
-			self.assertIn("isn't part of this site's licence", str(e.exception))
+			self.assertIn("isn't part of this society's licence", str(e.exception))
 		self.assertEqual(fake.sent, [])
 		self.assertEqual([x.status for x in self.logs("Ask")], ["Not licensed"])
-		self.assertEqual(self.states(), {f: ("Not subscribed", False) for f in ("Insights", "Ask", "Anomaly")})
+		self.assertEqual(self.state(), ("Not subscribed", [False, False, False]))
 		self.assertEqual(ai.month_usage(SOC)[0], 0)  # a refused call isn't counted against the society's limit
 
-	def test_a_trial_runs_to_its_end_date_and_a_suspended_module_stops(self):
+	def test_one_add_on_turns_on_all_three_for_its_society_only(self):
+		self.switch_on(licensed=False)
+		self.licence(("ANOTHER SOCIETY", "Subscribed", "2026-01-01", None))
+		self.assertEqual(self.state()[0], "Not subscribed")  # another society's row isn't this one's
+		self.licence((SOC, "Subscribed", "2026-01-01", None))
+		self.assertEqual(self.state(), ("Active", [True, True, True]))
+		self.licence((None, "Trial", "2026-01-01", "2099-12-31"))  # a row for every society on the site
+		self.assertEqual(self.state(), ("Trial", [True, True, True]))
+
+	def test_a_trial_runs_to_its_end_date_and_a_suspended_add_on_stops(self):
 		from frappe.utils import add_days, nowdate  # noqa: PLC0415
 
 		self.switch_on(licensed=False)
-		self.licence(("Ask", "Trial", add_days(nowdate(), -14), nowdate()),  # the trial's last day
-		             ("Insights", "Trial", add_days(nowdate(), -30), add_days(nowdate(), -1)),
-		             ("Explanations", "Suspended", "2026-01-01", None))
-		self.assertEqual(self.states(), {"Ask": ("Trial", True), "Insights": ("Expired", False), "Anomaly": ("Suspended", False)})
-		self.assertIn("ended on", ai.licence_refusal("Insights"))
-		self.assertIn("suspended", ai.licence_refusal("Anomaly"))
-		with self.assertRaises(frappe.ValidationError) as e:  # also for an account where nothing stands out (found by QA-106)
-			ai.explain_account(SOC, self.conn.name if hasattr(self.conn, 'name') else self.conn)
-		self.assertIn("suspended", str(e.exception))
+		self.licence((SOC, "Trial", add_days(nowdate(), -14), nowdate()))  # the trial's last day
+		self.assertEqual(self.state(), ("Trial", [True, True, True]))
 		with patch.object(ai, "client_for", return_value=FakeClient(text("Nothing is owed."))):
 			self.assertEqual(ai.ask(SOC, "What is owed in total?")["answer"], "Nothing is owed.")
-		# the same module listed twice: the row in force wins over the one that ended
-		self.licence(("Insights", "Trial", "2026-01-01", "2026-01-31"), ("Insights", "Subscribed", "2026-02-01", None))
-		self.assertEqual(self.states()["Insights"], ("Active", True))
+		self.licence((SOC, "Trial", add_days(nowdate(), -30), add_days(nowdate(), -1)))
+		self.assertEqual(self.state(), ("Expired", [False, False, False]))
+		self.assertIn("ended on", ai.licence_refusal("Ask", SOC))
+		self.licence((SOC, "Suspended", "2026-01-01", None))
+		self.assertIn("suspended", ai.licence_refusal("Ask", SOC))
+		with self.assertRaises(frappe.ValidationError) as e:  # also for an account where nothing stands out (found by QA-106)
+			ai.explain_account(SOC, self.conn.name if hasattr(self.conn, "name") else self.conn)
+		self.assertIn("suspended", str(e.exception))
+		# an old trial and a subscription after it: the row in force wins
+		self.licence((SOC, "Trial", "2026-01-01", "2026-01-31"), (SOC, "Subscribed", "2026-02-01", None))
+		self.assertEqual(self.state()[0], "Active")
 
 	def test_the_site_wide_switch_stops_everything(self):
 		self.switch_on()

@@ -2193,64 +2193,76 @@ def t_licence_and_ai(d: Desk):
 
 
 # ---------------------------------------------------------------- increment 78
-@case("QA-106", "AI spec 2.1-2.2: AI modules on the licence (trial, expiry, suspension), read by the site, invoiced; off without a licence")
+@case("QA-106", "AI spec 2.1-2.2: one AI Add-on per society (trial, expiry, suspension), read by the site, invoiced monthly or annually")
 def t_ai_add_on_licence(d: Desk):
 	import datetime
 
 	ai, lic = "utility_billing.utility_billing.ai", "utility_billing.utility_billing.licensing"
 	today = datetime.date.today()
 	day = lambda n: (today + datetime.timedelta(days=n)).isoformat()  # noqa: E731
-	last = (today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1).isoformat()
-	states = lambda: {f["feature"]: f["state"] for f in USERS["bm"].call(f"{ai}.status", society=S["society"])["features"]}  # noqa: E731
-	ask = lambda: USERS["bm"].call(f"{ai}.ask", society=S["society"], question="Who owes us the most?")  # noqa: E731
+	last = (today.replace(day=1) - datetime.timedelta(days=1)).replace(day=1)
+	soc = S["society"]
+	licence = lambda: USERS["bm"].call(f"{ai}.status", society=soc)["licence"]["state"]  # noqa: E731
+	ask = lambda: USERS["bm"].call(f"{ai}.ask", society=soc, question="Who owes us the most?")  # noqa: E731
+	rows = lambda *r: [{"module": "AI Add-on", "society": a, "plan": b, "from_date": c, "to_date": e} for a, b, c, e in r]  # noqa: E731
 	before = d.get("Licence Settings", "Licence Settings")
 	try:
-		# a site with no AI module: the product runs, AI says why it is off, and nothing is asked of the AI provider
+		# no add-on: the product runs, AI says why it is off, and nothing is asked of the AI provider
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[]))
-		eq(states(), {"Insights": "Not subscribed", "Ask": "Not subscribed", "Anomaly": "Not subscribed"}, "no module")
-		expect_error(ask, "isn't part of this site's licence")
-		eq(bool(USERS["bm"].call(f"{ai}.insights", society=S["society"])["facts"]), True, "the dashboard's rule facts stay")
-		# a trial of Ask in its last days; Insights' trial over; Explanations suspended
-		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[
-			{"module": "Ask", "plan": "Trial", "from_date": day(-10), "to_date": day(4)},
-			{"module": "Insights", "plan": "Trial", "from_date": day(-30), "to_date": day(-1)},
-			{"module": "Explanations", "plan": "Suspended", "from_date": day(-30)}]))
-		eq(states(), {"Insights": "Expired", "Ask": "Trial", "Anomaly": "Suspended"}, "trial, expired, suspended")
+		eq(licence(), "Not subscribed", "no add-on")
+		expect_error(ask, "isn't part of this society's licence")
+		eq(bool(USERS["bm"].call(f"{ai}.insights", society=soc)["facts"]), True, "the dashboard's rule facts stay")
+		# another society's add-on isn't this one's; a trial for this society is
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=rows(("ANOTHER", "Subscribed", "2026-01-01", None))))
+		eq(licence(), "Not subscribed", "another society's add-on")
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=rows((soc, "Trial", day(-10), day(4)))))
+		eq(licence(), "Trial", "a trial")
 		expect_error(ask, "switched on")  # licensed now; the society hasn't switched it on, so still nothing is sent
-		expect_error(lambda: USERS["bm"].call(f"{ai}.explain_account", society=S["society"], connection=S["conn"]["name"]), "suspended")
-		# the society's own staff can't change what the licence allows
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=rows((soc, "Trial", day(-30), day(-1)))))
+		eq(licence(), "Expired", "the trial ended")
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=rows((None, "Suspended", "2026-01-01", None))))
+		eq(licence(), "Suspended", "suspended for every society")
+		expect_error(lambda: USERS["bm"].call(f"{ai}.explain_account", society=soc, connection=S["conn"]["name"]), "suspended")
+		# the society's own staff can't change what the licence allows; a row can't end before it starts or overlap another
 		expect_error(lambda: USERS["bm"].save_doc(dict(USERS["bm"].get("Licence Settings", "Licence Settings"), ai_modules=[])))
-		expect_error(lambda: d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[
-			{"module": "Ask", "plan": "Trial", "from_date": day(5), "to_date": day(1)}])), "ends before it starts")
-		# the control site: a client's modules, as its site reads them, and on the invoice
-		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), mode="The SoftVerx control site", seller_name="SoftVerx", invoice_day="1"))
+		expect_error(lambda: d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=rows((soc, "Trial", day(5), day(1))))),
+		             "ends before it starts")
+		expect_error(lambda: d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=rows(
+			(soc, "Trial", day(-10), day(10)), (soc, "Subscribed", day(5), None)))), "same days")
+		# the control site: the price list, a client's add-on, what its site reads, and the invoice
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), mode="The SoftVerx control site", seller_name="SoftVerx", invoice_day="1",
+		                ai_monthly_fee="5000", ai_annual_discount="15", ai_modules=[]))
+		eq(float(d.get("Licence Settings", "Licence Settings")["ai_annual_fee"]), 51000.0, "the annual price: 12 months less 15%")
 		client = d.save_doc({"doctype": "Licence Client", "client_name": f"QA AI Client {RUN}", "rate_per_account": "25", "monthly_minimum": "1000",
 		                     "currency": "PKR", "tax_percent": "16", "payment_days": "15", "start_date": "2026-01-01", "ai_modules": [
-			{"module": "Ask", "plan": "Subscribed", "from_date": "2026-01-01", "monthly_fee": "5000"},
-			{"module": "Insights", "plan": "Trial", "from_date": "2026-01-01", "to_date": day(30), "monthly_fee": "3000"}]})
+			{"module": "AI Add-on", "society": "A", "plan": "Subscribed", "billing": "Monthly", "from_date": "2026-01-01"},
+			{"module": "AI Add-on", "society": "B", "plan": "Subscribed", "billing": "Annual", "from_date": last.replace(day=15).isoformat()},
+			{"module": "AI Add-on", "society": "C", "plan": "Trial", "from_date": "2026-01-01", "to_date": day(30)}]})
+		eq([float(r["fee"]) for r in client["ai_modules"]], [5000.0, 51000.0, 5000.0], "fees from the price list")
 		key = d.call(f"{lic}.new_key", client=client["name"])["key"]
 		site = requests.Session()
 		site.headers.update({"Host": SITE, "Accept": "application/json"})
 		eq(site.post(f"{URL}/api/method/{lic}.licence_status", json={}, headers={"X-UMS-Licence-Key": "ums_wrong"}).status_code in (401, 403), True,
 		   "a wrong key learns nothing")
 		got = site.post(f"{URL}/api/method/{lic}.licence_status", json={}, headers={"X-UMS-Licence-Key": key}).json()["message"]
-		eq((got["status"], [(m["module"], m["plan"], "monthly_fee" in m) for m in got["ai_modules"]]),
-		   ("Active", [("Ask", "Subscribed", False), ("Insights", "Trial", False)]), "the site reads its modules, without the fees")
+		eq((got["status"], [(m["society"], m["plan"], m["billing"], "fee" in m) for m in got["ai_modules"]]),
+		   ("Active", [("A", "Subscribed", "Monthly", False), ("B", "Subscribed", "Annual", False), ("C", "Trial", "Monthly", False)]),
+		   "the site reads its add-on, without the fees")
 		ok = site.post(f"{URL}/api/method/{lic}.receive_usage", headers={"X-UMS-Licence-Key": key},
-		               json={"month": last, "site": "qa-society", "lines": [{"society": S["society"], "utility": "Electricity", "accounts": 120}],
+		               json={"month": last.isoformat(), "site": "qa-society", "lines": [{"society": soc, "utility": "Electricity", "accounts": 120}],
 		                     "ai_calls": 42, "ai_cost_usd": 1.5}).json()["message"]
-		inv = d.save_doc({"doctype": "Licence Invoice", "client": client["name"], "month": last, "usage": ok["usage"], "accounts": "120",
+		inv = d.save_doc({"doctype": "Licence Invoice", "client": client["name"], "month": last.isoformat(), "usage": ok["usage"], "accounts": "120",
 		                  "invoice_date": today.isoformat()})
 		inv = d.save_doc(inv, action="Submit")
-		eq((float(inv["amount"]), float(inv["ai_amount"]), float(inv["net_amount"]), float(inv["total"]), [x["module"] for x in inv["ai_lines"]]),
-		   (3000.0, 5000.0, 8000.0, 9280.0, ["Ask"]), "the subscribed module is charged; the trial isn't")
+		eq((float(inv["amount"]), float(inv["ai_amount"]), float(inv["net_amount"]), float(inv["total"]), [x["society"] for x in inv["ai_lines"]]),
+		   (3000.0, 56000.0, 59000.0, 68440.0, ["A", "B"]), "monthly A and annual B are charged; the trial isn't")
 		_reader, text = get_pdf_at(d, f"{lic}.download_invoice", name=inv["name"])
-		for part in ("AI add-on: Ask", "5,000.00", "9,280.00", "42 calls"):
+		for part in ("AI Add-on for A, monthly", "AI Add-on for B, annual", "51,000.00", "68,440.00", "42 calls"):
 			if part not in text:
 				raise AssertionError(f"{part!r} missing from the licence invoice PDF")
 		d.save_doc(dict(d.get("Licence Client", client["name"]), status="Suspended"))
 		got = site.post(f"{URL}/api/method/{lic}.licence_status", json={}, headers={"X-UMS-Licence-Key": key}).json()["message"]
-		eq({m["plan"] for m in got["ai_modules"]}, {"Suspended"}, "a suspended client's modules all stop")
+		eq({m["plan"] for m in got["ai_modules"]}, {"Suspended"}, "a suspended client's add-on stops")
 	finally:
 		now = d.get("Licence Settings", "Licence Settings")
 		d.save_doc(dict(now, mode="A society's site", ai_modules=before.get("ai_modules") or []))
