@@ -26,7 +26,7 @@
 		<tbody>
 			<tr><td>Active accounts in {{ month }}</td><td class="num">{{ "{:,}".format(inv.accounts) }}</td><td class="num">{{ money(inv.rate) }}</td><td class="num">{{ money(inv.amount) }}</td></tr>
 			{% if inv.minimum_applied %}<tr><td colspan="3">Monthly minimum applies</td><td class="num">{{ money(inv.net_amount - (inv.ai_amount or 0)) }}</td></tr>{% endif %}
-			{% for l in inv.ai_lines or [] %}<tr><td colspan="3">AI add-on: {{ l.module }}</td><td class="num">{{ money(l.monthly_fee) }}</td></tr>{% endfor %}
+			{% for l in inv.ai_lines or [] %}<tr><td colspan="3">AI Add-on {{ l.note or "" }}</td><td class="num">{{ money(l.fee) }}</td></tr>{% endfor %}
 			{% if inv.tax_amount %}<tr><td colspan="3">Tax {{ inv.tax_percent }}%</td><td class="num">{{ money(inv.tax_amount) }}</td></tr>{% endif %}
 			<tr class="total"><td colspan="3">Total due by {{ date(inv.due_date) }}</td><td class="num">{{ inv.currency }} {{ money(inv.total) }}</td></tr>
 		</tbody>

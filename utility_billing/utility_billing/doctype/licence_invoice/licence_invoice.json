@@ -200,14 +200,14 @@
   {
    "fieldname": "ai_lines",
    "fieldtype": "Table",
-   "label": "AI Modules Charged",
+   "label": "AI Add-on Charged",
    "options": "Licence AI Module",
    "read_only": 1
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 10:00:00.000000",
+ "modified": "2026-12-02 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Licence Invoice",

@@ -242,18 +242,23 @@ def daily(as_of=None):
 
 
 # ---------------------------------------------------------------- the AI add-on (increment 78)
-# The AI features are sold apart from the product (user, 2026-12-02: the rule-based checks stay in the core; Insights, Ask and the
-# written explanations are the paid add-on). SoftVerx lists a client's modules on its Licence Client; the client's site reads them
-# every day and keeps them in its Licence Settings, which only a System Manager or Licence Manager can change. A module that isn't
-# listed isn't available; a society switches a listed module on or off for itself in AI Settings.
-AI_MODULES = ("Insights", "Ask", "Explanations")
+# The AI features are sold apart from the product (user, 2026-12-02: the rule-based checks stay in the core; "keep AI paid"). They are
+# one bundle, the AI Add-on (Insights, Ask Your Data, the written explanations), at a flat fee per society, billed monthly or annually
+# with a discount, at the society's choice. SoftVerx lists a client's add-on rows (one per society, or one for every society on the
+# site) on its Licence Client; the client's site reads them every day and keeps them in its Licence Settings, which only a System
+# Manager or Licence Manager can change. A society without a usable row has no AI; one with it switches each feature on or off in its
+# AI Settings.
+ADD_ON = "AI Add-on"
+OLD_MODULES = ("Insights", "Ask", "Explanations")  # the first version listed the features apart; read as the bundle
 TRIAL, SUBSCRIBED, SUSPENDED = "Trial", "Subscribed", "Suspended"
+MONTHLY, ANNUAL = "Monthly", "Annual"
 NOT_SUBSCRIBED, NOT_STARTED, EXPIRED, ACTIVE = "Not subscribed", "Not started", "Expired", "Active"
-AI_FIELDS = ("module", "plan", "from_date", "to_date", "monthly_fee", "note")
+AI_FIELDS = ("module", "society", "plan", "billing", "from_date", "to_date", "fee", "note")
+RANK = {ACTIVE: 5, TRIAL: 4, SUSPENDED: 3, NOT_STARTED: 2, EXPIRED: 1, NOT_SUBSCRIBED: 0}
 
 
 def ai_state(plan, from_date, to_date, on=None) -> str:
-	"""Trial, Active, Suspended, Not started or Expired for one module row on a day."""
+	"""Trial, Active, Suspended, Not started or Expired for one add-on row on a day."""
 	on = getdate(on or nowdate())
 	if plan == SUSPENDED:
 		return SUSPENDED
@@ -264,32 +269,33 @@ def ai_state(plan, from_date, to_date, on=None) -> str:
 	return TRIAL if plan == TRIAL else ACTIVE
 
 
-def ai_entitlement(on=None) -> dict:
-	"""{module: {"state", "to_date"}} for this site: the best row of each module (one that is usable now wins over an old one)."""
-	out = {m: {"state": NOT_SUBSCRIBED, "to_date": None} for m in AI_MODULES}
-	rank = {ACTIVE: 5, TRIAL: 4, SUSPENDED: 3, NOT_STARTED: 2, EXPIRED: 1, NOT_SUBSCRIBED: 0}
+def ai_entitlement(society=None, on=None) -> dict:
+	"""{"state", "to_date", "billing"} of the AI Add-on for a society: the best of its own rows and the site's rows for every society
+	(a row usable now wins over one that ended)."""
+	best = {"state": NOT_SUBSCRIBED, "to_date": None, "billing": None}
 	for r in settings().get("ai_modules") or []:
+		if r.society and r.society != society:
+			continue
 		state = ai_state(r.plan, r.from_date, r.to_date, on)
-		if r.module in out and rank[state] > rank[out[r.module]["state"]]:
-			out[r.module] = {"state": state, "to_date": r.to_date}
-	return out
+		if RANK[state] > RANK[best["state"]]:
+			best = {"state": state, "to_date": r.to_date, "billing": r.billing}
+	return best
 
 
-def ai_refusal(module, on=None) -> str | None:
-	"""Why this site can't use an AI module today, or None when it can."""
+def ai_refusal(society=None, on=None) -> str | None:
+	"""Why a society can't use the AI Add-on today, or None when it can."""
 	if cint(frappe.conf.get("ub_ai_off")):
 		return _("AI is switched off on this site.")
-	e = ai_entitlement(on)[module]
+	e = ai_entitlement(society, on)
 	if e["state"] in (ACTIVE, TRIAL):
 		return None
-	label = _(module)
 	if e["state"] == EXPIRED:
-		return _("The licence for {0} ended on {1}.").format(label, frappe.utils.formatdate(e["to_date"]))
+		return _("The AI Add-on ended on {0}.").format(frappe.utils.formatdate(e["to_date"]))
 	if e["state"] == SUSPENDED:
-		return _("The licence for {0} is suspended.").format(label)
+		return _("The AI Add-on is suspended.")
 	if e["state"] == NOT_STARTED:
-		return _("The licence for {0} hasn't started yet.").format(label)
-	return _("{0} isn't part of this site's licence.").format(label)
+		return _("The AI Add-on hasn't started yet.")
+	return _("The AI Add-on isn't part of this society's licence.")
 
 
 def ai_usage(month) -> tuple[int, float]:
@@ -302,17 +308,17 @@ def ai_usage(month) -> tuple[int, float]:
 
 
 def ai_modules_of(client) -> list[dict]:
-	"""A client's AI modules as its site receives them: without the fees, and all suspended while the client isn't active."""
+	"""A client's add-on rows as its site receives them: without the fees, and all suspended while the client isn't active."""
 	c = frappe.get_doc("Licence Client", client)
-	return [{"module": r.module, "plan": r.plan if c.status == "Active" else SUSPENDED, "from_date": str(r.from_date),
-	         "to_date": str(r.to_date) if r.to_date else None, "note": r.note} for r in c.get("ai_modules") or []]
+	return [{"module": ADD_ON, "society": r.society or None, "plan": r.plan if c.status == "Active" else SUSPENDED, "billing": r.billing,
+	         "from_date": str(r.from_date), "to_date": str(r.to_date) if r.to_date else None, "note": r.note} for r in c.get("ai_modules") or []]
 
 
 def store_ai_modules(rows, source=None):
-	"""Keep what the control site sent as this site's AI modules."""
-	clean = [{"module": x.get("module"), "plan": x.get("plan"), "from_date": x.get("from_date"), "to_date": x.get("to_date") or None,
-	          "note": (x.get("note") or "")[:140] or None}
-	         for x in rows or [] if x.get("module") in AI_MODULES and x.get("plan") in (TRIAL, SUBSCRIBED, SUSPENDED) and x.get("from_date")]
+	"""Keep what the control site sent as this site's AI Add-on rows."""
+	clean = [{"module": ADD_ON, "society": (x.get("society") or "")[:140] or None, "plan": x.get("plan"), "billing": x.get("billing") or MONTHLY,
+	          "from_date": x.get("from_date"), "to_date": x.get("to_date") or None, "note": (x.get("note") or "")[:140] or None}
+	         for x in rows or [] if x.get("module") in (ADD_ON, *OLD_MODULES) and x.get("plan") in (TRIAL, SUBSCRIBED, SUSPENDED) and x.get("from_date")]
 	s = frappe.get_doc("Licence Settings")
 	s.set("ai_modules", clean)
 	s.ai_source = source or _("From the control site, {0}").format(frappe.utils.format_datetime(now_datetime()))
@@ -322,7 +328,7 @@ def store_ai_modules(rows, source=None):
 
 
 def fetch_ai_modules() -> bool:
-	"""Read this site's AI modules from the control site. What the site has stays when the control site can't be reached: a module's
+	"""Read this site's AI Add-on rows from the control site. What the site has stays when the control site can't be reached: a row's
 	own end date still stops it."""
 	import requests  # noqa: PLC0415
 
@@ -344,22 +350,60 @@ def fetch_ai_modules() -> bool:
 
 @frappe.whitelist(methods=["POST"])
 def fetch_ai_now():
-	"""The Read AI Modules Now button on a society's site."""
+	"""The Read AI Add-on Now button on a society's site."""
 	if is_control():
-		frappe.throw(_("The control site keeps each client's AI modules on its Licence Client."))
+		frappe.throw(_("The control site keeps each client's AI Add-on on its Licence Client."))
 	if not (rights.can("licence.settings") or rights.can("licence.manage")):
 		raise frappe.PermissionError(_("Only a Society Admin reads the licence from the control site."))
 	return {"received": fetch_ai_modules()}
 
 
+# ---- prices and charges (control site)
+def annual_fee(monthly, discount) -> float:
+	"""Twelve months' fees less the annual discount, to whole currency units."""
+	return float(round(flt(monthly) * 12 * (1 - flt(discount) / 100)))
+
+
+def default_fee(billing) -> float:
+	s = settings()
+	return annual_fee(s.ai_monthly_fee, s.ai_annual_discount) if billing == ANNUAL else flt(s.ai_monthly_fee)
+
+
+def year_starting_in(from_date, to_date, month):
+	"""For an annual row: the start of the subscription year that begins in this month (from_date or an anniversary of it), or None."""
+	start, end = month_start(month), get_last_day(month)
+	first = getdate(from_date)
+	if first > end:
+		return None
+	years = (start.year - first.year) * 12 + (start.month - first.month)
+	if years < 0 or years % 12:
+		return None
+	begins = add_months(first, years)
+	if to_date and getdate(begins) > getdate(to_date):
+		return None
+	return getdate(begins)
+
+
 def ai_lines_for(client, month) -> list[dict]:
-	"""The modules to charge a client for a month: subscribed (not on trial, not suspended) on any day of it."""
+	"""The add-on charges of a client for a month. Monthly: subscribed on any day of the month. Annual: the year's fee on the invoice of
+	the month a subscription year starts. Trials and suspended rows are free."""
 	start, end = month_start(month), get_last_day(month)
 	out = []
 	for r in frappe.get_doc("Licence Client", client).get("ai_modules") or []:
-		if r.plan != SUBSCRIBED or getdate(r.from_date) > end or (r.to_date and getdate(r.to_date) < start) or flt(r.monthly_fee) <= 0:
+		if r.plan != SUBSCRIBED or flt(r.fee) <= 0:
 			continue
-		out.append({f: r.get(f) for f in AI_FIELDS})
+		who = _("for {0}").format(r.society) if r.society else _("for every society")
+		if r.billing == ANNUAL:
+			begins = year_starting_in(r.from_date, r.to_date, month)
+			if not begins:
+				continue
+			period = _("annual, {0} to {1}").format(frappe.utils.formatdate(begins, "MMM yyyy"),
+			                                       frappe.utils.formatdate(add_days(add_months(begins, 12), -1), "MMM yyyy"))
+		else:
+			if getdate(r.from_date) > end or (r.to_date and getdate(r.to_date) < start):
+				continue
+			period = _("monthly, {0}").format(frappe.utils.formatdate(start, "MMMM yyyy"))
+		out.append({**{f: r.get(f) for f in AI_FIELDS}, "note": f"{who}, {period}"})
 	return out
 
 
