@@ -20,6 +20,9 @@ from utility_billing.utility_billing import losses
 from utility_billing.utility_billing.mis import month_start
 from utility_billing.utility_billing import rights
 
+# The rules' version, kept on each finding (AI spec 9.2): change it whenever a check or a threshold's meaning changes.
+RULES_VERSION = "2026.12"
+ON, TRIAL, OFF = "On", "Trial", "Off"
 RESIDENTIAL_WORDS = ("resid", "domestic", "house")
 COMMERCIAL_PROPERTY = ("Shop", "Office", "Commercial Building")
 MULTIPLIER_FACTORS = (2, 5, 10, 20, 40)
@@ -393,12 +396,21 @@ def finding_key(society, check, subject_type, subject, month, extra=""):
 	return "|".join([society, check[:5], subject_type or "", subject or "", str(month or ""), extra or ""])[:140]
 
 
-def record(society, month, f) -> str:
-	"""Create the finding, or refresh an open one's figures. Returns 'new', 'updated' or 'kept' (closed, left alone)."""
+def modes(society) -> dict:
+	"""{check: On, Trial or Off} from the society's Revenue Assurance Checks table; a check that isn't listed is On (increment 82)."""
+	return {r.check_type: r.mode for r in frappe.get_all("RA Check Setting", filters={"parent": society, "parenttype": "Society"},
+	                                                   fields=["check_type", "mode"])}
+
+
+def record(society, month, f, trial=False) -> str:
+	"""Create the finding, or refresh an open one's figures. Returns 'new', 'updated' or 'kept' (closed, left alone). `trial`: raised
+	by a check on trial, so recorded and measured but kept off the work list and the dashboard; an open finding follows the check's
+	mode of the day, so a check taken off trial brings its open findings to the work list."""
 	m = f.get("month", month)
 	key = finding_key(society, f["check"], f["subject_type"], f["subject"], m, f.get("key_extra"))
 	name = frappe.db.get_value("RA Finding", {"finding_key": key})
-	values = {"score": cint(f["score"]), "amount_at_risk": flt(f["amount"]), "details": f["details"], "evidence": json.dumps(f.get("evidence") or {}, default=str)}
+	values = {"score": cint(f["score"]), "amount_at_risk": flt(f["amount"]), "details": f["details"], "evidence": json.dumps(f.get("evidence") or {}, default=str),
+	          "trial": 1 if trial else 0, "rules_version": RULES_VERSION}
 	if name:
 		if frappe.db.get_value("RA Finding", name, "status") == "Closed":
 			return "kept"
@@ -415,12 +427,19 @@ def run_checks(society, month) -> dict:
 	"""Run every check for one society and month; {check: {new, updated, kept}} and the totals."""
 	month = month_start(month)
 	s = settings(society)
+	mode = modes(society)
 	summary = defaultdict(lambda: defaultdict(int))
+	trial_new = 0
 	for check in CHECKS:
 		for f in check(society, month, s):
-			summary[f["check"]][record(society, month, f)] += 1
+			m = mode.get(f["check"], ON)
+			if m == OFF:
+				continue  # the society switched this check off
+			outcome = record(society, month, f, trial=m == TRIAL)
+			summary[f["check"]][outcome] += 1
+			trial_new += 1 if (m == TRIAL and outcome == "new") else 0
 	return {"society": society, "month": str(month), "by_check": {k: dict(v) for k, v in summary.items()},
-	        "new": sum(v["new"] for v in summary.values()), "updated": sum(v["updated"] for v in summary.values())}
+	        "new": sum(v["new"] for v in summary.values()), "updated": sum(v["updated"] for v in summary.values()), "trial": trial_new}
 
 
 @frappe.whitelist()
@@ -453,5 +472,6 @@ def monthly():
 
 def open_findings(society) -> tuple[int, float]:
 	"""(number of open findings, their revenue at risk) for the dashboard."""
-	r = frappe.db.sql("""select count(*), sum(amount_at_risk) from `tabRA Finding` where society = %s and status != 'Closed'""", society)[0]
+	r = frappe.db.sql("""select count(*), sum(amount_at_risk) from `tabRA Finding` where society = %s and status != 'Closed'
+	                     and ifnull(trial, 0) = 0""", society)[0]
 	return cint(r[0]), flt(r[1])

@@ -36,6 +36,8 @@ class MeterReading(Document):
 		# how much the checks matter, and the rules that made them (increment 80)
 		self.severity = engine.severity(self.checks)
 		self.checks_version = engine.RULES_VERSION if self.checks else None
+		if self.status == "Flagged" and self.checks:
+			self.flagged_for = self.checks  # stays when a correction clears the checks (increment 82: the Check Accuracy report)
 
 	def check_smart_meter(self):
 		"""A smart (AMI) meter's reading comes from the MDM and isn't typed, uploaded or corrected by hand (increment 47; user,

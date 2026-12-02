@@ -509,6 +509,7 @@ def _review_doc(name, allowed_status):
 
 
 # What a reviewer found (increment 80; AI-MTR-07), so that how often each check and each reader's flags were right can be counted.
+PHONE_VALUE_MARKS = ("the camera", "typed by the reader", "don't add up")  # the phone's notes about a register's value
 OUTCOMES = ("Valid unusual use", "Confirmed issue", "Data error", "Meter replaced or reset", "Estimated", "Other")
 
 
@@ -650,6 +651,11 @@ def correct_reading(name: str, present_reading: float, reason: str, outcome: str
 		frappe.throw(_("This is a smart meter's reading from the MDM: it isn't corrected by hand. Ask for a re-read; if the meter isn't "
 		               "communicating, tick Not Communicating on the reading and enter the meter reader's reading."))
 	r.corrected_from = r.present_reading
+	# the office's value replaces the phone's: what the phone said about how the value was read no longer applies (increment 82; a
+	# corrected phone reading stayed flagged for "the reader typed..." and needed a second approval). A meter number that differed
+	# or a reading taken far away still stands.
+	r.phone_review_note = "\n".join(x for x in cstr(r.phone_review_note).split("\n")
+	                                if x.strip() and not any(m in x for m in PHONE_VALUE_MARKS)) or None
 	r.correction_reason = reason.strip()
 	r.present_reading = flt(present_reading)
 	r.exception_code = None

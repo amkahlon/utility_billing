@@ -1,0 +1,52 @@
+{
+ "actions": [],
+ "creation": "2026-12-03 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "check_type",
+  "mode",
+  "note"
+ ],
+ "fields": [
+  {
+   "fieldname": "check_type",
+   "fieldtype": "Select",
+   "label": "Check",
+   "options": "RA-01 Consumption drop\nRA-02 Not billed\nRA-03 Meter records\nRA-04 Tariff or load mismatch\nRA-05 Repeated estimates\nRA-06 Wrong multiplier\nRA-07 Network imbalance\nRA-08 Unusual reversals or adjustments\nRA-10 Consumption outlier\nRA-11 Solar export anomaly",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 4
+  },
+  {
+   "fieldname": "mode",
+   "fieldtype": "Select",
+   "label": "Mode",
+   "options": "On\nTrial\nOff",
+   "default": "On",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 2,
+   "description": "On: findings go to the work list and the dashboard. Trial: findings are recorded and measured, but kept off the work list and the dashboard. Off: the check doesn't run."
+  },
+  {
+   "fieldname": "note",
+   "fieldtype": "Data",
+   "label": "Note",
+   "in_list_view": 1,
+   "columns": 4
+  }
+ ],
+ "index_web_pages_for_search": 1,
+ "links": [],
+ "modified": "2026-12-03 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "RA Check Setting",
+ "owner": "Administrator",
+ "states": [],
+ "row_format": "Dynamic",
+ "istable": 1,
+ "editable_grid": 1,
+ "permissions": []
+}

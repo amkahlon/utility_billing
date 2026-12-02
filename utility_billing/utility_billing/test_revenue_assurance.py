@@ -106,6 +106,52 @@ class IntegrationTestRevenueAssurance(IntegrationTestCase):
 		ra.run_checks(SOC, OCT)
 		self.assertEqual(frappe.db.get_value("RA Finding", f.name, "status"), "Closed")
 
+	# ---- increment 82: a check On, on Trial or Off; how often each was right
+	def modes(self, **by_check):
+		s = frappe.get_doc("Society", SOC)
+		s.set("ra_checks", [{"check_type": k, "mode": v} for k, v in by_check.items()])
+		s.save()
+
+	def test_a_check_on_trial_is_recorded_but_kept_off_the_work_list_and_one_switched_off_does_not_run(self):
+		drop, mult = "RA-01 Consumption drop", "RA-06 Wrong multiplier"
+		self.assertRaises(frappe.ValidationError, lambda: frappe.get_doc("Society", SOC).update(
+			{"ra_checks": [{"check_type": drop, "mode": "Trial"}, {"check_type": drop, "mode": "Off"}]}).save())  # listed twice
+		self.modes(**{drop: "Trial", mult: "Off"})
+		self.october()
+		out = ra.run_checks(SOC, OCT)
+		self.assertEqual((out["new"], out["trial"], self.findings("RA-06")), (1, 1, []))  # the multiplier check didn't run
+		(f,) = self.findings("RA-01")
+		self.assertEqual(frappe.db.get_value("RA Finding", f.name, ["trial", "rules_version"]), (1, ra.RULES_VERSION))
+		self.assertEqual(ra.open_findings(SOC), (0, 0.0))  # not on the dashboard
+		rows = mis.REPORTS["revenue_assurance"]["fn"](frappe._dict(society=SOC))["data"]
+		self.assertEqual(rows, [])  # nor in the findings report
+		acc = {(r["item"], r["mode"]): r for r in mis.REPORTS["check_accuracy"]["fn"](frappe._dict(society=SOC))["data"]}
+		self.assertEqual((acc[(drop, "Trial")]["raised"], acc[(drop, "Trial")]["waiting"], acc[(drop, "Trial")]["right_pct"]), (1, 1, None))
+		# the trial went well: the check is switched on, and its open finding comes to the work list at the next run
+		self.modes(**{mult: "Off"})
+		ra.run_checks(SOC, OCT)
+		self.assertEqual(frappe.db.get_value("RA Finding", f.name, "trial"), 0)
+		self.assertEqual(ra.open_findings(SOC)[0], 1)
+
+	def test_check_accuracy_counts_what_the_people_who_looked_found(self):
+		self.october(units=(80, 3000, 300, 300, 400))  # a drop, a multiplier jump and an outlier
+		ra.run_checks(SOC, OCT)
+
+		def close(check, result, **more):
+			f = frappe.get_doc("RA Finding", self.findings(check)[0].name)
+			f.update({"status": "Closed", "result": result, "notes": "Checked on site", **more})
+			f.save()
+
+		close("RA-01", "Detection bill", amount_recovered=11000)
+		close("RA-06", "No issue")
+		out = mis.REPORTS["check_accuracy"]["fn"](frappe._dict(society=SOC))
+		acc = {r["item"]: r for r in out["data"]}
+		self.assertEqual([(acc[k]["raised"], acc[k]["waiting"], acc[k]["right"], acc[k]["false_alarm"], acc[k]["right_pct"])
+		                  for k in ("RA-01 Consumption drop", "RA-06 Wrong multiplier", "RA-10 Consumption outlier")],
+		                 [(1, 0, 1, 0, 100.0), (1, 0, 0, 1, 0.0), (1, 1, 0, 0, None)])
+		self.assertEqual(acc["RA-01 Consumption drop"]["recovered"], 11000)
+		self.assertEqual([(s["label"], s["value"]) for s in out["summary"]], [("Raised", 3), ("Waiting", 1), ("Right % of those decided", 50.0)])
+
 	# ---- RA-02
 	def test_an_active_account_left_out_of_a_posted_run(self):
 		self.october()

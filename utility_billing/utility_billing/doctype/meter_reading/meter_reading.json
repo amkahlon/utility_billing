@@ -45,6 +45,7 @@
   "checks",
   "severity",
   "checks_version",
+  "flagged_for",
   "phone_review_note",
   "cb3",
   "raw_units",
@@ -452,12 +453,19 @@
    "label": "Review Outcome",
    "options": "\nValid unusual use\nConfirmed issue\nData error\nMeter replaced or reset\nEstimated\nOther",
    "description": "What the reviewer found. Counted per check and per reader, to see how often a flag was right."
+  },
+  {
+   "fieldname": "flagged_for",
+   "fieldtype": "Small Text",
+   "label": "Flagged For",
+   "read_only": 1,
+   "description": "What the checks found when the reading went to review. Kept after it is corrected or approved, to count how often each check was right."
   }
  ],
  "grid_page_length": 50,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 22:00:00.000000",
+ "modified": "2026-12-03 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Meter Reading",

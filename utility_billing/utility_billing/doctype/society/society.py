@@ -21,6 +21,7 @@ class Society(Document):
 		self.short_name = (self.short_name or "").strip().upper()
 
 	def validate(self):
+		check_ra_checks(self)
 		# The form can send numbers as text (for example a default of "10"), so convert first.
 		self.normalise_short_name()
 		self.normalise_website()
@@ -101,3 +102,12 @@ class Society(Document):
 	def validate_logo(self):
 		if self.logo and not re.search(r"\.(png|svg|jpe?g|webp)$", self.logo.split("?")[0], re.I):
 			frappe.throw(_("Logo must be a PNG, SVG, JPG or WebP image."))
+
+
+def check_ra_checks(doc):
+	"""A revenue assurance check is listed once (increment 82)."""
+	seen = set()
+	for r in doc.get("ra_checks") or []:
+		if r.check_type in seen:
+			frappe.throw(frappe._("Revenue assurance checks: {0} is listed twice.").format(r.check_type))
+		seen.add(r.check_type)

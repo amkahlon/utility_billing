@@ -167,6 +167,8 @@
   "ra_residential_max_kw",
   "ra_adjustment_limit",
   "ra_outlier_z",
+  "ra_checks_section",
+  "ra_checks",
   "golive_section",
   "opening_balance_account",
   "cb_golive",
@@ -1240,13 +1242,25 @@
    "label": "Old Bills' Due Dates by Month",
    "options": "Old Bill Due Date",
    "description": "Only the months whose bills fell due on another day."
+  },
+  {
+   "fieldname": "ra_checks_section",
+   "fieldtype": "Section Break",
+   "label": "Revenue Assurance Checks",
+   "description": "Each check is On unless listed here. Put a new or noisy check on Trial to see how often it is right (the Check Accuracy report) before its findings reach the work list; switch off one the society doesn't want."
+  },
+  {
+   "fieldname": "ra_checks",
+   "fieldtype": "Table",
+   "label": "Checks on Trial or Off",
+   "options": "RA Check Setting"
   }
  ],
  "grid_page_length": 50,
  "image_field": "logo",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-01 12:00:00.000000",
+ "modified": "2026-12-03 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Society",
