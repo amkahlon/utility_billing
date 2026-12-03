@@ -22,6 +22,11 @@ class Society(Document):
 
 	def validate(self):
 		check_ra_checks(self)
+		if self.get("qr_content") == "Bank or wallet merchant QR" and self.get("show_qr_code"):  # increment 90
+			from utility_billing.utility_billing import emvqr  # noqa: PLC0415
+
+			self.merchant_qr = (self.merchant_qr or "").strip()
+			emvqr.check(self.merchant_qr)
 		# The form can send numbers as text (for example a default of "10"), so convert first.
 		self.normalise_short_name()
 		self.normalise_website()

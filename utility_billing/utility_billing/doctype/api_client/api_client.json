@@ -146,7 +146,7 @@
    "fieldname": "payment_mode",
    "fieldtype": "Select",
    "label": "Paid By",
-   "options": "Bank Transfer\n1Link\nKuickpay\nCard",
+   "options": "Bank Transfer\n1Link\nKuickpay\nQR\nCard",
    "default": "Bank Transfer"
   },
   {

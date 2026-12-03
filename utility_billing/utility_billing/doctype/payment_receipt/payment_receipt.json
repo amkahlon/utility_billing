@@ -128,7 +128,7 @@
    "fieldname": "mode",
    "fieldtype": "Select",
    "label": "Mode",
-   "options": "Cash\nCheque\nPay Order\nCard\nBank Transfer\n1Link\nKuickpay",
+   "options": "Cash\nCheque\nPay Order\nCard\nBank Transfer\n1Link\nKuickpay\nQR",
    "reqd": 1
   },
   {

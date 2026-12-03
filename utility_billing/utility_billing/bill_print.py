@@ -348,7 +348,13 @@ def watermark_of(bill, duplicate):
 
 
 def qr_text(soc, bill, ref) -> str:
-	"""What the QR code holds: the reference number, or the society's payment link with the bill's values filled in."""
+	"""What the QR code holds: the reference number, the society's payment link with the bill's values filled in, or the society's
+	bank or wallet merchant QR with the bill's amount and reference number (increment 90; a printed bill carries the amount payable
+	by the due date)."""
+	if soc.get("qr_content") == "Bank or wallet merchant QR" and (soc.get("merchant_qr") or "").strip():
+		from utility_billing.utility_billing import emvqr  # noqa: PLC0415
+
+		return emvqr.for_bill(soc.get("merchant_qr"), flt(bill.payable_within_due), ref)
 	template = (soc.get("qr_link_template") or "").strip()
 	if soc.get("qr_content") != "Payment link" or not template:
 		return ref
@@ -356,6 +362,15 @@ def qr_text(soc, bill, ref) -> str:
 	for k, v in values.items():
 		template = template.replace(k, urllib.parse.quote(str(v), safe=""))
 	return template
+
+
+def payable_on(bill, day=None) -> float:
+	"""What a bill asks for on a day (QR-03): the amount by the due date, and after it the amount with the late payment surcharge."""
+	from frappe.utils import getdate, nowdate  # noqa: PLC0415
+
+	if bill.due_date and getdate(day or nowdate()) > getdate(bill.due_date) and flt(bill.payable_after_due):
+		return flt(bill.payable_after_due)
+	return flt(bill.payable_within_due)
 
 
 def labeller(language):

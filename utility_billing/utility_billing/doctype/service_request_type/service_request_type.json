@@ -17,7 +17,12 @@
   "steps_section",
   "steps",
   "docs_section",
-  "documents"
+  "documents",
+  "routing_section",
+  "send_to",
+  "default_team",
+  "routing_cb",
+  "default_person"
  ],
  "fields": [
   {
@@ -107,6 +112,39 @@
    "fieldtype": "Table",
    "label": "Documents",
    "options": "Service Document Template"
+  },
+  {
+   "fieldname": "routing_section",
+   "fieldtype": "Section Break",
+   "label": "Who Gets It"
+  },
+  {
+   "fieldname": "send_to",
+   "fieldtype": "Select",
+   "label": "Send To",
+   "options": "Team for the house's block\nSociety-wide team\nA chosen team",
+   "default": "Team for the house's block",
+   "description": "Team for the house's block: the department's team that covers the block, else its society-wide team. Society-wide team: the department's team that covers every block. A chosen team: the team below. When it finds no team, the next one is tried, and in the end the complaint desk is told."
+  },
+  {
+   "fieldname": "default_team",
+   "fieldtype": "Link",
+   "label": "Default Team",
+   "options": "Complaint Team",
+   "depends_on": "eval:doc.send_to=='A chosen team'",
+   "mandatory_depends_on": "eval:doc.send_to=='A chosen team'",
+   "description": "For the request's visits (its Field steps): a team of this society. Its department then holds the job."
+  },
+  {
+   "fieldname": "routing_cb",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "default_person",
+   "fieldtype": "Link",
+   "label": "Default Person",
+   "options": "User",
+   "description": "Optional: a member of the team who always gets this by name. Otherwise the whole team sees it and the first to accept takes it."
   }
  ],
  "index_web_pages_for_search": 1,

@@ -565,6 +565,24 @@ def verify_certificate(code: str):
 	        "issued_on": str(getdate(r.completed_on)), "society": frappe.db.get_value("Society", r.society, "society_name")}
 
 
+def tell_step_staff(doc, method=None):
+	"""A request that reached a step done at the office tells the society's users with that step's role (increment 90). A field step
+	has its field job, which tells the team (increment 89)."""
+	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	before = doc.get_doc_before_save()
+	if doc.status not in ("Open", "In Progress") or not cint(doc.current_step):
+		return
+	if before and cint(before.current_step) == cint(doc.current_step) and before.status == doc.status:
+		return
+	step = next((s for s in doc.steps if s.idx == cint(doc.current_step)), None)
+	if not step or step.step_kind == "Field" or not step.role or step.status != "Pending":
+		return
+	t = frappe.get_cached_value("Service Request Type", doc.request_type, "type_name") or doc.kind
+	users = [u for u in access.staff_with_role(step.role, doc.society) if u != frappe.session.user]
+	access._notify(users, doc, _("Request {0} waits for you: {1}, {2}").format(doc.name, t, step.step_name)[:140])
+
+
 def tell_consumer(sr, what=None):
 	"""The request's news for the consumer, in a line: received, a step done and the next one, completed, rejected or cancelled."""
 	from utility_billing.utility_billing import notify  # noqa: PLC0415

@@ -2737,6 +2737,70 @@ def t_field_jobs(d: Desk):
 		desk.call(f"{cm}.resolve", name=c2["name"], note="Closed at the end of the case.")  # leave nothing open on the test society
 	finally:
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+		USERS["fld"] = Desk()  # the new password above ended the field staff member's web session; later cases use it
+		USERS["fld"].login(EMAIL["fld"], pw)
+
+
+@case("QA-116", "Increment 90 (CMP-05, 6.3, DSH-01 to 03, QR-01 to 05): a type's chosen team and person; nobody found tells the desk; dashboard figures open lists that add up; the merchant QR is checked")
+def t_routing_dashboard_qr(d: Desk):
+	cm, dash = "utility_billing.utility_billing.complaints", "utility_billing.utility_billing.servicedash"
+	soc, desk = S["society"], USERS["cmp"]
+	module = "Complaints and Field Jobs"
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != module]
+	one = lambda doctype, **f: d.call("frappe.client.get_value", doctype=doctype, filters=json.dumps(f), fieldname="name")["name"]  # noqa: E731
+	society_before = d.get("Society", soc)
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": module, "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		d.call(f"{cm}.create_starting_list", society=soc)
+		electricity = one("Complaint Department", society=soc, department_name="Electricity")
+		voltage = one("Complaint Type", department=electricity, type_name="Low or high voltage")
+		tree = one("Complaint Type", society=soc, type_name="Fallen or dangerous tree")
+		shop = d.save_doc({"doctype": "Complaint Team", "department": electricity, "team_name": f"Meter shop {RUN}", "members": [{"user": EMAIL["fld"]}]})["name"]
+		# a type's chosen team and person, saved as the form sends them
+		expect_error(lambda: d.save_doc(dict(d.get("Complaint Type", voltage), send_to="A chosen team", default_team="")), "default team")
+		d.save_doc(dict(d.get("Complaint Type", voltage), send_to="A chosen team", default_team=shop, default_person=EMAIL["fld"]))
+		live = d.call("frappe.client.get_list", doctype="Connection", filters=json.dumps({"society": soc, "status": "Active"}), limit_page_length=1)[0]["name"]
+		c = desk.save_doc({"doctype": "Complaint", "connection": live, "society": soc, "department": electricity, "complaint_type": voltage, "source": "Phone"})
+		eq((c["status"], c["team"], c["assigned_to"]), ("Assigned", shop, EMAIL["fld"]), "the type's chosen team and person get it")
+		mine = USERS["fld"].call("frappe.client.get_list", doctype="Notification Log", filters=json.dumps({"document_name": c["name"]}), fields=json.dumps(["subject"]))
+		eq(any("is yours" in (m["subject"] or "") for m in mine), True, "the person is told it is theirs")
+		# nobody found: the desk is told
+		t = desk.save_doc({"doctype": "Complaint", "society": soc, "complaint_type": tree, "location_note": f"Park gate {RUN}", "source": "Phone"})
+		eq((t["status"], t.get("team")), ("Registered", None), "no team for that department")
+		told = desk.call("frappe.client.get_list", doctype="Notification Log", filters=json.dumps({"document_name": t["name"]}), fields=json.dumps(["subject"]))
+		eq(any("has no team" in (m["subject"] or "") for m in told), True, "the complaint desk is told")
+		# the dashboard: every count opens a list of that many records (AT-17), as the complaint desk sees them
+		for tab in ("complaints", "services", "field"):
+			fig = desk.call(f"{dash}.get", society=soc, tab=tab)
+			for tile in fig["tiles"]:
+				if isinstance(tile["value"], int) and tile["drill"]:
+					got = desk.call("frappe.client.get_count", doctype=tile["drill"]["doctype"], filters=json.dumps(tile["drill"]["filters"]))
+					eq(got, tile["value"], f"{tab}: {tile['label']} opens a list that adds up")
+		fig = desk.call(f"{dash}.get", society=soc, tab="complaints")
+		eq({t["key"]: t["value"] for t in fig["tiles"]}["open"] >= 2, True, "the two new complaints are open")
+		expect_error(lambda: USERS["fld"].call(f"{dash}.get", society=soc))  # field staff don't see it
+		# the bill's merchant QR is checked when the society saves it
+		expect_error(lambda: d.save_doc(dict(d.get("Society", soc), show_qr_code=1, qr_content="Bank or wallet merchant QR",
+		                                     merchant_qr="https://pay.example.pk/?ref=1")), "isn't the text of a bank or wallet QR")
+		def f(tag, value):
+			return f"{tag}{len(value):02d}{value}"
+		def crc(text):
+			v = 0xFFFF
+			for b in text.encode():
+				v ^= b << 8
+				for _ in range(8):
+					v = ((v << 1) ^ 0x1021) & 0xFFFF if v & 0x8000 else (v << 1) & 0xFFFF
+			return f"{v:04X}"
+		body = f("00", "01") + f("01", "11") + f("26", f("00", "pk.raast.p2m") + f("01", "PK0000000012345")) + f("52", "0000") + f("53", "586") + f("58", "PK") + f("59", "QA SOCIETY") + f("60", "LAHORE") + "6304"
+		saved = d.save_doc(dict(d.get("Society", soc), show_qr_code=1, qr_content="Bank or wallet merchant QR", merchant_qr=body + crc(body)))
+		eq((saved["qr_content"], saved["merchant_qr"]), ("Bank or wallet merchant QR", body + crc(body)), "a merchant QR in the layout is kept")
+		for name in (c["name"], t["name"]):  # leave nothing open on the test society
+			desk.call(f"{cm}.reject" if name == t["name"] else f"{cm}.resolve", name=name, **({"reason": "End of the case."} if name == t["name"] else {"note": "End of the case."}))
+	finally:
+		d.save_doc(dict(d.get("Society", soc), show_qr_code=society_before.get("show_qr_code"), qr_content=society_before.get("qr_content") or "Reference number",
+		                merchant_qr=society_before.get("merchant_qr")))
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
 
 
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")

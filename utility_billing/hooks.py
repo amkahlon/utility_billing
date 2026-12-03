@@ -40,7 +40,8 @@ from utility_billing.ui_version import ui_version  # noqa: E402
 _V = ui_version()
 app_include_css = f"/assets/utility_billing/css/ub_theme.css?v={_V}"
 web_include_css = f"/assets/utility_billing/css/ub_theme.css?v={_V}"
-app_include_js = [f"/assets/utility_billing/js/approval.js?v={_V}", f"/assets/utility_billing/js/ub_map.js?v={_V}", f"/assets/utility_billing/js/ub_desk.js?v={_V}"]
+app_include_js = [f"/assets/utility_billing/js/approval.js?v={_V}", f"/assets/utility_billing/js/ub_map.js?v={_V}", f"/assets/utility_billing/js/ub_desk.js?v={_V}",
+                  f"/assets/utility_billing/js/ub_alerts.js?v={_V}"]
 boot_session = "utility_billing.boot.boot_session"
 # our own browser-tab icon and loading screen in place of the platform's (user, 2026-11-21; increment 42)
 website_context = {"favicon": "/assets/utility_billing/images/utility-billing-logo.svg",
@@ -119,14 +120,14 @@ doc_events = {
 	# superseded bills print; other cancelled documents still don't (user, 2026-11-21; bill_print.guard_cancelled_print)
 	"*": {"before_print": "utility_billing.utility_billing.bill_print.guard_cancelled_print"},
 	"Utility Bill": {"on_submit": "utility_billing.utility_billing.events.bill_issued"},
-	# a request at a field step gets a field job (increment 89)
-	"Service Request": {"on_update": "utility_billing.utility_billing.fieldjobs.request_changed"},
 	"Payment Receipt": {"on_submit": "utility_billing.utility_billing.events.payment_posted",
 	                    "on_cancel": "utility_billing.utility_billing.events.payment_reversed"},
 	"Connection": {"on_update": "utility_billing.utility_billing.events.connection_changed"},
 	# a request at a field step also gets a field job (increment 89)
+	# a request at a field step also gets a field job (increment 89); a step for the office tells its role (increment 90)
 	"Service Request": {"on_update": ["utility_billing.utility_billing.events.service_request_changed",
-	                                  "utility_billing.utility_billing.fieldjobs.request_changed"]},
+	                                  "utility_billing.utility_billing.fieldjobs.request_changed",
+	                                  "utility_billing.utility_billing.servicereq.tell_step_staff"]},
 }
 
 # Numbers and codes that identify something are refused when already used, ignoring case, spaces and dashes (user, 2026-11-15).
