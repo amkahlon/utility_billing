@@ -16,7 +16,7 @@ import secrets
 import frappe
 from frappe import _
 from frappe.model.naming import getseries
-from frappe.utils import add_days, cint, flt, getdate, now_datetime, nowdate
+from frappe.utils import add_days, cint, cstr, flt, getdate, now_datetime, nowdate
 
 from utility_billing.utility_billing import account, holders
 from utility_billing.utility_billing.doctype.security_deposit.security_deposit import held
@@ -563,6 +563,37 @@ def verify_certificate(code: str):
 		return {"valid": False}
 	return {"valid": True, "certificate_no": r.certificate_no, "account": r.connection, "consumer": r.consumer_name,
 	        "issued_on": str(getdate(r.completed_on)), "society": frappe.db.get_value("Society", r.society, "society_name")}
+
+
+@frappe.whitelist(methods=["POST"])
+def ask_info(request: str, question: str | None = None):
+	"""SRV-04: the office asks the resident for more information. Whoever may do the current step asks; the resident is told and
+	answers in the app (or at the office)."""
+	sr = frappe.get_doc("Service Request", request)
+	if sr.status not in ("Open", "In Progress"):
+		frappe.throw(_("Only an open request can ask for more."))
+	check_can_do(sr, _step(sr, sr.current_step), frappe.session.user)
+	if not cstr(question).strip():
+		frappe.throw(_("Say what is needed."))
+	sr.info_requested, sr.info_question, sr.info_answer = 1, cstr(question).strip()[:1000], None
+	sr.flags.ignore_permissions = True
+	sr.save()
+	tell_consumer(sr, _("waiting for you: {0}").format(sr.info_question))
+	return {"name": sr.name, "info_requested": 1}
+
+
+def answered(request, answer):
+	"""The resident's answer from the app (SRV-04): kept on the request, and the current step's people are told."""
+	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	sr = frappe.get_doc("Service Request", request)
+	sr.info_requested, sr.info_answer = 0, cstr(answer)[:2000] or _("(photos sent)")
+	sr.flags.ignore_permissions = True
+	sr.save()
+	step = next((s for s in sr.steps if s.idx == cint(sr.current_step)), None)
+	if step and step.role:
+		access._notify(access.staff_with_role(step.role, sr.society), sr, _("Request {0}: the resident answered").format(sr.name))
+	return sr.name
 
 
 def tell_step_staff(doc, method=None):

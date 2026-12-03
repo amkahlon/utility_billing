@@ -127,10 +127,48 @@ def _calling_client():
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
-def licence_status():
-	"""Called every day by a society's site with its licence key: the client's status and the AI modules it may use."""
+def licence_status(directory=None):
+	"""Called every day by a society's site with its licence key: the client's status and the AI modules it may use. The site also
+	sends its societies that offer the resident app, for the app's society directory (increment 91)."""
 	client = _calling_client()
+	if directory is not None:
+		keep_directory(client.name, directory)
 	return {"status": client.status, **licence_reply(client.name)}
+
+
+def directory_entries() -> list[dict]:
+	"""A society's site: its societies that offer the resident app, as the app's directory shows them (APP-01)."""
+	site = frappe.utils.get_url()
+	return [{"society": s.name, "society_name": s.society_name, "address": s.address, "site_url": site}
+	        for s in frappe.get_all("Society", fields=["name", "society_name", "address"]) if module_on(RESIDENT_APP, s.name)]
+
+
+def keep_directory(client, entries):
+	"""The control site keeps what a client's site sent, in place of what it sent before."""
+	rows = frappe.parse_json(entries) if isinstance(entries, str) else (entries or [])
+	frappe.db.delete("Society Directory Entry", {"client": client})
+	for x in rows[:200]:
+		if not isinstance(x, dict) or not x.get("society"):
+			continue
+		frappe.get_doc({"doctype": "Society Directory Entry", "client": client, "society": str(x["society"])[:140],
+		                "society_name": str(x.get("society_name") or x["society"])[:140], "address": str(x.get("address") or "")[:500] or None,
+		                "site_url": str(x.get("site_url") or frappe.db.get_value("Licence Client", client, "site_url") or "")[:200],
+		                "updated_on": now_datetime()}).insert(ignore_permissions=True)
+
+
+@frappe.whitelist(allow_guest=True, methods=["POST"])
+def directory(q=None):
+	"""The resident app's society search (APP-01), on the control site: societies of active clients matching the words, with the
+	address of their site. Only names, addresses and site addresses are public."""
+	if not is_control():
+		frappe.throw(_("The society directory is on the SoftVerx control site."))
+	active = frappe.get_all("Licence Client", filters={"status": "Active"}, pluck="name")
+	filters = {"client": ["in", active or ["-"]]}
+	words = (q or "").strip()
+	or_filters = {"society_name": ["like", f"%{words}%"], "society": ["like", f"%{words}%"]} if words else None
+	rows = frappe.get_all("Society Directory Entry", filters=filters, or_filters=or_filters, fields=["society", "society_name", "address", "site_url"],
+	                      order_by="society_name", limit=30)
+	return {"societies": rows}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -428,7 +466,7 @@ def fetch_ai_modules() -> bool:
 		return False
 	url = s.control_url.rstrip("/") + "/api/method/utility_billing.utility_billing.licensing.licence_status"
 	try:
-		r = requests.post(url, json={}, headers={KEY_HEADER: key}, timeout=30)
+		r = requests.post(url, json={"directory": directory_entries()}, headers={KEY_HEADER: key}, timeout=30)
 		reply = (r.json() or {}).get("message") or {} if r.status_code == 200 else {}
 	except Exception:  # noqa: BLE001
 		return False

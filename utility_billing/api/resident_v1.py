@@ -1,0 +1,679 @@
+# Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
+"""The resident app's API, version 1 (increment 91; APP-01 to 15, SRV-01 to 04, NTF-03, SEC-01 to 08).
+
+Sign-in without an SMS provider (user, 2026-12-03: "Yes, bill code + desk"): the bill's house code and a PIN, or a request the
+complaint desk approves. After sign-in the phone sends its token in the X-Resident-Token header on every call. A resident sees
+only the houses linked to them, checked on every call (SEC-01), and never changes a bill, reading, tariff or balance (SEC-06).
+A request or complaint carries the phone's own ID, so one sent twice is recorded once (SEC-07).
+
+Errors: PhoneRefused (403) refuses the whole phone (blocked, signed out, the society has no Resident App) with the reason;
+Refused (417) a step (a wrong code or PIN, too many tries); anything missing is 417 with its message.
+Changes stay backward compatible within v1; a breaking change gets resident_v2 beside it.
+"""
+
+import base64
+import functools
+import hashlib
+import time
+
+import frappe
+from frappe import _
+from frappe.utils import add_months, cint, cstr, flt, get_datetime, getdate, now_datetime, nowdate
+
+from utility_billing.api.field_v1 import PhoneRefused
+from utility_billing.utility_billing import residents as R
+from utility_billing.utility_billing import resident_notices as N
+
+VERSION = "1.0.0"
+TOKEN_HEADER = "X-Resident-Token"
+RATE_PER_MINUTE = 120
+PHOTO_MAX = 5 * 1024 * 1024
+BILL_MONTHS = 12
+
+
+def _refuse(message):
+	frappe.throw(message, exc=PhoneRefused, title=_("Not allowed"))
+
+
+def _ok_module(society):
+	refused = R.module_refusal(society)
+	if refused:
+		_refuse(refused)
+
+
+def _rate_ok(key) -> bool:
+	k = f"ums_resident_rate|{frappe.local.site}|{key}|{int(time.time() // 60)}"
+	n = frappe.cache.incr(k)
+	if n == 1:
+		frappe.cache.expire(k, 70)
+	return n <= RATE_PER_MINUTE
+
+
+def _phone_of(token):
+	if not cstr(token).strip():
+		_refuse(_("Sign in first."))
+	p = frappe.db.get_value("Resident Phone", {"token_hash": R.token_hash(token)}, ["name", "resident", "status", "society", "last_seen"], as_dict=True)
+	if not p or p.status != R.ACTIVE:
+		_refuse(_("This phone is signed out or blocked. Sign in again, or ask the society's office."))
+	if frappe.db.get_value("Resident", p.resident, "status") != R.ACTIVE:
+		_refuse(_("This app account is blocked or deleted. Ask the society's office."))
+	return p
+
+
+def endpoint(fn):
+	"""A resident API method: POST only, the phone's token checked, refused when the account or phone is not active."""
+
+	@functools.wraps(fn)
+	def guarded(**kwargs):
+		kwargs.pop("cmd", None)
+		in_request = getattr(frappe.local, "request", None) is not None
+		token = (frappe.get_request_header(TOKEN_HEADER) if in_request else None) or kwargs.get("resident_token")
+		kwargs.pop("resident_token", None)
+		phone = _phone_of(token)
+		if not _rate_ok(phone.name):
+			frappe.throw(_("Too many calls from this phone; it will try again shortly."))
+		if not phone.last_seen or (now_datetime() - get_datetime(phone.last_seen)).total_seconds() > 300:
+			frappe.db.set_value("Resident Phone", phone.name, "last_seen", now_datetime(), update_modified=False)
+		return fn(phone, **kwargs)
+
+	return frappe.whitelist(allow_guest=True, methods=["POST"])(guarded)
+
+
+def guest(fn):
+	"""A method used before sign-in: POST only, limited per phone ID."""
+
+	@functools.wraps(fn)
+	def limited(**kwargs):
+		kwargs.pop("cmd", None)
+		if not _rate_ok("guest:" + (cstr(kwargs.get("device_id")).strip() or cstr(getattr(frappe.local, "request_ip", "")))):
+			frappe.throw(_("Too many tries from this phone; wait a minute."))
+		return fn(**kwargs)
+
+	return frappe.whitelist(allow_guest=True, methods=["POST"])(limited)
+
+
+def as_system(fn, *args, **kwargs):
+	"""Steps the resident's app takes on the office's records (a complaint registered, confirmed): run as the system, after the
+	resident's own right to that record was checked."""
+	user = frappe.session.user
+	frappe.set_user("Administrator")
+	try:
+		return fn(*args, **kwargs)
+	finally:
+		frappe.set_user(user)
+
+
+# ---------------------------------------------------------------- the society (APP-01, 14)
+def _society_card(society):
+	s = frappe.db.get_value("Society", society, ["name", "society_name", "logo", "phone", "email", "address", "office_hours"], as_dict=True)
+	return {"society": s.name, "name": s.society_name, "logo": frappe.utils.get_url(s.logo) if s.logo else None, "phone": s.phone,
+	        "email": s.email, "address": s.address, "office_hours": s.office_hours}
+
+
+@guest
+def society_info(society=None, device_id=None):
+	"""The societies on this server that offer the resident app, or one of them: name, logo and the office's contacts."""
+	names = [society] if society else frappe.get_all("Society", pluck="name")
+	return {"api_version": VERSION, "societies": [_society_card(s) for s in names if frappe.db.exists("Society", s) and not R.module_refusal(s)]}
+
+
+@endpoint
+def contacts(phone, society=None):
+	"""APP-14: the office's address, hours and phone numbers, and each department's emergency number."""
+	society = society or phone.society
+	if society not in {h.society for h in R.houses_of(phone.resident)} | {phone.society}:
+		raise frappe.PermissionError(_("Not your society."))
+	deps = frappe.get_all("Complaint Department", filters={"society": society, "enabled": 1, "emergency_contact": ["is", "set"]},
+	                      fields=["department_name", "emergency_contact"], order_by="department_name")
+	return {**_society_card(society), "emergency": [{"department": d.department_name, "phone": d.emergency_contact} for d in deps]}
+
+
+# ---------------------------------------------------------------- sign-in (APP-02, 03; SEC-03, 08)
+def _houses_out(resident):
+	rows = frappe.get_all("Resident House", filters={"resident": resident, "status": ["in", [R.LINKED, R.PENDING, R.REFUSED]]},
+	                      fields=["name", "connection", "society", "property", "house_no", "block", "status", "role", "refuse_reason", "valid_until"],
+	                      order_by="creation asc")
+	today = getdate(nowdate())
+	out = []
+	for h in rows:
+		if h.status == R.LINKED and h.valid_until and getdate(h.valid_until) < today:
+			continue
+		out.append({"id": h.name, "house": h.property or h.connection, "house_no": h.house_no, "block": h.block, "society": h.society,
+		            "society_name": frappe.db.get_value("Society", h.society, "society_name"), "status": h.status, "role": h.role,
+		            "reason": h.refuse_reason if h.status == R.REFUSED else None})
+	return out
+
+
+def _signed_in(resident, conn, device_id, device_name, platform, app_version):
+	phone, token = R.new_phone(resident, conn.society, device_id, device_name, platform, app_version)
+	r = frappe.db.get_value("Resident", resident, ["name", "full_name", "mobile_no", "language"], as_dict=True)
+	return {"token": token, "phone": phone, "resident": {"id": r.name, "name": r.full_name, "mobile": r.mobile_no, "language": r.language},
+	        "houses": _houses_out(resident), "api_version": VERSION, "server_time": str(now_datetime())}
+
+
+def _account_for(mobile, pin, conn=None):
+	"""The existing account with this mobile number, when the PIN fits. A forgotten PIN is replaced when the bill's code was given
+	for a house already linked to the account (the person holds that bill)."""
+	mobile = R.clean_mobile(mobile)
+	if not mobile:
+		return None
+	r = frappe.db.get_value("Resident", {"mobile_no": mobile, "status": ["!=", R.DELETED]}, ["name", "pin_hash", "status"], as_dict=True)
+	if not r:
+		return None
+	if r.status == R.BLOCKED:
+		_refuse(_("This app account is blocked. Ask the society's office."))
+	R.refuse_if_locked(("pin", mobile))
+	if R.pin_fits(r.pin_hash, pin):
+		R.clear_tries("pin", mobile)
+		return r.name
+	if conn and frappe.db.exists("Resident House", {"resident": r.name, "connection": conn.name, "status": R.LINKED}):
+		frappe.db.set_value("Resident", r.name, "pin_hash", R.hash_pin(R.check_pin_form(pin)))
+		return r.name
+	R.note_wrong("pin", mobile)
+	frappe.throw(_("Wrong PIN for this mobile number. Try again, or link with the bill's code, or ask the office."), R.Refused)
+
+
+def _account_of(reference_no):
+	conn = R.connection_by_reference(reference_no)
+	if not conn:
+		frappe.throw(_("No account has this reference number. Check it on the bill."), R.Refused)
+	_ok_module(conn.society)
+	return conn
+
+
+@guest
+def link_with_code(reference_no=None, house_code=None, device_id=None, full_name=None, mobile_no=None, pin=None, device_name=None,
+                   platform=None, app_version=None, agreed=None, resident_token=None):
+	"""Link a house with the code on its bill (APP-02). Signed in already (resident_token): the house is added to the account.
+	Otherwise the mobile number and PIN find an existing account, or a new account is made with the name and PIN given."""
+	R.refuse_if_locked(("device", device_id), ("account", cstr(reference_no)))
+	conn = _account_of(reference_no)
+	if not R.code_fits(conn.name, house_code):
+		R.note_wrong("device", device_id)
+		R.note_wrong("account", cstr(reference_no))
+		frappe.throw(_("This code doesn't match the latest bill of this account. Check the code on the bill."), R.Refused)
+	R.clear_tries("device", device_id)
+	R.clear_tries("account", cstr(reference_no))
+	if resident_token:
+		phone = _phone_of(resident_token)
+		R.link(phone.resident, conn, R.BILL_CODE)
+		return {"houses": _houses_out(phone.resident), "api_version": VERSION}
+	resident = _account_for(mobile_no, pin, conn)
+	if not resident:
+		if not cint(agreed):
+			frappe.throw(_("Agree to what the app collects first."))
+		resident = R.new_resident(full_name, mobile_no, pin, society=conn.society).name
+	R.link(resident, conn, R.BILL_CODE)
+	return _signed_in(resident, conn, device_id, device_name, platform, app_version)
+
+
+@guest
+def ask_desk(reference_no=None, full_name=None, mobile_no=None, cnic_last4=None, pin=None, device_id=None, note=None, device_name=None,
+             platform=None, app_version=None, agreed=None, resident_token=None):
+	"""Without the bill (APP-03): the complaint desk checks the name and the CNIC's last four digits and approves or refuses
+	(OFF-04). The phone is signed in to its account at once; the house shows as waiting until the desk decides."""
+	conn = _account_of(reference_no)
+	last4 = "".join(ch for ch in cstr(cnic_last4) if ch.isdigit())
+	if len(last4) != 4:
+		frappe.throw(_("Give the last four digits of the account holder's CNIC."))
+	if resident_token:
+		resident = _phone_of(resident_token).resident
+	else:
+		if not R.clean_mobile(mobile_no):
+			frappe.throw(_("Give your mobile number, so the office can call you."))
+		resident = _account_for(mobile_no, pin)
+		if not resident:
+			if not cint(agreed):
+				frappe.throw(_("Agree to what the app collects first."))
+			resident = R.new_resident(full_name, mobile_no, pin, society=conn.society).name
+	house = R.link(resident, conn, R.DESK, status=R.PENDING, cnic_last4=last4, note=cstr(note).strip()[:500] or None)
+	if frappe.db.get_value("Resident House", house, "status") == R.PENDING:
+		R.desk_told_of_request(house)
+	if resident_token:
+		return {"houses": _houses_out(resident), "api_version": VERSION}
+	return _signed_in(resident, conn, device_id, device_name, platform, app_version)
+
+
+@endpoint
+def houses(phone):
+	"""The resident's houses: linked, waiting for the desk, or refused with the reason (request status)."""
+	return {"houses": _houses_out(phone.resident), "api_version": VERSION}
+
+
+@endpoint
+def sign_out(phone):
+	frappe.db.set_value("Resident Phone", phone.name, {"status": R.SIGNED_OUT, "token_hash": None, "push_token": None})
+	return {"signed_out": True}
+
+
+@endpoint
+def delete_account(phone, pin=None):
+	"""APP-15: the account is deleted from inside the app; the house's billing is untouched."""
+	if not R.pin_fits(frappe.db.get_value("Resident", phone.resident, "pin_hash"), pin):
+		frappe.throw(_("Enter your PIN to delete the account."), R.Refused)
+	R.forget(phone.resident)
+	return {"deleted": True}
+
+
+@endpoint
+def register_push(phone, push_token=None, platform=None):
+	"""The phone's push address (it changes from time to time)."""
+	frappe.db.set_value("Resident Phone", phone.name, {"push_token": cstr(push_token).strip()[:400] or None, "platform": cstr(platform)[:40] or None})
+	return {"ok": True}
+
+
+# ---------------------------------------------------------------- home, bills, payments (APP-05 to 07, 11)
+def _house_conns(phone, house):
+	mine = R.my_property_connections(phone.resident)
+	if house not in mine:
+		raise frappe.PermissionError(_("This house isn't linked to your app account."))
+	for c in mine[house]:
+		_ok_module(frappe.db.get_value("Connection", c, "society"))
+	return mine[house]
+
+
+def _latest_bill(connection):
+	return frappe.db.get_value("Utility Bill", {"connection": connection, "docstatus": 1, "status": ["!=", "Superseded"]},
+	                           ["name", "billing_month", "issue_date", "due_date", "payable_within_due", "payable_after_due", "outstanding_amount", "utility"],
+	                           as_dict=True, order_by="billing_month desc, issue_date desc")
+
+
+@endpoint
+def home(phone, house=None):
+	"""APP-05: for each account of the house, the current bill, due date, what is payable now and after the due date, paid or not,
+	and the last payment."""
+	from utility_billing.utility_billing import account, bill_print  # noqa: PLC0415
+
+	out = []
+	for c in _house_conns(phone, house):
+		conn = frappe.db.get_value("Connection", c, ["name", "utility", "reference_no", "status"], as_dict=True)
+		bill = _latest_bill(c)
+		owed = flt(account.balance(c))
+		paid = frappe.db.get_value("Payment Receipt", {"connection": c, "docstatus": 1}, ["name", "payment_date", "amount"], as_dict=True,
+		                           order_by="payment_date desc, creation desc")
+		out.append({"account": c, "utility": conn.utility, "reference_no": conn.reference_no, "status": conn.status, "owed_now": max(owed, 0),
+		            "bill": {"id": bill.name, "month": str(bill.billing_month), "due_date": str(bill.due_date or ""),
+		                     "payable_by_due_date": flt(bill.payable_within_due), "payable_after_due_date": flt(bill.payable_after_due),
+		                     "payable_today": bill_print.payable_on(bill) if owed > 0 else 0, "paid": owed <= 0} if bill else None,
+		            "last_payment": {"receipt": paid.name, "date": str(paid.payment_date), "amount": flt(paid.amount)} if paid else None})
+	outage = None
+	prop = frappe.db.get_value("Connection", out[0]["account"], "property") if out else None
+	if prop:
+		from utility_billing.utility_billing import outages  # noqa: PLC0415
+
+		outage = outages.known(prop)
+	return {"house": house, "accounts": out, "outage": outage, "server_time": str(now_datetime())}
+
+
+def _my_bill(phone, bill):
+	b = frappe.db.get_value("Utility Bill", bill, ["name", "connection", "docstatus", "status", "society"], as_dict=True)
+	if not b or b.docstatus != 1 or b.connection not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This bill isn't one of your houses'."))
+	_ok_module(b.society)
+	return b
+
+
+@endpoint
+def bills(phone, account=None):
+	"""APP-06: the account's bills of the last 12 months."""
+	if account not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This house isn't linked to your app account."))
+	since = add_months(getdate(nowdate()), -BILL_MONTHS)
+	rows = frappe.get_all("Utility Bill", filters={"connection": account, "docstatus": 1, "billing_month": [">=", since], "status": ["!=", "Superseded"]},
+	                      fields=["name", "billing_month", "issue_date", "due_date", "payable_within_due", "payable_after_due"], order_by="billing_month desc")
+	return {"bills": [{"id": r.name, "month": str(r.billing_month), "issued": str(r.issue_date or ""), "due_date": str(r.due_date or ""),
+	                   "payable_by_due_date": flt(r.payable_within_due), "payable_after_due_date": flt(r.payable_after_due)} for r in rows]}
+
+
+@endpoint
+def bill_pdf(phone, bill=None):
+	"""APP-06: the bill as issued (the same PDF the office prints), as base64; its opening is recorded."""
+	from utility_billing.utility_billing import bill_print  # noqa: PLC0415
+
+	b = _my_bill(phone, bill)
+	N.bill_opened(phone.resident, b.name)
+	return {"bill": b.name, "file_name": f"{b.name}.pdf", "content_b64": base64.b64encode(bill_print.pdf_of([b.name])).decode()}
+
+
+@endpoint
+def receipts(phone, account=None):
+	if account not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This house isn't linked to your app account."))
+	since = add_months(getdate(nowdate()), -BILL_MONTHS)
+	rows = frappe.get_all("Payment Receipt", filters={"connection": account, "docstatus": 1, "payment_date": [">=", since]},
+	                      fields=["name", "payment_date", "amount", "mode"], order_by="payment_date desc")
+	return {"receipts": [{"id": r.name, "date": str(r.payment_date), "amount": flt(r.amount), "channel": _(r.mode or "")} for r in rows]}
+
+
+@endpoint
+def receipt_pdf(phone, receipt=None):
+	from utility_billing import pdf as ubpdf  # noqa: PLC0415
+	from utility_billing.utility_billing import account_print  # noqa: PLC0415
+
+	r = frappe.db.get_value("Payment Receipt", receipt, ["name", "connection", "docstatus"], as_dict=True)
+	if not r or r.docstatus != 1 or r.connection not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This receipt isn't one of your houses'."))
+	html = account_print.wrap(account_print.receipt_html(r.name), r.name)
+	return {"receipt": r.name, "file_name": f"{r.name}.pdf", "content_b64": base64.b64encode(ubpdf.render(html, options=dict(account_print.RECEIPT_PDF))).decode()}
+
+
+@endpoint
+def pay_info(phone, bill=None):
+	"""APP-07: the payment QR with the amount payable today (QR-03), the reference number to copy, and the society's channels."""
+	from utility_billing.utility_billing import bill_print, emvqr  # noqa: PLC0415
+
+	b = _my_bill(phone, bill)
+	doc = frappe.get_doc("Utility Bill", b.name)
+	ref = frappe.db.get_value("Connection", doc.connection, "reference_no")
+	soc = frappe.get_cached_doc("Society", doc.society)
+	today = bill_print.payable_on(doc)
+	qr = ref
+	if soc.get("qr_content") == "Bank or wallet merchant QR" and (soc.get("merchant_qr") or "").strip():
+		qr = emvqr.for_bill(soc.merchant_qr, today, ref)
+	elif soc.get("qr_content") == "Payment link":
+		qr = bill_print.qr_text(soc, frappe._dict(doc.as_dict(), payable_within_due=today), ref)
+	channels = [{"bank": a.bank_name, "title": a.get("account_title"), "account": a.get("account_no") or a.get("iban"), "channel": a.get("channel")}
+	            for a in (soc.get("bank_accounts") or [])]
+	return {"bill": b.name, "reference_no": ref, "amount_today": today, "due_date": str(doc.due_date or ""), "qr": qr, "qr_kind": soc.get("qr_content") or "Reference number",
+	        "channels": channels, "instructions": soc.get("payment_instructions")}
+
+
+@endpoint
+def outages(phone, house=None):
+	"""APP-11: current and planned outages on the house."""
+	conns = _house_conns(phone, house)
+	prop = frappe.db.get_value("Connection", conns[0], "property") if conns else None
+	if not prop:
+		return {"outages": []}
+	rows = frappe.db.sql("""select distinct o.name, o.status, o.planned, o.cause, o.starts_on, o.expected_restoration, o.utility from `tabOutage` o
+	                        join `tabOutage House` h on h.parent = o.name where h.property = %s and o.status in ('Active', 'Planned')
+	                        order by o.starts_on""", prop, as_dict=True)
+	return {"outages": [{"id": r.name, "status": r.status, "planned": cint(r.planned), "cause": r.cause, "utility": r.utility, "since": str(r.starts_on or ""),
+	                     "expected": str(r.expected_restoration or "")} for r in rows]}
+
+
+# ---------------------------------------------------------------- complaints (APP-09, 10)
+@endpoint
+def complaint_types(phone, house=None):
+	"""The departments and complaint types of the house's society that are switched on (any utility or society service)."""
+	conns = _house_conns(phone, house)
+	society = frappe.db.get_value("Connection", conns[0], "society")
+	deps = frappe.get_all("Complaint Department", filters={"society": society, "enabled": 1}, fields=["name", "department_name", "department_name_ur"],
+	                      order_by="department_name")
+	out = []
+	for d in deps:
+		types = frappe.get_all("Complaint Type", filters={"department": d.name, "enabled": 1},
+		                       fields=["name", "type_name", "type_name_ur", "common_area", "safety_advice", "priority"], order_by="type_name")
+		if types:
+			out.append({"id": d.name, "name": d.department_name, "name_ur": d.department_name_ur,
+			            "types": [{"id": t.name, "name": t.type_name, "name_ur": t.type_name_ur, "common_area": cint(t.common_area),
+			                       "safety_advice": t.safety_advice if t.priority == "Emergency" else None} for t in types]})
+	return {"departments": out}
+
+
+def _photo(content_b64, name, doctype, docname):
+	if not content_b64:
+		return None
+	content = base64.b64decode(content_b64)
+	if len(content) > PHOTO_MAX or not (content[:3] == b"\xff\xd8\xff" or content[:8] == b"\x89PNG\r\n\x1a\n"):
+		frappe.throw(_("Send a JPEG or PNG photo of at most 5 MB."))
+	f = frappe.get_doc({"doctype": "File", "file_name": f"{name}-{hashlib.sha256(content).hexdigest()[:8]}.{'png' if content[:2] == b'\x89P' else 'jpg'}",
+	                    "attached_to_doctype": doctype, "attached_to_name": docname, "is_private": 1, "content": content})
+	f.insert(ignore_permissions=True)
+	return f.file_url
+
+
+@endpoint
+def new_complaint(phone, house=None, complaint_type=None, note=None, photo_b64=None, latitude=None, longitude=None, location_note=None,
+                  app_id=None, common_area=0):
+	"""Register a complaint from the app, for the house or a common area of its society (APP-09). The same app_id again answers
+	with the first complaint (SEC-07)."""
+	app_id = cstr(app_id).strip()[:64]
+	if len(app_id) < 8:
+		frappe.throw(_("Send the complaint's own ID from the phone."))
+	done = frappe.db.get_value("Complaint", {"app_complaint_id": app_id, "resident": phone.resident}, "name")
+	if done:
+		return {**_complaint_out(done), "duplicate": True}
+	conns = _house_conns(phone, house)
+	t = frappe.db.get_value("Complaint Type", complaint_type, ["name", "society", "department", "common_area", "enabled"], as_dict=True)
+	society = frappe.db.get_value("Connection", conns[0], "society")
+	if not t or not cint(t.enabled) or t.society != society:
+		frappe.throw(_("Choose a complaint type of your society."))
+	common = cint(common_area) and cint(t.common_area)
+	conn = None
+	if not common:
+		dep_utility = frappe.db.get_value("Complaint Department", t.department, "utility")
+		conn = next((c for c in conns if frappe.db.get_value("Connection", c, "utility") == dep_utility), conns[0])
+	values = {"doctype": "Complaint", "complaint_type": t.name, "society": society, "source": "App", "resident": phone.resident, "app_complaint_id": app_id,
+	          "description": cstr(note).strip()[:2000] or None, "location_note": cstr(location_note).strip()[:140] or None,
+	          "latitude": flt(latitude) or None, "longitude": flt(longitude) or None, "reporter_name": frappe.db.get_value("Resident", phone.resident, "full_name"),
+	          "reporter_mobile": frappe.db.get_value("Resident", phone.resident, "mobile_no")}
+	if conn:
+		values["connection"] = conn
+	if common and not values["location_note"] and not values["latitude"]:
+		frappe.throw(_("Say where it is, or drop a pin on the map."))
+	c = as_system(lambda: frappe.get_doc(values).insert())
+	if photo_b64:
+		url = _photo(photo_b64, c.name, "Complaint", c.name)
+		frappe.db.set_value("Complaint", c.name, "photo", url, update_modified=False)
+	return _complaint_out(c.name)
+
+
+def _complaint_out(name):
+	from utility_billing.utility_billing import complaints  # noqa: PLC0415
+
+	c = frappe.db.get_value("Complaint", name, ["name", "status", "type_name", "department_name", "due_by", "registered_on", "rating", "house_no",
+	                                             "location_note", "outage"], as_dict=True)
+	return {"id": c.name, "status": c.status, "type": c.type_name, "department": c.department_name, "expected_by": str(c.due_by or ""),
+	        "registered_on": str(c.registered_on or ""), "rating": cint(c.rating) or None, "where": c.house_no or c.location_note,
+	        "outage": c.outage, "history": complaints.public_timeline(c.name),
+	        "can_confirm": c.status == complaints.RESOLVED, "can_reopen": c.status in (complaints.RESOLVED, complaints.CLOSED)}
+
+
+def _my_complaint(phone, name):
+	c = frappe.db.get_value("Complaint", name, ["name", "resident", "connection", "society"], as_dict=True)
+	if not c or not (c.resident == phone.resident or (c.connection and c.connection in R.visible_connections(phone.resident))):
+		raise frappe.PermissionError(_("This complaint isn't yours."))
+	_ok_module(c.society)
+	return c
+
+
+@endpoint
+def complaints(phone):
+	"""The resident's complaints and those of their houses, newest first."""
+	conns = list(R.visible_connections(phone.resident)) or ["-"]
+	names = set(frappe.get_all("Complaint", filters={"resident": phone.resident}, pluck="name"))
+	names |= set(frappe.get_all("Complaint", filters={"connection": ["in", conns], "registered_on": [">=", add_months(getdate(nowdate()), -12)]}, pluck="name"))
+	rows = sorted(names, key=lambda n: frappe.db.get_value("Complaint", n, "registered_on") or now_datetime(), reverse=True)
+	return {"complaints": [_complaint_out(n) for n in rows[:200]]}
+
+
+@endpoint
+def complaint(phone, name=None):
+	_my_complaint(phone, name)
+	return _complaint_out(name)
+
+
+@endpoint
+def confirm(phone, name=None, rating=None, note=None):
+	"""APP-10: the resident confirms the fix and rates it."""
+	from utility_billing.utility_billing import complaints  # noqa: PLC0415
+
+	_my_complaint(phone, name)
+	as_system(complaints.confirm, name, rating=rating, note=note)
+	return _complaint_out(name)
+
+
+@endpoint
+def not_fixed(phone, name=None, reason=None):
+	"""APP-10: "Not fixed" reopens the complaint."""
+	from utility_billing.utility_billing import complaints  # noqa: PLC0415
+
+	_my_complaint(phone, name)
+	as_system(complaints.reopen, name, reason=cstr(reason).strip() or _("The resident says it isn't fixed."))
+	return _complaint_out(name)
+
+
+# ---------------------------------------------------------------- services (SRV-01 to 04, 06)
+@endpoint
+def services(phone, house=None):
+	"""SRV-01, 02: the request types the society has switched on, with the documents each needs."""
+	conns = _house_conns(phone, house)
+	society = frappe.db.get_value("Connection", conns[0], "society")
+	types = frappe.get_all("Service Request Type", filters={"society": society, "enabled": 1}, fields=["name", "type_name", "kind", "description", "days_allowed"],
+	                       order_by="type_name")
+	out = []
+	for t in types:
+		docs = frappe.get_all("Service Document Template", filters={"parent": t.name, "parenttype": "Service Request Type"},
+		                      fields=["document_name", "mandatory"], order_by="idx")
+		out.append({"id": t.name, "name": t.type_name, "kind": t.kind, "about": t.description, "days": cint(t.days_allowed),
+		            "documents": [{"name": d.document_name, "required": cint(d.mandatory)} for d in docs]})
+	return {"services": out}
+
+
+def _request_out(name):
+	sr = frappe.get_doc("Service Request", name)
+	steps = [{"step": s.step_name, "status": s.status, "who": _(s.role) if s.role else None, "done_on": str(s.done_on or ""),
+	          "remarks": s.remarks if s.status in ("Done", "Rejected") else None, "current": s.idx == cint(sr.current_step)} for s in sr.steps]
+	todo = []
+	if cint(sr.get("info_requested")):
+		todo.append({"kind": "answer", "question": sr.get("info_question")})
+	for d in sr.get("documents") or []:
+		if cint(d.mandatory) and not d.file:
+			todo.append({"kind": "document", "document": d.document_name})
+	return {"id": sr.name, "type": frappe.get_cached_value("Service Request Type", sr.request_type, "type_name") or sr.kind, "status": sr.status,
+	        "requested_on": str(sr.requested_on or ""), "steps": steps, "to_do": todo, "result": sr.result_note}
+
+
+def _my_request(phone, name):
+	sr = frappe.db.get_value("Service Request", name, ["name", "resident", "connection", "society"], as_dict=True)
+	if not sr or not (sr.resident == phone.resident or (sr.connection and sr.connection in R.visible_connections(phone.resident))):
+		raise frappe.PermissionError(_("This request isn't yours."))
+	_ok_module(sr.society)
+	return sr
+
+
+@endpoint
+def new_request(phone, house=None, request_type=None, account=None, note=None, documents=None, app_id=None, **fields):
+	"""Apply for a service (APP-08, SRV-02): the request type, the account, a note and photos of the documents ([{name, photo_b64}]).
+	The request then goes through its steps at the office; nothing changes until the office approves (SRV-06)."""
+	app_id = cstr(app_id).strip()[:64]
+	if len(app_id) < 8:
+		frappe.throw(_("Send the request's own ID from the phone."))
+	done = frappe.db.get_value("Service Request", {"app_request_id": app_id, "resident": phone.resident}, "name")
+	if done:
+		return {**_request_out(done), "duplicate": True}
+	conns = _house_conns(phone, house)
+	account = account if account in conns else conns[0]
+	society = frappe.db.get_value("Connection", account, "society")
+	t = frappe.db.get_value("Service Request Type", request_type, ["name", "society", "enabled"], as_dict=True)
+	if not t or t.society != society or not cint(t.enabled):
+		frappe.throw(_("Choose a service your society offers."))
+	allowed = {"effective_date", "disconnection_reason", "new_mobile", "new_email", "new_address", "new_load_kw", "phase", "meter_reason"}
+	values = {"doctype": "Service Request", "request_type": t.name, "connection": account, "society": society, "resident": phone.resident,
+	          "app_request_id": app_id, "description": cstr(note).strip()[:2000] or None, **{k: v for k, v in fields.items() if k in allowed}}
+	sr = as_system(lambda: frappe.get_doc(values).insert())
+	_attach_documents(sr.name, documents)
+	return _request_out(sr.name)
+
+
+def _attach_documents(name, documents):
+	docs = frappe.parse_json(documents) if isinstance(documents, str) else (documents or [])
+	if not docs:
+		return
+	sr = frappe.get_doc("Service Request", name)
+	for d in docs[:20]:
+		url = _photo(d.get("photo_b64"), f"{name}-doc", "Service Request", name)
+		row = next((r for r in sr.documents if r.document_name == d.get("name") and not r.file), None)
+		if row:
+			row.file = url
+		else:
+			sr.append("documents", {"document_name": cstr(d.get("name"))[:140] or _("Document"), "file": url})
+	sr.flags.ignore_permissions = True
+	as_system(sr.save)
+
+
+@endpoint
+def requests(phone):
+	conns = list(R.visible_connections(phone.resident)) or ["-"]
+	names = set(frappe.get_all("Service Request", filters={"resident": phone.resident}, pluck="name"))
+	names |= set(frappe.get_all("Service Request", filters={"connection": ["in", conns], "requested_on": [">=", add_months(getdate(nowdate()), -12)]}, pluck="name"))
+	return {"requests": [_request_out(n) for n in sorted(names, reverse=True)[:200]]}
+
+
+@endpoint
+def request(phone, name=None):
+	_my_request(phone, name)
+	return _request_out(name)
+
+
+@endpoint
+def answer_request(phone, name=None, answer=None, documents=None):
+	"""SRV-04: the resident answers the office's question, with a note and photos; the office is told."""
+	from utility_billing.utility_billing import servicereq  # noqa: PLC0415
+
+	_my_request(phone, name)
+	if not cstr(answer).strip() and not documents:
+		frappe.throw(_("Write your answer or add a photo."))
+	_attach_documents(name, documents)
+	as_system(servicereq.answered, name, cstr(answer).strip())
+	return _request_out(name)
+
+
+# ---------------------------------------------------------------- notices and profile (APP-12, 13; NTF-03, 05)
+@endpoint
+def notices(phone, before=None):
+	"""Every notice, newest first, with unread ones marked (NTF-03)."""
+	filters = {"resident": phone.resident}
+	if before:
+		filters["creation"] = ["<", before]
+	rows = frappe.get_all("Resident Notice", filters=filters, fields=["name", "creation", "event", "title", "body", "reference_doctype", "reference_name", "read_on"],
+	                      order_by="creation desc", limit=50)
+	unread = frappe.db.count("Resident Notice", {"resident": phone.resident, "read_on": ["is", "not set"]})
+	return {"unread": unread, "notices": [{"id": r.name, "at": str(r.creation), "kind": r.event, "title": r.title, "text": r.body,
+	                                       "about": {"doctype": r.reference_doctype, "name": r.reference_name} if r.reference_doctype else None,
+	                                       "read": bool(r.read_on)} for r in rows]}
+
+
+@endpoint
+def notice_read(phone, notice=None):
+	N.mark_read(phone.resident, notice)
+	return {"ok": True}
+
+
+def _profile_of(phone):
+	r = frappe.db.get_value("Resident", phone.resident, ["name", "full_name", "mobile_no", "language", "muted_events"], as_dict=True)
+	return {"id": r.name, "name": r.full_name, "mobile": r.mobile_no, "language": r.language, "muted": frappe.parse_json(r.muted_events or "[]") or [],
+	        "can_mute": list(N.MUTABLE), "houses": _houses_out(phone.resident)}
+
+
+@endpoint
+def profile(phone):
+	return _profile_of(phone)
+
+
+@endpoint
+def update_profile(phone, full_name=None, language=None, muted=None, new_mobile=None, pin=None, new_pin=None):
+	"""APP-13: name, language and the notices turned off. A new mobile number or PIN needs the current PIN (no SMS code)."""
+	r = frappe.get_doc("Resident", phone.resident)
+	values = {}
+	if full_name is not None and len(cstr(full_name).strip()) >= 2:
+		values["full_name"] = cstr(full_name).strip()[:140]
+	if language in ("English", "Urdu"):
+		values["language"] = language
+	if muted is not None:
+		chosen = frappe.parse_json(muted) if isinstance(muted, str) else muted
+		values["muted_events"] = frappe.as_json(sorted({m for m in (chosen or []) if m in N.MUTABLE}))
+	if new_mobile is not None or new_pin is not None:
+		if not R.pin_fits(r.pin_hash, pin):
+			frappe.throw(_("Enter your current PIN."), R.Refused)
+		if new_mobile is not None:
+			mobile = R.clean_mobile(new_mobile)
+			if mobile and frappe.db.exists("Resident", {"mobile_no": mobile, "name": ["!=", r.name], "status": ["!=", R.DELETED]}):
+				frappe.throw(_("Another app account has this mobile number."), R.Refused)
+			values["mobile_no"] = mobile or None
+		if new_pin is not None:
+			values["pin_hash"] = R.hash_pin(R.check_pin_form(new_pin))
+	if values:
+		frappe.db.set_value("Resident", r.name, values)
+	return _profile_of(phone)

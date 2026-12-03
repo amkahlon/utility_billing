@@ -107,11 +107,11 @@ class IntegrationTestModules(ComplaintCase):
 		self.assertRaises(frappe.PermissionError, complaints.create_starting_list, SOC)
 		self.assertRaises(frappe.PermissionError, frappe.get_doc("Complaint Department", self.electricity).save)
 		self.assertEqual(complaints.daily(), 0)
-		self.assertEqual(menu.modules_off(), {CMP, licensing.METER_APP})
+		self.assertEqual(menu.modules_off(), {CMP, licensing.METER_APP, licensing.RESIDENT_APP})
 		self.assertTrue(frappe.db.exists("Complaint", c.name))  # kept, and there again when the module comes back
 		licence_modules(CMP)
 		self.assertEqual(self.step(COMPLAINT_OFFICER, complaints.reject, c.name, "A test.")["status"], "Rejected")
-		self.assertEqual(menu.modules_off(), {licensing.METER_APP})
+		self.assertEqual(menu.modules_off(), {licensing.METER_APP, licensing.RESIDENT_APP})
 
 	def test_a_module_is_per_society_with_trial_expiry_and_suspension(self):
 		for rows, state in (

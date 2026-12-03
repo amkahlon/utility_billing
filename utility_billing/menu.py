@@ -27,6 +27,7 @@ SECTION_ROLES: dict[str, tuple[str, ...]] = {
 	"Messages": (*MANAGERS, BO, SA),
 	"Service Requests": (*MANAGERS, BO, SA),
 	"Complaints": (*MANAGERS, SA, MG, AU, "Complaint Officer", "Complaint Supervisor", "Field Staff"),
+	"Resident App": (GM, SA, "Complaint Officer", "Complaint Supervisor"),
 	"Corrections": (*MANAGERS, BO, AU, AO),
 	"Recovery": (*MANAGERS, RO, AO, AU, MG),
 	"Revenue Assurance": (*MANAGERS, AU, MG),
@@ -51,7 +52,7 @@ PAGE_ONLY: dict[str, str] = {"ub-dashboard": "dashboard.view"}  # cashiers and m
 
 
 # What belongs to a module of the licence (increment 87): a module that is off for every society of the site isn't in anyone's menu.
-MODULE_SECTIONS: dict[str, str] = {"Complaints": "Complaints and Field Jobs"}
+MODULE_SECTIONS: dict[str, str] = {"Complaints": "Complaints and Field Jobs", "Resident App": "Resident App"}
 MODULE_LINKS: dict[str, str] = {"Phone Reading Session": "Meter Reading App", "Reader Phone": "Meter Reading App",
                                 "Phone App Settings": "Meter Reading App"}
 

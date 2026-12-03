@@ -62,7 +62,10 @@ def consumer_of(connection) -> frappe._dict:
 	c = frappe.db.get_value("Connection", connection, ["consumer", "consumer_name", "society", "reference_no"], as_dict=True)
 	info = frappe.db.get_value("Consumer", c.consumer, ["mobile_no", "email", "notify_sms", "notify_whatsapp", "notify_email", "notify_app",
 	                                                    "preferred_language", "preferred_channel"], as_dict=True) or {}
-	return frappe._dict(**info, consumer=c.consumer, consumer_name=c.consumer_name, society=c.society, reference=c.reference_no or connection)
+	from utility_billing.utility_billing import resident_notices  # noqa: PLC0415
+
+	return frappe._dict(**info, consumer=c.consumer, consumer_name=c.consumer_name, society=c.society, reference=c.reference_no or connection,
+	                    app_installed=1 if resident_notices.app_installed(connection) else 0)
 
 
 def template_for(society, event, channel, language):
@@ -91,10 +94,14 @@ def provider_for(society, channel):
 		return frappe.get_doc("Messaging Provider", rows[0].name)
 	if channel == "Email":
 		return frappe._dict(name=None, provider_type="Frappe Email", cost_per_message=0)
+	if channel == engine.PUSH:  # the resident app (increment 91): delivered into the app, pushed from there
+		return frappe._dict(name=None, provider_type="Resident App", cost_per_message=0)
 	return None
 
 
 def recipient_for(channel, cons) -> str:
+	if channel == engine.PUSH:
+		return _("Resident app")
 	return (cons.get("email") if channel == "Email" else cons.get("mobile_no")) or ""
 
 
@@ -137,6 +144,8 @@ def notify(event, connection, context=None, reference=None, text=None, channels=
 		return []
 	soc = frappe.get_cached_doc("Society", cons.society)
 	order = channels or rule_channels
+	if not channels and engine.PUSH not in order:
+		order = (engine.PUSH, *order)  # a resident with the app hears in the app first (increment 91); the rule's channels follow
 	critical = rule_critical if critical is None else critical
 	usable = engine.usable_channels(order, cons, bool(cint(soc.whatsapp_enabled)))
 	ctx = {"consumer": cons.consumer_name, "reference": cons.reference, "society": soc.society_name, "date": formatdate(nowdate()),
@@ -150,10 +159,15 @@ def notify(event, connection, context=None, reference=None, text=None, channels=
 			subject = engine.EVENTS[event][0]
 		if not body:
 			continue  # no usable template on this channel (for example WhatsApp not approved yet): try the next
-		return [_new_log(cons.society, event, ch, cons, connection, render_message(subject, **ctx) if subject else None,
-		                 render_message(body, **ctx), critical, reference, broadcast=broadcast, bill_link=bill_link).name]
+		names = [_new_log(cons.society, event, ch, cons, connection, render_message(subject, **ctx) if subject else None,
+		                  render_message(body, **ctx), critical, reference, broadcast=broadcast, bill_link=bill_link).name]
+		if ch == engine.PUSH and critical:  # NTF-02: urgent messages also go by the next channel (SMS) where the society has it
+			also = [c for c in usable if c != ch]
+			if also:
+				names += notify(event, connection, context, reference, text, channels=also, broadcast=broadcast, critical=critical)
+		return names
 	reason = _("No channel the consumer accepts") if not usable else _("No message template for this event and channel")
-	first = (order or ("SMS",))[0]
+	first = next((c for c in order if c != engine.PUSH), None) or (order or ("SMS",))[0]  # the App comes first only for app users
 	return [_new_log(cons.society, event, first, cons, connection, None, None, critical, reference, broadcast=broadcast, bill_link=bill_link,
 	                 status="Skipped", error=reason).name]
 
@@ -325,7 +339,13 @@ def _http_gateway(provider, log):
 	return str(data.get("id") or data.get("message_id") or f"GW-{log.name}")
 
 
-PROVIDERS = {"Dry run": _dry_run, "Frappe Email": _frappe_email, "HTTP gateway": _http_gateway}
+def _resident_app(provider, log):
+	from utility_billing.utility_billing import resident_notices  # noqa: PLC0415
+
+	return resident_notices.deliver(provider, log)
+
+
+PROVIDERS = {"Dry run": _dry_run, "Frappe Email": _frappe_email, "HTTP gateway": _http_gateway, "Resident App": _resident_app}
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])

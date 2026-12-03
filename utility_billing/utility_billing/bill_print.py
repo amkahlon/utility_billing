@@ -364,6 +364,15 @@ def qr_text(soc, bill, ref) -> str:
 	return template
 
 
+def app_code_of(bill) -> str | None:
+	"""The house code for the resident app (increment 91, APP-02), on a posted bill of a society with the Resident App."""
+	from utility_billing.utility_billing import residents  # noqa: PLC0415
+
+	if not bill.get("name") or bill.get("docstatus") != 1 or residents.module_refusal(bill.get("society")):
+		return None
+	return residents.house_code(bill.name)
+
+
 def payable_on(bill, day=None) -> float:
 	"""What a bill asks for on a day (QR-03): the amount by the due date, and after it the amount with the late payment surcharge."""
 	from frappe.utils import getdate, nowdate  # noqa: PLC0415
@@ -465,6 +474,7 @@ def bill_context(bill, duplicate=0) -> dict:
 		"logo": logo_data_uri(soc.get("logo")),
 		"signatory": soc.get("signatory"), "signature": logo_data_uri((soc.get("signatory") or {}).get("signature")),
 		"qr": qr_data_uri(qr_text(soc, bill, ref)) if soc.get("show_qr") and ref else None,
+		"house_code": app_code_of(bill),
 		"barcode": barcode.png_data_uri(ref) if soc.get("show_barcode") and ref else None,
 		"meter_photo": meter_photo_of(bill, snap) if soc.get("show_meter_photo", True) else None,
 		"export_photo": meter_photo_of(bill, snap, "export_photo") if soc.get("show_meter_photo", True) else None,

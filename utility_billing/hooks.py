@@ -122,7 +122,9 @@ doc_events = {
 	"Utility Bill": {"on_submit": "utility_billing.utility_billing.events.bill_issued"},
 	"Payment Receipt": {"on_submit": "utility_billing.utility_billing.events.payment_posted",
 	                    "on_cancel": "utility_billing.utility_billing.events.payment_reversed"},
-	"Connection": {"on_update": "utility_billing.utility_billing.events.connection_changed"},
+	# a new holder ends the links made under the previous one (increment 91, APP-04)
+	"Connection": {"on_update": ["utility_billing.utility_billing.events.connection_changed",
+	                             "utility_billing.utility_billing.residents.holder_changed"]},
 	# a request at a field step also gets a field job (increment 89)
 	# a request at a field step also gets a field job (increment 89); a step for the office tells its role (increment 90)
 	"Service Request": {"on_update": ["utility_billing.utility_billing.events.service_request_changed",
@@ -151,6 +153,7 @@ for _dt in UNIQUE_CHECKED:
 # Late payment surcharge the day after the due date + grace days (FS-REC-03)
 scheduler_events = {
 	"all": [
+		"utility_billing.utility_billing.resident_notices.send_pushes",  # increment 91: pushes to residents' phones
 		# Send the messages that are due: retries, and those held by quiet hours (FS-NTF-01, 02, 04)
 		"utility_billing.utility_billing.notify.process_queue",
 		# Deliver events to subscribed systems, with retries (FS-API-02)

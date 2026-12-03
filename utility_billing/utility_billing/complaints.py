@@ -235,7 +235,13 @@ def tell_resident(c, text):
 	from utility_billing.utility_billing import notify  # noqa: PLC0415
 
 	connection = c.connection or connection_of(c.property)
-	if not connection or c.flags.get("no_message"):
+	if c.flags.get("no_message"):
+		return []
+	if c.get("resident") and not connection:  # from the app, about a common area (increment 91)
+		from utility_billing.utility_billing import resident_notices  # noqa: PLC0415
+
+		return [resident_notices.notice(c.resident, "complaint.updated", None, text, ("Complaint", c.name), society=c.society)]
+	if not connection:
 		return []
 	try:
 		names = notify.notify("complaint.updated", connection, {"message": text, "complaint": c.name}, reference=("Complaint", c.name))

@@ -1,0 +1,348 @@
+# Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
+"""Increment 91: the resident app's server side. Sign-in with the bill's house code or through the desk (APP-02, 03; OFF-04),
+houses, bills and payments (APP-04 to 07, 11), complaints and services from the app (APP-08 to 10, SRV-01 to 04), notices and push
+(APP-12, NTF-01 to 05), leaving (APP-15), the module (PKG-06) and the society directory on the control site (APP-01).
+On the billing test case: house N 2308 with its electricity account and its posted September bill."""
+
+import base64
+import io
+from unittest.mock import patch
+
+import frappe
+from frappe.tests import UnitTestCase
+from PIL import Image
+
+from utility_billing.api import resident_v1 as api
+from utility_billing.api.field_v1 import PhoneRefused
+from utility_billing.utility_billing import (bill_print, complaints, licensing, notify, notify_engine, push, resident_notices, residents,
+                                             servicereq)
+from utility_billing.utility_billing.test_billing import SOC, BillingCase
+from utility_billing.utility_billing.testing import BILLING_MANAGER, BILLING_OFFICER, COMPLAINT_OFFICER, FIELD_STAFF, licence_modules
+
+PIN = "4826"
+
+
+def jpeg_b64():
+	buf = io.BytesIO()
+	Image.new("RGB", (16, 16), "white").save(buf, "JPEG")
+	return base64.b64encode(buf.getvalue()).decode()
+
+
+class UnitTestResidentRules(UnitTestCase):
+	def test_the_house_code_is_eight_readable_characters_and_differs_by_bill(self):
+		a, b = residents.house_code("BILL-A"), residents.house_code("BILL-B")
+		self.assertRegex(a, r"^[A-Z2-9]{4}-[A-Z2-9]{4}$")
+		self.assertEqual(a, residents.house_code("BILL-A"))
+		self.assertNotEqual(a, b)
+		self.assertFalse(set(residents.clean_code(a)) & set("01OI"))
+		self.assertEqual(residents.clean_code(" ab cd-ef 12 "), "ABCDEF12")
+
+	def test_pins_are_kept_as_salted_hashes(self):
+		h = residents.hash_pin(PIN)
+		self.assertNotIn(PIN, h)
+		self.assertTrue(residents.pin_fits(h, PIN))
+		self.assertFalse(residents.pin_fits(h, "4827"))
+		self.assertNotEqual(h, residents.hash_pin(PIN))
+		for bad in ("12", "1234567", "abcd", "1111", "1234", "9876"):
+			with self.subTest(pin=bad):
+				self.assertRaises(frappe.ValidationError, residents.check_pin_form, bad)
+
+	def test_the_app_channel_and_what_residents_may_turn_off(self):
+		self.assertEqual(notify_engine.PUSH, "App")
+		self.assertTrue(notify_engine.accepts("App", {"notify_app": 1, "app_installed": 1}))
+		self.assertFalse(notify_engine.accepts("App", {"notify_app": 1, "app_installed": 0}))
+		self.assertNotIn("outage.notice", resident_notices.MUTABLE)
+		self.assertIn("reminder.due", resident_notices.MUTABLE)
+		self.assertEqual(api.VERSION, "1.0.0")
+
+
+class ResidentCase(BillingCase):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Property", self.prop, "block", "N")
+		frappe.db.set_value("Consumer", frappe.db.get_value("Connection", self.conn, "consumer"), "mobile_no", "03001234567")
+		licence_modules(licensing.RESIDENT_APP, licensing.COMPLAINTS)
+		self.addCleanup(frappe.clear_document_cache, "Licence Settings", "Licence Settings")
+		for kind, what in (("device", "PHONE-R1"), ("device", "PHONE-R2"), ("device", "PHONE-R3"), ("pin", "03001112233"), ("account", self.ref)):
+			residents.clear_tries(kind, what)
+		self.bill_name = self.bill(self.september_posted_with_arrears()).name
+		self.code = residents.house_code(self.bill_name)
+
+	@property
+	def ref(self):
+		return frappe.db.get_value("Connection", self.conn, "reference_no")
+
+	def guest(self, fn, **kw):
+		frappe.set_user("Guest")
+		try:
+			return fn(**kw)
+		finally:
+			frappe.set_user("Administrator")
+
+	def sign_up(self, device="PHONE-R1", mobile="03001112233", pin=PIN, code=None):
+		return self.guest(api.link_with_code, reference_no=self.ref, house_code=code or self.code, device_id=device, full_name="Ayesha Khan",
+		                  mobile_no=mobile, pin=pin, agreed=1, device_name="Test phone", platform="android")
+
+	def call(self, fn, token, **kw):
+		frappe.set_user("Guest")
+		try:
+			return fn(resident_token=token, **kw)
+		finally:
+			frappe.set_user("Administrator")
+
+
+class IntegrationTestSignIn(ResidentCase):
+	def test_the_bills_code_links_the_house_and_wrong_codes_lock(self):
+		self.assertRaises(residents.Refused, self.guest, api.link_with_code, reference_no="1999999990", house_code=self.code, device_id="PHONE-R1")
+		frappe.clear_messages()
+		self.assertRaises(residents.Refused, self.sign_up, code="ZZZZ-ZZZZ")
+		# the reason goes in the reply's messages, so it reaches the app on a served site too (found by QA-117)
+		self.assertTrue(any("doesn't match" in str(m) for m in frappe.local.message_log))
+		residents.clear_tries("device", "PHONE-R1")
+		residents.clear_tries("account", self.ref)
+		for _i in range(residents.MAX_TRIES):
+			self.assertRaises(residents.Refused, self.sign_up, code="ZZZZ-ZZZZ")
+		with self.assertRaises(residents.Refused) as locked:
+			self.sign_up()  # the right code, but locked for now
+		self.assertIn("Too many wrong tries", str(locked.exception))
+		residents.clear_tries("device", "PHONE-R1")
+		residents.clear_tries("account", self.ref)
+		self.assertRaises(frappe.ValidationError, self.guest, api.link_with_code, reference_no=self.ref, house_code=self.code, device_id="PHONE-R1",
+		                  full_name="Ayesha", mobile_no="03001112233", pin=PIN)  # not agreed to what the app collects (SEC-08)
+		out = self.sign_up(code=self.code.lower().replace("-", " "))  # typed loosely
+		self.assertTrue(out["token"].startswith("res_"))
+		(house,) = out["houses"]
+		self.assertEqual((house["house_no"], house["status"], house["society"]), ("N 2308", "Linked", SOC))
+		r = frappe.get_doc("Resident", out["resident"]["id"])
+		self.assertEqual((r.full_name, r.mobile_no, r.status, bool(r.consent_on)), ("Ayesha Khan", "03001112233", "Active", True))
+		self.assertNotIn(PIN, r.pin_hash)
+		self.assertFalse(frappe.db.exists("Resident Phone", {"token_hash": out["token"]}))  # only the token's hash is kept
+
+	def test_a_new_phone_finds_the_account_by_mobile_and_pin_and_a_forgotten_pin_is_replaced_with_the_bill(self):
+		first = self.sign_up()
+		again = self.sign_up(device="PHONE-R2")
+		self.assertEqual(again["resident"]["id"], first["resident"]["id"])
+		self.assertTrue(frappe.db.exists("Resident Notice", {"resident": first["resident"]["id"], "title": "Signed in on a new phone"}))
+		# a forgotten PIN: the bill's code for a house already on the account sets the new one
+		third = self.sign_up(device="PHONE-R3", pin="7391")
+		self.assertEqual(third["resident"]["id"], first["resident"]["id"])
+		self.assertTrue(residents.pin_fits(frappe.db.get_value("Resident", first["resident"]["id"], "pin_hash"), "7391"))
+
+	def test_without_the_bill_the_desk_approves_or_refuses(self):
+		out = self.guest(api.ask_desk, reference_no=self.ref, full_name="Bilal Ahmed", mobile_no="0300 999 8877", cnic_last4="4321", pin="5917",
+		                 device_id="PHONE-R2", note="I am the tenant", agreed=1)
+		(house,) = out["houses"]
+		self.assertEqual(house["status"], "Pending")
+		self.assertTrue(frappe.get_all("Notification Log", filters={"for_user": COMPLAINT_OFFICER, "document_name": house["id"]}))
+		self.assertRaises(frappe.PermissionError, self.call, api.home, out["token"], house=self.prop)  # not linked yet
+		frappe.set_user(FIELD_STAFF)
+		self.assertRaises(frappe.PermissionError, residents.approve, house["id"])  # the desk's step
+		frappe.set_user(COMPLAINT_OFFICER)
+		self.assertRaises(frappe.ValidationError, residents.refuse, house["id"], "")
+		residents.approve(house["id"], role="Owner")
+		frappe.set_user("Administrator")
+		h = frappe.get_doc("Resident House", house["id"])
+		self.assertEqual((h.status, h.role, h.via, h.cnic_last4, h.decided_by), ("Linked", "Owner", "Desk", "4321", COMPLAINT_OFFICER))
+		self.assertEqual(self.call(api.home, out["token"], house=self.prop)["accounts"][0]["account"], self.conn)
+		# a form can't link or change a house
+		h.status = "Refused"
+		h.save()
+		self.assertEqual(frappe.db.get_value("Resident House", h.name, "status"), "Linked")
+		self.assertRaises(frappe.ValidationError, frappe.get_doc({"doctype": "Resident House", "resident": h.resident, "connection": self.conn}).insert)
+
+	def test_a_new_holder_ends_the_previous_holders_links_but_not_an_owners(self):
+		out = self.sign_up()
+		other = self.guest(api.ask_desk, reference_no=self.ref, full_name="Owner Sahib", mobile_no="03007770000", cnic_last4="1111", pin="5917",
+		                   device_id="PHONE-R2", agreed=1)
+		frappe.set_user(COMPLAINT_OFFICER)
+		residents.approve(other["houses"][0]["id"], role="Owner")
+		frappe.set_user("Administrator")
+		conn = frappe.get_doc("Connection", self.conn)
+		conn.consumer = frappe.get_doc({"doctype": "Consumer", "consumer_name": "New Tenant"}).insert().name
+		conn.save()
+		self.assertEqual(frappe.db.get_value("Resident House", out["houses"][0]["id"], ["status", "ended_reason"]), ("Ended", "The account's holder changed"))
+		self.assertEqual(frappe.db.get_value("Resident House", other["houses"][0]["id"], "status"), "Linked")
+		self.assertRaises(frappe.PermissionError, self.call, api.home, out["token"], house=self.prop)
+
+	def test_blocked_signed_out_deleted_and_no_module(self):
+		out = self.sign_up()
+		token = out["token"]
+		self.call(api.houses, token)
+		frappe.set_user(COMPLAINT_OFFICER)
+		residents.block_phone(out["phone"])
+		frappe.set_user("Administrator")
+		self.assertRaises(PhoneRefused, self.call, api.houses, token)
+		second = self.sign_up(device="PHONE-R2")
+		self.call(api.sign_out, second["token"])
+		self.assertRaises(PhoneRefused, self.call, api.houses, second["token"])
+		third = self.sign_up(device="PHONE-R3")
+		self.assertRaises(residents.Refused, self.call, api.delete_account, third["token"], pin="0000")
+		self.call(api.delete_account, third["token"], pin=PIN)
+		r = frappe.get_doc("Resident", third["resident"]["id"])
+		self.assertEqual((r.status, r.full_name, r.mobile_no, r.pin_hash), ("Deleted", residents.FORMER, None, None))
+		self.assertEqual(frappe.db.get_value("Resident House", {"resident": r.name}, "status"), "Ended")
+		self.assertTrue(frappe.db.exists("Connection", self.conn))  # the house's billing is untouched
+		# without the module the society's houses are refused, with the licence's reason
+		fresh = self.sign_up(device="PHONE-R1", mobile="03005550000", pin="6082")
+		licensing.store_ai_modules([{"module": licensing.COMPLAINTS, "plan": "Subscribed", "from_date": "2026-01-01"}], source="test")
+		frappe.clear_document_cache("Licence Settings", "Licence Settings")
+		with self.assertRaises(PhoneRefused) as refused:
+			self.call(api.home, fresh["token"], house=self.prop)
+		self.assertIn("Resident App", str(refused.exception))
+		self.assertRaises(PhoneRefused, self.sign_up, device="PHONE-R2", mobile="03004440000", pin="6083")
+
+
+class IntegrationTestHouseAndBills(ResidentCase):
+	def test_home_bills_pdf_receipts_and_paying(self):
+		token = self.sign_up()["token"]
+		home = self.call(api.home, token, house=self.prop)
+		(acc,) = home["accounts"]
+		bill = frappe.get_doc("Utility Bill", self.bill_name)
+		self.assertEqual((acc["reference_no"], acc["bill"]["id"], acc["bill"]["payable_by_due_date"], acc["bill"]["paid"], acc["owed_now"]),
+		                 (self.ref, bill.name, bill.payable_within_due, False, 1104))
+		self.assertEqual(acc["bill"]["payable_today"], bill_print.payable_on(bill))
+		self.assertTrue(acc["last_payment"]["receipt"])
+		self.assertEqual([b["id"] for b in self.call(api.bills, token, account=self.conn)["bills"]], [bill.name])
+		pdf = base64.b64decode(self.call(api.bill_pdf, token, bill=bill.name)["content_b64"])
+		self.assertTrue(pdf.startswith(b"%PDF"))
+		(rec,) = self.call(api.receipts, token, account=self.conn)["receipts"]
+		self.assertTrue(base64.b64decode(self.call(api.receipt_pdf, token, receipt=rec["id"])["content_b64"]).startswith(b"%PDF"))
+		pay = self.call(api.pay_info, token, bill=bill.name)
+		self.assertEqual((pay["reference_no"], pay["qr"], pay["amount_today"]), (self.ref, self.ref, bill_print.payable_on(bill)))
+		# another house's bill and account are refused (SEC-01)
+		other = frappe.get_doc({"doctype": "Connection", "society": SOC, "consumer": frappe.get_doc({"doctype": "Consumer", "consumer_name": "Neighbour"}).insert().name,
+		                        "property": frappe.get_doc({"doctype": "Property", "society": SOC, "property_no": "N 2309"}).insert().name,
+		                        "utility": "Electricity", "consumer_category": self.cat, "status": "Applied"}).insert()
+		self.assertRaises(frappe.PermissionError, self.call, api.bills, token, account=other.name)
+		self.assertRaises(frappe.PermissionError, self.call, api.home, token, house=other.property)
+		self.assertEqual(self.call(api.outages, token, house=self.prop), {"outages": []})
+		self.assertEqual(self.call(api.contacts, token)["society"], SOC)
+
+	def test_the_bill_prints_the_house_code_where_the_society_has_the_app(self):
+		bill = frappe.get_doc("Utility Bill", self.bill_name)
+		self.assertEqual(bill_print.app_code_of(bill), self.code)
+		self.assertIn(self.code, bill_print.document_html([bill.name], False))
+		licensing.store_ai_modules([], source="test")
+		frappe.clear_document_cache("Licence Settings", "Licence Settings")
+		self.assertIsNone(bill_print.app_code_of(bill))
+
+
+class IntegrationTestNotices(ResidentCase):
+	def test_messages_reach_the_app_first_and_push_says_only_what_kind(self):
+		out = self.sign_up()
+		resident = out["resident"]["id"]
+		self.call(api.register_push, out["token"], push_token="fcm-token-1", platform="android")
+		self.assertEqual(notify.consumer_of(self.conn).app_installed, 1)
+		(name,) = notify.notify("payment.received", self.conn, {"amount": "100", "receipt": "R-1", "balance": "0"})
+		log = frappe.get_doc("Message Log", name)
+		self.assertEqual((log.channel, log.recipient), ("App", "Resident app"))
+		self.assertEqual(notify.send_log(name), "Sent")
+		n = frappe.get_doc("Resident Notice", {"resident": resident, "message_log": name})
+		self.assertEqual((n.title, n.push_status, n.connection), ("Payment received", "Queued", self.conn))
+		sent = []
+		with patch.object(push, "send", side_effect=lambda token, title, body, data=None: sent.append((token, title, body)) or (push.SENT, "msg-1")):
+			resident_notices.send_pushes()
+		self.assertEqual(sent, [("fcm-token-1", "Payment received", resident_notices.PUSH_BODY)])  # NTF-04: no amount, no name
+		self.assertEqual(frappe.db.get_value("Resident Notice", n.name, "push_status"), "Sent")
+		# without a push key the notice is still in the app
+		self.assertEqual(push.send("x", "t", "b")[0], push.NOT_SET_UP)
+		# an urgent message also goes by SMS (NTF-02)
+		names = notify.notify("outage.notice", self.conn, {"message": "Supply off in block N"})
+		self.assertEqual([frappe.db.get_value("Message Log", x, "channel") for x in names], ["App", "SMS"])
+		# reminders turned off: no push, still in the list (NTF-05); an outage can't be turned off
+		self.call(api.update_profile, out["token"], muted=["reminder.due", "outage.notice"])
+		self.assertEqual(self.call(api.profile, out["token"])["muted"], ["reminder.due"])
+		self.assertEqual(frappe.db.get_value("Resident Notice", resident_notices.notice(resident, "reminder.due", None, "Due soon"), "push_status"), "Turned off")
+		listed = self.call(api.notices, out["token"])
+		self.assertGreaterEqual(listed["unread"], 3)
+		self.call(api.notice_read, out["token"], notice=listed["notices"][0]["id"])
+		self.assertEqual(self.call(api.notices, out["token"])["unread"], listed["unread"] - 1)
+		self.assertRaises(frappe.PermissionError, resident_notices.mark_read, "RES-NOT-ME", listed["notices"][0]["id"])
+
+	def test_a_resident_without_the_app_still_gets_sms(self):
+		(name,) = notify.notify("payment.received", self.conn, {"amount": "100", "receipt": "R-1", "balance": "0"})
+		self.assertEqual(frappe.db.get_value("Message Log", name, "channel"), "SMS")
+
+	def test_a_new_bill_reaches_the_app_and_its_opening_is_recorded(self):
+		out = self.sign_up()
+		(name,) = notify.notify("bill.issued", self.conn, {"amount": "1", "amount_after_due": "2", "bill_month": "Sep", "due_date": "x", "link": "x"},
+		                        reference=("Utility Bill", self.bill_name))
+		notify.send_log(name)
+		n = frappe.db.get_value("Resident Notice", {"resident": out["resident"]["id"], "reference_name": self.bill_name}, ["name", "read_on"], as_dict=True)
+		self.assertIsNone(n.read_on)
+		self.call(api.bill_pdf, out["token"], bill=self.bill_name)
+		self.assertTrue(frappe.db.get_value("Resident Notice", n.name, "read_on"))
+		self.assertEqual(frappe.db.get_value("Utility Bill", self.bill_name, "delivery_status"), "Sent by Message")
+
+
+class IntegrationTestComplaintsAndServices(ResidentCase):
+	def test_a_complaint_from_the_app_is_counted_once_followed_and_closed(self):
+		complaints.create_starting_list(SOC)
+		token = self.sign_up()["token"]
+		deps = {d["name"]: d for d in self.call(api.complaint_types, token, house=self.prop)["departments"]}
+		voltage = next(t["id"] for t in deps["Electricity"]["types"] if t["name"] == "Low or high voltage")
+		c = self.call(api.new_complaint, token, house=self.prop, complaint_type=voltage, note="Lights dim", photo_b64=jpeg_b64(), app_id="APP-CMP-0001")
+		again = self.call(api.new_complaint, token, house=self.prop, complaint_type=voltage, app_id="APP-CMP-0001")
+		self.assertEqual((again["id"], again["duplicate"]), (c["id"], True))
+		doc = frappe.get_doc("Complaint", c["id"])
+		self.assertEqual((doc.source, doc.connection, doc.reporter_name, bool(doc.photo)), ("App", self.conn, "Ayesha Khan", True))
+		self.assertEqual([x["id"] for x in self.call(api.complaints, token)["complaints"]], [c["id"]])
+		frappe.set_user(COMPLAINT_OFFICER)
+		complaints.resolve(c["id"], "Loose connection fixed.")
+		frappe.set_user("Administrator")
+		self.assertTrue(self.call(api.complaint, token, name=c["id"])["can_confirm"])
+		self.assertEqual(self.call(api.not_fixed, token, name=c["id"], reason="Still dim")["status"], "Reopened")
+		frappe.set_user(COMPLAINT_OFFICER)
+		complaints.resolve(c["id"], "Transformer tap changed.")
+		frappe.set_user("Administrator")
+		done = self.call(api.confirm, token, name=c["id"], rating=5)
+		self.assertEqual((done["status"], done["rating"]), ("Closed", 5))
+		# a common area needs where it is; its resident hears directly
+		light = next(t["id"] for t in deps["Streets and Lighting"]["types"] if t["name"] == "Street light out")
+		self.assertRaises(frappe.ValidationError, self.call, api.new_complaint, token, house=self.prop, complaint_type=light, common_area=1, app_id="APP-CMP-0002")
+		street = self.call(api.new_complaint, token, house=self.prop, complaint_type=light, common_area=1, location_note="Park gate", app_id="APP-CMP-0003")
+		self.assertIsNone(frappe.db.get_value("Complaint", street["id"], "connection"))
+		self.assertTrue(frappe.db.exists("Resident Notice", {"reference_name": street["id"], "event": "complaint.updated"}))
+		self.assertRaises(frappe.PermissionError, self.call, api.complaint, self.sign_up(device="PHONE-R2", mobile="03006660000", pin="6084")["token"], name="CMP-NOT-MINE")
+
+	def test_a_service_request_from_the_app_with_documents_and_the_offices_question(self):
+		servicereq.ensure_types(SOC)
+		token = self.sign_up()["token"]
+		offered = {s["kind"]: s for s in self.call(api.services, token, house=self.prop)["services"]}
+		disc = offered["Disconnection"]
+		sr = self.call(api.new_request, token, house=self.prop, request_type=disc["id"], note="Moving out", app_id="APP-SR-00001",
+		               disconnection_reason="Consumer request", documents=[{"name": "CNIC copy", "photo_b64": jpeg_b64()}])
+		self.assertEqual(self.call(api.new_request, token, house=self.prop, request_type=disc["id"], app_id="APP-SR-00001")["id"], sr["id"])
+		doc = frappe.get_doc("Service Request", sr["id"])
+		self.assertEqual((doc.resident is not None, doc.connection), (True, self.conn))
+		self.assertTrue(any(d.file for d in doc.documents))
+		frappe.set_user(BILLING_OFFICER)
+		self.assertRaises(frappe.PermissionError, servicereq.ask_info, sr["id"], "x")  # not this step's role
+		frappe.set_user(BILLING_MANAGER)
+		servicereq.ask_info(sr["id"], "Send the latest paid bill.")
+		frappe.set_user("Administrator")
+		todo = self.call(api.request, token, name=sr["id"])["to_do"]
+		self.assertIn({"kind": "answer", "question": "Send the latest paid bill."}, todo)
+		self.call(api.answer_request, token, name=sr["id"], answer="Attached", documents=[{"name": "Paid bill", "photo_b64": jpeg_b64()}])
+		doc.reload()
+		self.assertEqual((doc.info_requested, doc.info_answer), (0, "Attached"))
+		self.assertTrue(frappe.get_all("Notification Log", filters={"for_user": BILLING_MANAGER, "document_name": sr["id"], "subject": ["like", "%answered%"]}))
+
+
+class IntegrationTestDirectory(ResidentCase):
+	def test_the_control_site_keeps_each_sites_societies_and_answers_the_search(self):
+		self.assertEqual([e["society"] for e in licensing.directory_entries() if e["society"] == SOC], [SOC])
+		client = frappe.get_doc({"doctype": "Licence Client", "client_name": "TST Directory Client", "status": "Active", "site_url": "https://soc.example.pk",
+		                         "start_date": "2026-01-01", "rate_per_account": 1}).insert(ignore_permissions=True)
+		licensing.keep_directory(client.name, [{"society": "SNO", "society_name": "Sui Gas Society", "site_url": "https://soc.example.pk"}, "junk"])
+		licensing.keep_directory(client.name, [{"society": "SNO", "society_name": "Sui Northern Officers Society"}])  # replaces
+		frappe.db.set_single_value("Licence Settings", "mode", licensing.CONTROL)
+		frappe.clear_document_cache("Licence Settings", "Licence Settings")
+		frappe.set_user("Guest")
+		try:
+			found = licensing.directory(q="northern")["societies"]
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(found, [{"society": "SNO", "society_name": "Sui Northern Officers Society", "address": None, "site_url": "https://soc.example.pk"}])
+		frappe.db.set_value("Licence Client", client.name, "status", "Suspended")
+		self.assertEqual(licensing.directory(q="northern")["societies"], [])
