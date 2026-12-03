@@ -204,6 +204,25 @@ class IntegrationTestComplaintJobs(JobCase):
 		self.assertTrue(any("was given to someone else" in s for s in frappe.get_all(
 			"Notification Log", filters={"for_user": FIELD_STAFF, "document_name": c.name}, pluck="subject")))
 
+	def test_gone_comes_with_its_reason_for_a_production_server(self):
+		"""A production server (developer_mode off) answers an error raised the plain way with its type only; the phone then
+		could not say why the job left. Through frappe.throw the reason is in the message log, sent as `_server_messages`."""
+		def said(fn, *args, **kw):
+			frappe.local.message_log = []
+			with self.assertRaises(fieldjobs.Gone):
+				fn(*args, **kw)
+			return " ".join(frappe.utils.cstr(m.get("message") if isinstance(m, dict) else frappe.parse_json(m).get("message"))
+			                for m in frappe.local.message_log)
+
+		c = self.register()
+		job = self.job_of(c)
+		self.step(job, "accept")
+		self.step_office(complaints.assign, c.name, user=FIELD_STAFF_2)
+		self.assertIn("no longer on your list", said(self.step, job, "arrived", event_id="EVT-WORDS-001"))
+		self.assertIn("no longer on your list", said(self.step, job, "arrived", event_id="EVT-WORDS-001"))  # the same event again
+		self.assertIn("no longer on your list", said(self.photo, job))
+		frappe.local.message_log = []
+
 	def test_cant_complete_returns_the_complaint_to_its_teams_queue(self):
 		c = self.register()
 		job = self.job_of(c)
