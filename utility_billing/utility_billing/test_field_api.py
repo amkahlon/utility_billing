@@ -12,7 +12,7 @@ import hashlib
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, now_datetime, nowdate
+from frappe.utils import add_days, cstr, now_datetime, nowdate
 from frappe.utils.password import update_password
 
 from utility_billing.api import field_v1
@@ -282,6 +282,24 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		self.call(field_v1.submit_reading, reading=self.session(self.plain, "77777777-aaaa-4bbb-8ccc-000000000008"))
 		frappe.db.set_value("Meter Reading", self.reading(self.plain).name, "status", "Approved")
 		self.assertRaises(field_v1.Conflict, self.call, field_v1.submit_reading, reading=self.session(self.plain, "77777777-aaaa-4bbb-8ccc-000000000009"))
+
+	def test_every_refusal_comes_with_its_reason_for_a_production_server(self):
+		"""A production server (developer_mode off) answers an error raised the plain way with its type only, and the reader saw
+		"HTTP 409". Through frappe.throw the reason goes in the message log, which is sent as `_server_messages` either way."""
+		def reason(fn, *args, **kw):
+			frappe.local.message_log = []
+			self.raised(fn, *args, **kw)
+			said = [m.get("message") if isinstance(m, dict) else frappe.parse_json(m).get("message") for m in frappe.local.message_log]
+			return " ".join(cstr(m) for m in said)
+
+		self.assertIn("Wrong user ID or password", reason(self.sign_in, pwd="wrong-password"))
+		self.assertIn("Sign in again", reason(self.call, field_v1.sync_down, token="not-a-token"))
+		self.assertIn("given to another reader", reason(self.call, field_v1.submit_reading, reading=self.session(self.theirs, "88888888-aaaa-4bbb-8ccc-000000000001")))
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "88888888-aaaa-4bbb-8ccc-000000000002"))
+		frappe.db.set_value("Meter Reading", self.reading(self.plain).name, "status", "Approved")
+		self.assertIn("already settled in the office", reason(self.call, field_v1.submit_reading, reading=self.session(self.plain, "88888888-aaaa-4bbb-8ccc-000000000003")))
+		self.assertIn("Send the reading before its photographs", reason(self.call, field_v1.upload_photo, txn_id="88888888-aaaa-4bbb-8ccc-000000000004", content_b64="AA=="))
+		frappe.local.message_log = []
 
 	def test_a_second_session_replaces_the_first_and_keeps_it_as_history(self):
 		self.call(field_v1.submit_reading, reading=self.session(self.plain, "88888888-aaaa-4bbb-8ccc-000000000001"))

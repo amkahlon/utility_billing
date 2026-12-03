@@ -2543,7 +2543,9 @@ def t_phone_refused(d: Desk):
 		# a wrong password is still a wrong password, not a refusal of the phone
 		r = login(EMAIL["reader"], "wrong-" + pw)
 		eq((r.status_code, r.json().get("exc_type")), (401, "AuthenticationError"), "a wrong password")
-		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+		# with the module the reader signs in: put on here, not taken from "before" (a fresh site, as on CI, has no row: CI run
+		# 47007957535 failed on that, 2026-12-03); `finally` still puts back what was there
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": "Meter Reading App", "plan": "Subscribed", "from_date": "2026-01-01"}]))
 		r = login(EMAIL["reader"], pw)
 		eq((r.status_code, bool(r.json().get("message", {}).get("token"))), (200, True), "with the module the reader signs in")
 		# a user who isn't a meter reader is refused as a whole phone too

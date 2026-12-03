@@ -178,9 +178,9 @@ def _device(token):
 	d = token and frappe.db.get_value("Reader Phone", {"token_hash": _hash(cstr(token))},
 	                                  ["name", "user", "status", "expires_on", "last_seen", "device_id", "app_version"], as_dict=True)
 	if not d or d.status != "Active":
-		raise frappe.AuthenticationError(_("Sign in again."))
+		frappe.throw(_("Sign in again."), frappe.AuthenticationError)
 	if d.expires_on and get_datetime(d.expires_on) < now_datetime():
-		raise frappe.AuthenticationError(_("Your sign-in has expired. Sign in again."))
+		frappe.throw(_("Your sign-in has expired. Sign in again."), frappe.AuthenticationError)
 	if not cint(frappe.db.get_value("User", d.user, "enabled")) or ROLE not in frappe.get_roles(d.user):
 		_refuse(_("This user is no longer a meter reader."))
 	_require_module()
@@ -215,7 +215,7 @@ def endpoint(fn):
 		kwargs.pop("field_token", None)
 		device = _device(token)
 		if not _rate_ok(device.name):
-			raise RateLimited(_("Too many calls from this phone; it will try again shortly."))
+			frappe.throw(_("Too many calls from this phone; it will try again shortly."), RateLimited)
 		frappe.set_user(device.user)
 		# the app says its version on every call (0.3.0 on): a phone updated without signing in again is served what it understands
 		version = cstr(frappe.get_request_header("X-App-Version") if in_request else kwargs.pop("app_version_header", None)).strip()[:40]
@@ -244,7 +244,7 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 		check_password(user, pwd)
 	except frappe.AuthenticationError:
 		tracker.add_failure_attempt()
-		raise frappe.AuthenticationError(_("Wrong user ID or password.")) from None
+		frappe.throw(_("Wrong user ID or password."), frappe.AuthenticationError)
 	tracker.add_success_attempt()
 	if not cint(frappe.db.get_value("User", user, "enabled")) or ROLE not in frappe.get_roles(user):
 		_refuse(_("This user isn't a meter reader."))
@@ -464,9 +464,9 @@ def _submit_transformer(device, p, txn, request_hash):
 	"""A transformer or feeder check meter's reading from the phone: to its Check Meter Reading, with the session kept beside it."""
 	r = frappe.get_doc("Check Meter Reading", p.reading)
 	if r.assigned_reader != device.user:
-		raise Conflict(_("This meter has been given to another reader."))
+		frappe.throw(_("This meter has been given to another reader."), Conflict)
 	if frappe.db.get_value("Reading Cycle", r.reading_cycle, "status") == "Closed":
-		raise Conflict(_("The reading cycle is closed; this reading can't be taken any more."))
+		frappe.throw(_("The reading cycle is closed; this reading can't be taken any more."), Conflict)
 	profile = frappe.get_doc("Meter Profile", p.profile_id) if p.profile_id and frappe.db.exists("Meter Profile", p.profile_id) else None
 	feeds = {row.register_id: FEEDS[row.maps_to] for row in profile.registers if row.maps_to} if profile else {}
 	values = [frappe._dict(v) for v in (p.get("values") or []) if isinstance(v, dict) and v.get("register_id")]
@@ -631,20 +631,20 @@ def submit_reading(device, reading=None):
 	earlier = frappe.db.get_value("Phone Reading Session", txn, ["request_hash", "response", "reader"], as_dict=True)
 	if earlier:
 		if earlier.reader != device.user or earlier.request_hash != request_hash:
-			raise Conflict(_("Transaction {0} was already used for a different reading.").format(txn))
+			frappe.throw(_("Transaction {0} was already used for a different reading.").format(txn), Conflict)
 		return json.loads(earlier.response)
 
 	if p.reading and (p.kind == "transformer" or not frappe.db.exists("Meter Reading", p.reading)) and frappe.db.exists("Check Meter Reading", p.reading):
 		return _submit_transformer(device, p, txn, request_hash)
 	if not p.reading or not frappe.db.exists("Meter Reading", p.reading):
-		raise frappe.DoesNotExistError(_("This reading is no longer on the list. Refresh your assignments."))
+		frappe.throw(_("This reading is no longer on the list. Refresh your assignments."), frappe.DoesNotExistError)
 	r = frappe.get_doc("Meter Reading", p.reading)
 	if r.assigned_reader != device.user:
-		raise Conflict(_("This meter has been given to another reader."))
+		frappe.throw(_("This meter has been given to another reader."), Conflict)
 	if frappe.db.get_value("Reading Cycle", r.reading_cycle, "status") == "Closed":
-		raise Conflict(_("The reading cycle is closed; this reading can't be taken any more."))
+		frappe.throw(_("The reading cycle is closed; this reading can't be taken any more."), Conflict)
 	if r.status in ("Approved", "Estimated"):
-		raise Conflict(_("This reading was already settled in the office ({0}). Ask your supervisor for a re-read.").format(r.status))
+		frappe.throw(_("This reading was already settled in the office ({0}). Ask your supervisor for a re-read.").format(r.status), Conflict)
 
 	profile = frappe.get_doc("Meter Profile", p.profile_id) if p.profile_id and frappe.db.exists("Meter Profile", p.profile_id) else None
 	feeds = {row.register_id: FEEDS[row.maps_to] for row in profile.registers if row.maps_to} if profile else {}
@@ -739,10 +739,10 @@ def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=N
 	(same SHA-256) is acknowledged, not stored twice. The display photo of the total (import) register becomes the reading's photo,
 	that of a net meter's total export its export photo; both are printed on the bill. A retaken photo replaces the earlier one."""
 	if not txn_id or not frappe.db.exists("Phone Reading Session", txn_id):
-		raise frappe.DoesNotExistError(_("Send the reading before its photographs."))
+		frappe.throw(_("Send the reading before its photographs."), frappe.DoesNotExistError)
 	fr = frappe.get_doc("Phone Reading Session", txn_id)
 	if fr.reader != device.user:
-		raise frappe.PermissionError(_("This reading belongs to another reader."))
+		frappe.throw(_("This reading belongs to another reader."), frappe.PermissionError)
 	upload = frappe.request.files.get("file") if getattr(frappe.local, "request", None) is not None and frappe.request.files else None
 	content = upload.stream.read() if upload else (base64.b64decode(content_b64) if content_b64 else b"")
 	if not content or len(content) > PHOTO_MAX:
