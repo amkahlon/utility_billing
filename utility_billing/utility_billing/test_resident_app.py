@@ -402,11 +402,14 @@ class IntegrationTestAppRequestsOfDecember4(ResidentCase):
 		deps = frappe.get_all("Complaint Department", filters={"society": SOC}, pluck="name")
 		for dep in deps:
 			self.assertTrue(frappe.db.exists("Complaint Type", {"department": dep, "type_name": complaints.OTHER}), dep)
-		t = frappe.db.get_value("Complaint Type", {"department": deps[0], "type_name": complaints.OTHER}, ["priority", "common_area", "enabled"], as_dict=True)
+		# a department whose starting list had no "Other" of its own (Administration has one; the regression found the test read whichever
+		# department came first, 2026-12-04)
+		elec = frappe.db.get_value("Complaint Department", {"society": SOC, "department_name": "Electricity"}, "name")
+		t = frappe.db.get_value("Complaint Type", {"department": elec, "type_name": complaints.OTHER}, ["priority", "common_area", "enabled"], as_dict=True)
 		self.assertEqual((t.priority, t.common_area, t.enabled), ("Normal", 1, 1))
-		frappe.db.delete("Complaint Type", {"department": deps[0], "type_name": complaints.OTHER})  # a list made before 2026-12-04
+		frappe.db.delete("Complaint Type", {"department": elec, "type_name": complaints.OTHER})  # a list made before 2026-12-04
 		other_complaint_type.execute()
-		self.assertTrue(frappe.db.exists("Complaint Type", {"department": deps[0], "type_name": complaints.OTHER}))
+		self.assertTrue(frappe.db.exists("Complaint Type", {"department": elec, "type_name": complaints.OTHER}))
 
 	def test_service_requests_keep_the_few_details_as_data_and_load_paperwork_is_optional(self):
 		"""User: "Keep all asking details for such service requests simple and to the point ... only mandatory details"."""
