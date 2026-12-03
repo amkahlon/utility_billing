@@ -2557,6 +2557,15 @@ def t_phone_refused(d: Desk):
 		USERS["reader"].login(EMAIL["reader"], pw)
 
 
+def site_now(d):
+	"""The site's own clock: times sent to it are in the site's time zone, not the machine's (a CI runner keeps UTC)."""
+	import datetime
+	from zoneinfo import ZoneInfo
+
+	zone = d.call("frappe.client.get_single_value", doctype="System Settings", field="time_zone") or "Asia/Karachi"
+	return datetime.datetime.now(ZoneInfo(zone)).replace(tzinfo=None)
+
+
 @case("QA-114", "Increment 88 (CMP-07 to 10; OUT-01 to 04): a hold stops the clock; an emergency carries its safety advice; an outage links, tells and resolves")
 def t_holds_and_outages(d: Desk):
 	import datetime
@@ -2566,7 +2575,7 @@ def t_holds_and_outages(d: Desk):
 	module = "Complaints and Field Jobs"
 	before = d.get("Licence Settings", "Licence Settings")
 	others = [r for r in licence_rows(before) if r.get("module") != module]
-	at = lambda **kw: (datetime.datetime.now() + datetime.timedelta(**kw)).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
+	at = lambda **kw: (site_now(d) + datetime.timedelta(**kw)).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
 	one = lambda doctype, **f: d.call("frappe.client.get_value", doctype=doctype, filters=json.dumps(f), fieldname="name")["name"]  # noqa: E731
 	try:
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": module, "plan": "Subscribed", "from_date": "2026-01-01"}]))
