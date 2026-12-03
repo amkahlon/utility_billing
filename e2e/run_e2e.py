@@ -213,6 +213,11 @@ def t_society(d: Desk):
 	eq(saved["website"], "https://www.qa-society.example", "website")
 	eq(float(saved["surcharge_rate"]), 10.0, "surcharge rate")
 	S["society"] = saved["name"]
+	# the society offers the resident app (increment 91), as a society using it would: the bills it makes carry their app code,
+	# fixed in each bill's print snapshot. QA-117 reads the code off such a bill. (CI run 47091862901, 2026-12-03: a fresh site had no
+	# Resident App when the suite's bills were made, so the bill printed no code.)
+	lic = d.get("Licence Settings", "Licence Settings")
+	d.save_doc(dict(lic, ai_modules=[*licence_rows(lic), {"module": "Resident App", "society": S["society"], "plan": "Subscribed", "from_date": "2026-01-01"}]))
 
 
 @case("QA-03", "FS-CFG-16: surcharge rate must be 0-100%")
