@@ -217,6 +217,8 @@ class IntegrationTestHouseAndBills(ResidentCase):
 		self.assertRaises(frappe.PermissionError, self.call, api.home, token, house=other.property)
 		self.assertEqual(self.call(api.outages, token, house=self.prop), {"outages": []})
 		self.assertEqual(self.call(api.contacts, token)["society"], SOC)
+		frappe.db.set_value("Society", SOC, "logo", "/files/tst-logo.png")
+		self.assertEqual(self.call(api.contacts, token)["logo"], "/files/tst-logo.png")  # a path: the app adds the address it reached
 
 	def test_the_bill_prints_the_house_code_where_the_society_had_the_app_and_keeps_it(self):
 		bill = frappe.get_doc("Utility Bill", self.bill_name)
@@ -245,6 +247,7 @@ class IntegrationTestNotices(ResidentCase):
 		self.assertEqual(notify.send_log(name), "Sent")
 		n = frappe.get_doc("Resident Notice", {"resident": resident, "message_log": name})
 		self.assertEqual((n.title, n.push_status, n.connection), ("Payment received", "Queued", self.conn))
+		self.assertTrue(n.body.startswith("We received Rs 100"), n.body)  # no "Dear <account holder>": anyone linked may read it
 		sent = []
 		with patch.object(push, "send", side_effect=lambda token, title, body, data=None: sent.append((token, title, body)) or (push.SENT, "msg-1")):
 			resident_notices.send_pushes()
@@ -303,6 +306,9 @@ class IntegrationTestComplaintsAndServices(ResidentCase):
 		frappe.set_user("Administrator")
 		done = self.call(api.confirm, token, name=c["id"], rating=5)
 		self.assertEqual((done["status"], done["rating"]), ("Closed", 5))
+		# CMP-14: only the notes meant for the resident; no staff names (found in the app's emulator run)
+		self.assertEqual({h["action"] for h in done["history"] if h["note"]} - complaints.PUBLIC_NOTES, set())
+		self.assertIn("Loose connection fixed.", [h["note"] for h in done["history"]])
 		# a common area needs where it is; its resident hears directly
 		light = next(t["id"] for t in deps["Streets and Lighting"]["types"] if t["name"] == "Street light out")
 		self.assertRaises(frappe.ValidationError, self.call, api.new_complaint, token, house=self.prop, complaint_type=light, common_area=1, app_id="APP-CMP-0002")
@@ -329,7 +335,10 @@ class IntegrationTestComplaintsAndServices(ResidentCase):
 		frappe.set_user("Administrator")
 		todo = self.call(api.request, token, name=sr["id"])["to_do"]
 		self.assertIn({"kind": "answer", "question": "Send the latest paid bill."}, todo)
-		self.call(api.answer_request, token, name=sr["id"], answer="Attached", documents=[{"name": "Paid bill", "photo_b64": jpeg_b64()}])
+		self.call(api.answer_request, token, name=sr["id"], answer="Attached", documents=[{"name": "Paid bill", "photo_b64": jpeg_b64()}],
+		          app_id="APP-ANS-00001")
+		again = self.call(api.answer_request, token, name=sr["id"], answer="Attached again", app_id="APP-ANS-00001")
+		self.assertTrue(again["duplicate"])  # sent again from the offline queue: counted once
 		doc.reload()
 		self.assertEqual((doc.info_requested, doc.info_answer), (0, "Attached"))
 		self.assertTrue(frappe.get_all("Notification Log", filters={"for_user": BILLING_MANAGER, "document_name": sr["id"], "subject": ["like", "%answered%"]}))

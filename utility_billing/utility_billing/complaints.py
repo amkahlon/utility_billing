@@ -641,10 +641,16 @@ def add_note(name: str, note: str | None = None, internal: int | str = 1):
 	return _save(c, "Note", cstr(note).strip(), internal=cint(internal))
 
 
+# steps whose note is meant for the resident (a reason, what was done, a note written for them); the others' notes name staff or
+# teams ("Assigned: To Line crew, Ali", "Taken: By Ali, from the team's list"), so the resident sees only the step (CMP-14)
+PUBLIC_NOTES = {"Registered", "Resolved", "Note", "On hold", "Resumed", "Reopened", "Closed", "Rejected", "Marked duplicate"}
+
+
 def public_timeline(name) -> list[dict]:
 	"""What the resident may see of a complaint's history: every step, without the internal notes and without staff's names (CMP-14).
-	The residents' app (increment 91) reads only this."""
-	return [{"at": str(e.at), "action": e.action, "status": e.to_status, "note": e.note}
+	The residents' app (increment 91) reads only this. Found in the app's emulator run (2026-12-03): steps like "Taken" showed the
+	field staff member's name."""
+	return [{"at": str(e.at), "action": e.action, "status": e.to_status, "note": e.note if e.action in PUBLIC_NOTES else None}
 	        for e in frappe.get_doc("Complaint", name).events if not cint(e.internal)]
 
 

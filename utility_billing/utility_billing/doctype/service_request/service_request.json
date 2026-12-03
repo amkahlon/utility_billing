@@ -26,6 +26,7 @@
   "info_requested",
   "info_question",
   "info_answer",
+  "info_answer_id",
   "connection_section",
   "utility",
   "new_category",
@@ -229,6 +230,13 @@
    "fieldtype": "Small Text",
    "label": "Resident's Answer",
    "depends_on": "eval:doc.info_answer",
+   "read_only": 1
+  },
+  {
+   "fieldname": "info_answer_id",
+   "fieldtype": "Data",
+   "label": "Answer's App ID",
+   "hidden": 1,
    "read_only": 1
   },
   {
