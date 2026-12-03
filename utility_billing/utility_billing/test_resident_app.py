@@ -218,13 +218,19 @@ class IntegrationTestHouseAndBills(ResidentCase):
 		self.assertEqual(self.call(api.outages, token, house=self.prop), {"outages": []})
 		self.assertEqual(self.call(api.contacts, token)["society"], SOC)
 
-	def test_the_bill_prints_the_house_code_where_the_society_has_the_app(self):
+	def test_the_bill_prints_the_house_code_where_the_society_had_the_app_and_keeps_it(self):
 		bill = frappe.get_doc("Utility Bill", self.bill_name)
 		self.assertEqual(bill_print.app_code_of(bill), self.code)
-		self.assertIn(self.code, bill_print.document_html([bill.name], False))
+		issued = bill_print.document_html([bill.name], False)
+		self.assertIn(self.code, issued)
+		# switching the module off later changes no issued bill: a reprint is the bill as issued (FS-RUN-09; found by the regression, QA-90)
 		licensing.store_ai_modules([], source="test")
 		frappe.clear_document_cache("Licence Settings", "Licence Settings")
-		self.assertIsNone(bill_print.app_code_of(bill))
+		self.assertEqual(bill_print.app_code_of(bill), self.code)
+		self.assertEqual(bill_print.document_html([bill.name], False), issued)
+		# a bill made without the module (or before increment 91) prints none; a draft none
+		self.assertIsNone(bill_print.app_code_of(bill, {"resident_app": False}))
+		self.assertIsNone(bill_print.app_code_of(frappe._dict(name="X", docstatus=0, society=SOC)))
 
 
 class IntegrationTestNotices(ResidentCase):

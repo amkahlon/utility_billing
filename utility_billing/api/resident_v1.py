@@ -372,8 +372,8 @@ def pay_info(phone, bill=None):
 		qr = emvqr.for_bill(soc.merchant_qr, today, ref)
 	elif soc.get("qr_content") == "Payment link":
 		qr = bill_print.qr_text(soc, frappe._dict(doc.as_dict(), payable_within_due=today), ref)
-	channels = [{"bank": a.bank_name, "title": a.get("account_title"), "account": a.get("account_no") or a.get("iban"), "channel": a.get("channel")}
-	            for a in (soc.get("bank_accounts") or [])]
+	channels = [{"bank": a.bank_name, "title": a.account_title, "account": a.account_number or a.iban, "channel": a.biller_channel,
+	             "biller_code": a.biller_code} for a in (soc.get("bank_accounts") or []) if a.print_on_bill]
 	return {"bill": b.name, "reference_no": ref, "amount_today": today, "due_date": str(doc.due_date or ""), "qr": qr, "qr_kind": soc.get("qr_content") or "Reference number",
 	        "channels": channels, "instructions": soc.get("payment_instructions")}
 

@@ -178,6 +178,8 @@ def society_snapshot(society, on=None) -> dict:
 		"show_barcode": bool(cint(society.get("show_barcode"))),
 		"show_meter_photo": bool(cint(society.get("show_meter_photo"))),  # user's request 2026-11-16
 		"qr_content": society.get("qr_content") or "Reference number",
+		"merchant_qr": society.get("merchant_qr") or None,  # increment 90: the bank or wallet QR the bill is printed with
+		"resident_app": not _resident_app_refused(society.name),  # increment 91: the bill prints its app code
 		"qr_link_template": society.get("qr_link_template"),
 		"second_language": society.get("second_language") or None,
 		"notices_second": [n.strip() for n in (society.get("bill_notices_second") or "").splitlines() if n.strip()],
@@ -364,13 +366,22 @@ def qr_text(soc, bill, ref) -> str:
 	return template
 
 
-def app_code_of(bill) -> str | None:
-	"""The house code for the resident app (increment 91, APP-02), on a posted bill of a society with the Resident App."""
+def _resident_app_refused(society):
 	from utility_billing.utility_billing import residents  # noqa: PLC0415
 
-	if not bill.get("name") or bill.get("docstatus") != 1 or residents.module_refusal(bill.get("society")):
+	return residents.module_refusal(society)
+
+
+def app_code_of(bill, soc=None) -> str | None:
+	"""The house code for the resident app (increment 91, APP-02). Printed when the bill's snapshot says the society had the Resident
+	App when the bill was made, so a reprint is the bill as issued (FS-RUN-09): a superseded bill keeps it, a bill made before keeps
+	none, and switching the module off later changes no issued bill. A draft has none."""
+	from utility_billing.utility_billing import residents  # noqa: PLC0415
+
+	if not bill.get("name") or bill.get("docstatus") not in (1, 2):
 		return None
-	return residents.house_code(bill.name)
+	soc = soc if soc is not None else (snapshot_of(bill).get("society") or {})
+	return residents.house_code(bill.name) if soc.get("resident_app") else None
 
 
 def payable_on(bill, day=None) -> float:
@@ -474,7 +485,7 @@ def bill_context(bill, duplicate=0) -> dict:
 		"logo": logo_data_uri(soc.get("logo")),
 		"signatory": soc.get("signatory"), "signature": logo_data_uri((soc.get("signatory") or {}).get("signature")),
 		"qr": qr_data_uri(qr_text(soc, bill, ref)) if soc.get("show_qr") and ref else None,
-		"house_code": app_code_of(bill),
+		"house_code": app_code_of(bill, soc),
 		"barcode": barcode.png_data_uri(ref) if soc.get("show_barcode") and ref else None,
 		"meter_photo": meter_photo_of(bill, snap) if soc.get("show_meter_photo", True) else None,
 		"export_photo": meter_photo_of(bill, snap, "export_photo") if soc.get("show_meter_photo", True) else None,
