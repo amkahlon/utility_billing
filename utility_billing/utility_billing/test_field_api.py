@@ -124,6 +124,45 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		self.assertRaises(frappe.PermissionError, self.sign_in)
 		self.assertTrue(self.sign_in(device="PHONE-2"))  # the reader's other phone is not affected
 
+	def test_a_refusal_of_the_whole_phone_says_so_and_a_readings_own_refusal_doesnt(self):
+		"""Fix after increment 87: the app keeps its queued readings on PhoneRefused, and treats any other 403 as final for the one
+		reading. So the licence, the reader's role and a blocked phone raise PhoneRefused; a reading of another reader does not."""
+		from utility_billing.utility_billing import licensing
+
+		self.assertTrue(issubclass(field_v1.PhoneRefused, frappe.PermissionError))
+		self.assertEqual(field_v1.PhoneRefused.http_status_code, 403)
+		# no Meter Reading App on the licence: sign-in and every call
+		licensing.store_ai_modules([], source="test")
+		with self.assertRaises(field_v1.PhoneRefused) as raised:
+			self.call(field_v1.sync_down)
+		self.assertIn("isn't part of this site's licence", str(raised.exception))
+		self.assertRaises(field_v1.PhoneRefused, self.sign_in, device="PHONE-9")
+		licensing.store_ai_modules([{"module": "Meter Reading App", "plan": "Suspended", "from_date": "2026-01-01"}], source="test")
+		with self.assertRaises(field_v1.PhoneRefused) as raised:
+			self.call(field_v1.sync_down)
+		self.assertIn("suspended", str(raised.exception))
+		licensing.store_ai_modules([{"module": "Meter Reading App", "plan": "Subscribed", "from_date": "2026-01-01"}], source="test")
+		self.call(field_v1.sync_down)
+		# the user isn't, or is no longer, a meter reader
+		self.assertRaises(field_v1.PhoneRefused, self.sign_in, user=CLERK)
+		frappe.get_doc("User", READER).remove_roles("Meter Reader")
+		self.assertRaises(field_v1.PhoneRefused, self.call, field_v1.sync_down)
+		frappe.get_doc("User", READER).add_roles("Meter Reader")
+		self.call(field_v1.sync_down)
+		# a blocked phone can't sign in again
+		frappe.db.set_value("Reader Phone", {"user": READER, "device_id": "PHONE-1"}, "status", "Revoked")
+		self.assertRaises(field_v1.PhoneRefused, self.sign_in)
+		# what isn't about the whole phone stays as it was: a wrong password, an expired sign-in
+		self.assertNotIsInstance(self.raised(self.sign_in, pwd="wrong-password"), field_v1.PhoneRefused)
+		self.assertNotIsInstance(self.raised(self.call, field_v1.sync_down), field_v1.PhoneRefused)
+
+	def raised(self, fn, *args, **kw):
+		try:
+			fn(*args, **kw)
+		except Exception as e:  # noqa: BLE001
+			return e
+		self.fail("nothing was raised")
+
 	def test_signing_out_ends_the_token(self):
 		self.call(field_v1.logout)
 		self.assertRaises(frappe.AuthenticationError, self.call, field_v1.sync_down)

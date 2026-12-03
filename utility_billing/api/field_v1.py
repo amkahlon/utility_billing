@@ -57,6 +57,20 @@ class RateLimited(frappe.ValidationError):
 	http_status_code = 429
 
 
+class PhoneRefused(frappe.PermissionError):
+	"""A refusal of the whole phone, not of one reading: the site's licence has no Meter Reading App, the user isn't (or is no longer)
+	a meter reader, or the phone is blocked. The app sees `exc_type` "PhoneRefused", stops sending and keeps every reading queued,
+	showing the message; any other 403 stays final for the one reading it was about (fix after increment 87)."""
+
+	http_status_code = 403
+
+
+def _refuse(message):
+	"""Refuse the whole phone with the reason. Through frappe.throw, so the reason reaches the app in `_server_messages` also on a
+	production server, where an error raised the plain way sends only its type."""
+	frappe.throw(message, exc=PhoneRefused, title=_("Not allowed"))
+
+
 # ---------------------------------------------------------------- policy
 def settings() -> frappe._dict:
 	"""Phone App Settings, with each value that was never saved taken as the field's default. A site upgraded to a version with
@@ -168,7 +182,7 @@ def _device(token):
 	if d.expires_on and get_datetime(d.expires_on) < now_datetime():
 		raise frappe.AuthenticationError(_("Your sign-in has expired. Sign in again."))
 	if not cint(frappe.db.get_value("User", d.user, "enabled")) or ROLE not in frappe.get_roles(d.user):
-		raise frappe.AuthenticationError(_("This user is no longer a meter reader."))
+		_refuse(_("This user is no longer a meter reader."))
 	_require_module()
 	return d
 
@@ -177,7 +191,9 @@ def _require_module():
 	"""The readers' app is a module of the licence (increment 87): without it the app is refused, with the reason."""
 	from utility_billing.utility_billing import licensing  # noqa: PLC0415
 
-	licensing.require_module(licensing.METER_APP)
+	refused = licensing.module_refusal(licensing.METER_APP)
+	if refused:
+		_refuse(refused)
 
 
 def _rate_ok(device) -> bool:
@@ -231,11 +247,11 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 		raise frappe.AuthenticationError(_("Wrong user ID or password.")) from None
 	tracker.add_success_attempt()
 	if not cint(frappe.db.get_value("User", user, "enabled")) or ROLE not in frappe.get_roles(user):
-		raise frappe.PermissionError(_("This user isn't a meter reader."))
+		_refuse(_("This user isn't a meter reader."))
 	_require_module()
 	existing = frappe.db.get_value("Reader Phone", {"user": user, "device_id": device_id}, ["name", "status"], as_dict=True)
 	if existing and existing.status == "Revoked":
-		raise frappe.PermissionError(_("This phone has been blocked. Ask your supervisor."))
+		_refuse(_("This phone has been blocked. Ask your supervisor."))
 	token = frappe.generate_hash(length=48)
 	days = settings().token_days or 30
 	values = {"device_name": cstr(device_name)[:140] or None, "app_version": cstr(app_version)[:40] or None, "status": "Active",

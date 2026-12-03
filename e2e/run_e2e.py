@@ -2521,6 +2521,40 @@ def t_modules_and_complaints(d: Desk):
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": module, "plan": "Subscribed", "from_date": "2026-01-01"}]))
 
 
+@case("QA-113", "Fix after increment 87: a refusal of the whole phone comes back as exc_type PhoneRefused, so the readers' app keeps its queued readings")
+def t_phone_refused(d: Desk):
+	import secrets
+
+	import requests as _rq
+
+	login_url = f"{URL}/api/method/utility_billing.api.field_v1.login"
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != "Meter Reading App"]
+	pw = secrets.token_urlsafe(16) + "!9a"
+	d.save_doc(dict(d.get("User", EMAIL["reader"]), new_password=pw))  # a known password for this case; the reader's session is renewed below
+	login = lambda user, password: _rq.post(login_url, headers={"Host": SITE}, data={"usr": user, "pwd": password, "device_id": f"QA113-{RUN}"})  # noqa: E731
+	try:
+		# without the Meter Reading App on the licence, a reader's sign-in is refused as a whole phone, with the licence's reason
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=others))
+		r = login(EMAIL["reader"], pw)
+		body = r.json()
+		eq((r.status_code, body.get("exc_type")), (403, "PhoneRefused"), "no Meter Reading App on the licence")
+		eq("licence" in json.dumps(body), True, "the reason is the licence")
+		# a wrong password is still a wrong password, not a refusal of the phone
+		r = login(EMAIL["reader"], "wrong-" + pw)
+		eq((r.status_code, r.json().get("exc_type")), (401, "AuthenticationError"), "a wrong password")
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+		r = login(EMAIL["reader"], pw)
+		eq((r.status_code, bool(r.json().get("message", {}).get("token"))), (200, True), "with the module the reader signs in")
+		# a user who isn't a meter reader is refused as a whole phone too
+		r = login(EMAIL["cmp"], "any")
+		eq(r.status_code in (401, 403), True, "a complaint officer can't use the readers' app")
+	finally:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+		USERS["reader"] = Desk()
+		USERS["reader"].login(EMAIL["reader"], pw)
+
+
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
 def t_rights_and_users(d: Desk):
 	rights, users = "utility_billing.utility_billing.rights", "utility_billing.utility_billing.users"
