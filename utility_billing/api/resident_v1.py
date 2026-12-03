@@ -106,7 +106,8 @@ def as_system(fn, *args, **kwargs):
 # ---------------------------------------------------------------- the society (APP-01, 14)
 def _society_card(society):
 	s = frappe.db.get_value("Society", society, ["name", "society_name", "logo", "phone", "email", "address", "office_hours"], as_dict=True)
-	return {"society": s.name, "name": s.society_name, "logo": frappe.utils.get_url(s.logo) if s.logo else None, "phone": s.phone,
+	# the logo as a path on this server: the app puts it after the address it reached the server on (found in the app's emulator run)
+	return {"society": s.name, "name": s.society_name, "logo": s.logo or None, "phone": s.phone,
 	        "email": s.email, "address": s.address, "office_hours": s.office_hours}
 
 
@@ -608,15 +609,21 @@ def request(phone, name=None):
 
 
 @endpoint
-def answer_request(phone, name=None, answer=None, documents=None):
-	"""SRV-04: the resident answers the office's question, with a note and photos; the office is told."""
+def answer_request(phone, name=None, answer=None, documents=None, app_id=None):
+	"""SRV-04: the resident answers the office's question, with a note and photos; the office is told. With the phone's own app_id
+	the same answer sent again counts once, so it can wait in the app's offline queue."""
 	from utility_billing.utility_billing import servicereq  # noqa: PLC0415
 
 	_my_request(phone, name)
+	app_id = cstr(app_id).strip()[:64]
+	if app_id and frappe.db.get_value("Service Request", name, "info_answer_id") == app_id:
+		return {**_request_out(name), "duplicate": True}
 	if not cstr(answer).strip() and not documents:
 		frappe.throw(_("Write your answer or add a photo."))
 	_attach_documents(name, documents)
 	as_system(servicereq.answered, name, cstr(answer).strip())
+	if app_id:
+		frappe.db.set_value("Service Request", name, "info_answer_id", app_id, update_modified=False)
 	return _request_out(name)
 
 

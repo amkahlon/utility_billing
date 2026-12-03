@@ -83,7 +83,15 @@ def template_for(society, event, channel, language):
 				return t.subject, t.body
 	if channel == "WhatsApp":
 		return None
-	return None if event not in DEFAULT_TEXT else (engine.EVENTS[event][0], DEFAULT_TEXT[event])
+	if event not in DEFAULT_TEXT:
+		return None
+	text = DEFAULT_TEXT[event]
+	if channel == engine.PUSH and text.startswith("Dear {consumer}, "):
+		# in the resident app the notice reaches everyone linked to the house, not only the account holder (found in the app's
+		# emulator run, 2026-12-03)
+		rest = text[len("Dear {consumer}, "):]
+		text = rest[:1].upper() + rest[1:]
+	return engine.EVENTS[event][0], text
 
 
 def provider_for(society, channel):
