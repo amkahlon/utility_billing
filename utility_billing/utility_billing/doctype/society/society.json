@@ -93,6 +93,7 @@
   "show_meter_photo",
   "qr_content",
   "qr_link_template",
+  "merchant_qr",
   "bill_presentation",
   "second_language",
   "bill_notices_second",
@@ -664,9 +665,10 @@
    "fieldname": "qr_content",
    "fieldtype": "Select",
    "label": "QR Code Holds",
-   "options": "Reference number\nPayment link",
+   "options": "Reference number\nPayment link\nBank or wallet merchant QR",
    "default": "Reference number",
-   "depends_on": "eval:doc.show_qr_code"
+   "depends_on": "eval:doc.show_qr_code",
+   "description": "Reference number: the bill's reference number only. Payment link: an address with the bill's values. Bank or wallet merchant QR: the society's merchant QR with the bill's amount and reference number, which bank and wallet apps open as a payment ready to confirm."
   },
   {
    "fieldname": "qr_link_template",
@@ -675,6 +677,14 @@
    "depends_on": "eval:doc.show_qr_code && doc.qr_content=='Payment link'",
    "mandatory_depends_on": "eval:doc.show_qr_code && doc.qr_content=='Payment link'",
    "description": "The address a phone opens, with {reference_no}, {amount}, {due_date} or {bill} filled in from the bill. For example https://pay.example.pk/?ref={reference_no}&amount={amount}"
+  },
+  {
+   "fieldname": "merchant_qr",
+   "fieldtype": "Small Text",
+   "label": "Merchant QR Text",
+   "depends_on": "eval:doc.show_qr_code && doc.qr_content=='Bank or wallet merchant QR'",
+   "mandatory_depends_on": "eval:doc.show_qr_code && doc.qr_content=='Bank or wallet merchant QR'",
+   "description": "Read the fixed QR code your bank or wallet provider gave the society with any QR reader and paste the text it shows (it starts with 000201). Each bill's QR is made from it with the bill's amount and reference number."
   },
   {
    "fieldname": "second_language",
@@ -1119,7 +1129,7 @@
    "fieldtype": "Percent",
    "label": "Drop: Below % of Similar Accounts",
    "default": "50",
-   "description": "\u2026and below this share of the median of similar accounts (same category and plot size)."
+   "description": "…and below this share of the median of similar accounts (same category and plot size)."
   },
   {
    "fieldname": "ra_history_months",
@@ -1213,7 +1223,7 @@
    "fieldtype": "Select",
    "label": "Defective-Meter Billing",
    "default": "Average of last N months",
-   "options": "Average of last N months\nSame month last year\nLoad \u00d7 load factor \u00d7 hours\nMinimum charge only"
+   "options": "Average of last N months\nSame month last year\nLoad × load factor × hours\nMinimum charge only"
   },
   {
    "fieldname": "defective_average_months",
@@ -1237,14 +1247,14 @@
    "fieldtype": "Percent",
    "label": "Load Factor",
    "default": "30",
-   "depends_on": "eval:doc.defective_billing_method=='Load \u00d7 load factor \u00d7 hours'"
+   "depends_on": "eval:doc.defective_billing_method=='Load × load factor × hours'"
   },
   {
    "fieldname": "defective_hours",
    "fieldtype": "Int",
    "label": "Hours in a Month",
    "default": "720",
-   "depends_on": "eval:doc.defective_billing_method=='Load \u00d7 load factor \u00d7 hours'"
+   "depends_on": "eval:doc.defective_billing_method=='Load × load factor × hours'"
   },
   {
    "fieldname": "disconnected_fixed_charges",

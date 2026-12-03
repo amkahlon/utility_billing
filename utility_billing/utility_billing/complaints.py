@@ -152,6 +152,59 @@ def find_open(society, complaint_type, property=None, exclude=None) -> str | Non
 	return frappe.db.get_value("Complaint", filters, "name", order_by="creation desc")
 
 
+BLOCK_TEAM, WHOLE_TEAM, CHOSEN_TEAM = SEND_TO = ("Team for the house's block", "Society-wide team", "A chosen team")
+
+
+def whole_team(department) -> str | None:
+	"""The department's team that lists no block: it covers the whole society."""
+	for t in frappe.get_all("Complaint Team", filters={"department": department, "enabled": 1}, pluck="name", order_by="creation"):
+		if not frappe.db.exists("Complaint Team Block", {"parent": t, "parenttype": "Complaint Team"}):
+			return t
+	return None
+
+
+def route(department, block=None, send_to=None, default_team=None, default_person=None) -> tuple[str | None, str | None]:
+	"""Who gets a complaint or a visit (CMP-05; user, 2026-12-03): the type's choice of team (the block's, the society-wide one or a
+	chosen one), else the block's team, else the society-wide team; and the type's default person when they are in that team. No
+	team at all: (None, None), and the complaint desk is told."""
+	team = None
+	if send_to == CHOSEN_TEAM and default_team and cint(frappe.db.get_value("Complaint Team", default_team, "enabled")):
+		team = default_team
+	elif send_to == WHOLE_TEAM and department:
+		team = whole_team(department)
+	if not team and department:
+		team = team_for(department, block)
+	person = None
+	if team and default_person and default_person in team_members(team) and cint(frappe.db.get_value("User", default_person, "enabled")):
+		person = default_person
+	return team, person
+
+
+@frappe.whitelist()
+@frappe.validate_and_sanitize_search_inputs
+def team_people(doctype, txt, searchfield, start, page_len, filters):
+	"""The people a Default Person can be: members of the chosen team, else of the department's or society's teams."""
+	f = filters or {}
+	teams = [f["team"]] if f.get("team") else frappe.get_all(
+		"Complaint Team", filters={"department": f["department"]} if f.get("department") else {"society": f.get("society") or "-"}, pluck="name")
+	users = frappe.get_all("Complaint Team Member", filters={"parent": ["in", teams or ["-"]], "parenttype": "Complaint Team"}, pluck="user", distinct=True)
+	txt = (txt or "").lower()
+	rows = [(u, frappe.db.get_value("User", u, "full_name") or u) for u in users]
+	rows = [r for r in rows if txt in r[0].lower() or txt in r[1].lower()]
+	return rows[cint(start): cint(start) + cint(page_len or 20)]
+
+
+def desk_users(society) -> list[str]:
+	"""The complaint desk of a society: its Complaint Officers (a user limited to other societies isn't one of them)."""
+	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	return access.staff_with_role("Complaint Officer", society)
+
+
+def tell_desk_unassigned(c):
+	return alert(c, desk_users(c.society), _("Complaint {0} has no team: {1}, {2}. Assign it.").format(c.name, c.type_name, where_text(c)))
+
+
 def team_for(department, block=None) -> str | None:
 	"""The department's team that covers a block: one that lists the block, else one that lists none (the whole society) (CMP-05)."""
 	teams = frappe.get_all("Complaint Team", filters={"department": department, "enabled": 1}, pluck="name", order_by="creation")
@@ -565,7 +618,10 @@ def transfer(name: str, department: str | None = None, complaint_type: str | Non
 	c.outage = None
 	c.set_from_type(keep_registered=True)
 	c.auto_assign()
-	return _save(c, "Moved", " ".join(x for x in (_("From {0} to {1}.").format(was, c.department_name), note) if x), old=old, give_job=True)
+	out = _save(c, "Moved", " ".join(x for x in (_("From {0} to {1}.").format(was, c.department_name), note) if x), old=old, give_job=True)
+	if not c.team and not c.assigned_to:
+		tell_desk_unassigned(c)
+	return out
 
 
 @frappe.whitelist(methods=["POST"])

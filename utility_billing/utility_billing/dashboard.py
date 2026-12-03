@@ -13,7 +13,7 @@ from utility_billing.utility_billing import access, losses, mis
 from utility_billing.utility_billing import rights
 
 ALLOWED = set(mis.FINANCE + mis.BILLING + mis.RECOVERY + ["Society Admin"])
-MODES = ("Cash", "Cheque", "Pay Order", "Card", "Bank Transfer", "1Link", "Kuickpay")
+MODES = ("Cash", "Cheque", "Pay Order", "Card", "Bank Transfer", "1Link", "Kuickpay", "QR")
 GOOD, WARN, BAD, MUTED = "green", "amber", "red", "slate"
 
 

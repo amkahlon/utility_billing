@@ -57,7 +57,7 @@
    "fieldname": "mode",
    "fieldtype": "Select",
    "label": "Channel",
-   "options": "Cash\nCheque\nPay Order\nCard\nBank Transfer\n1Link\nKuickpay",
+   "options": "Cash\nCheque\nPay Order\nCard\nBank Transfer\n1Link\nKuickpay\nQR",
    "default": "Bank Transfer",
    "reqd": 1,
    "in_list_view": 1,

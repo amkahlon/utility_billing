@@ -24,9 +24,37 @@ def key(kind: str, name: str) -> str:
 	return f"ub_progress:{kind}:{name}"
 
 
+TELL_AFTER = 30  # seconds: work that ended sooner was watched on its screen, so it isn't announced again
+RECORD_DOCTYPES = {"run": "Bill Run", "calculation": "Bill Run", "posting": "Bill Run", "cycle": "Reading Cycle"}
+
+
 def tell(kind: str, name: str, state: str = "Running", done=0, total=0, text: str | None = None, error: str | None = None, **extra):
+	before = frappe.cache.get_value(key(kind, name), expires=True, use_local_cache=False) or {}
+	since = before.get("since") or frappe.utils.now()
 	frappe.cache.set_value(key(kind, name), {"state": state, "done": cint(done), "total": cint(total), "text": text, "error": error,
-	                                         "at": frappe.utils.now(), **extra}, expires_in_sec=KEEP)
+	                                         "at": frappe.utils.now(), "since": since, **extra}, expires_in_sec=KEEP)
+	if state in ("Done", "Failed") and before.get("state") not in ("Done", "Failed"):
+		finished(kind, name, state, error, since, extra)
+
+
+def finished(kind, name, state, error, since, extra):
+	"""Tell whoever started long work that it ended (increment 90): in the bell, and so as a pop-up. Work that ended within
+	TELL_AFTER seconds isn't announced unless it failed."""
+	user = extra.get("by") or frappe.session.user
+	if user in ("Administrator", "Guest") or (state == "Done" and frappe.utils.time_diff_in_seconds(frappe.utils.now(), since) < TELL_AFTER):
+		return
+	job, _sep, record = name.partition(":") if kind == JOB else (kind, "", name)
+	what = extra.get("title") or job.replace("_", " ").capitalize()
+	subject = (_("Finished: {0}").format(what) if state == "Done" else _("Stopped: {0}. {1}").format(what, error or ""))[:140]
+	arg = JOBS.get(job, (None, kind))[1] if kind == JOB else kind
+	doctype = RECORD_DOCTYPES.get(arg)
+	log = {"doctype": "Notification Log", "for_user": user, "type": "Alert", "subject": subject, "from_user": "Administrator"}
+	if doctype and record and frappe.db.exists(doctype, record):
+		log.update({"document_type": doctype, "document_name": record})
+	try:
+		frappe.get_doc(log).insert(ignore_permissions=True)
+	except Exception:  # noqa: BLE001  telling must never break the work
+		frappe.log_error(title="Telling that work ended")
 
 
 def get(kind: str, name: str, stale_after: int = STALE_AFTER, stopped: str | None = None):

@@ -152,7 +152,12 @@ def new_request_job(sr, step, team=None, user=None):
 	utility, prop = sr.utility or (conn and conn.utility), sr.property or (conn and conn.property)  # a new connection's request has no connection yet
 	department = frappe.db.get_value("Complaint Department", {"society": sr.society, "utility": utility, "enabled": 1}, "name") if utility else None
 	block = frappe.db.get_value("Property", prop, "block") if prop else None
-	team = team or (complaints.team_for(department, block) if department else None)
+	if not team:  # the request type's choice (increment 90): a chosen team brings its own department
+		rt = frappe.db.get_value("Service Request Type", sr.request_type, ["send_to", "default_team", "default_person"], as_dict=True) or frappe._dict()
+		if rt.send_to == complaints.CHOSEN_TEAM and rt.default_team and cint(frappe.db.get_value("Complaint Team", rt.default_team, "enabled")):
+			department = frappe.db.get_value("Complaint Team", rt.default_team, "department")
+		team, person = complaints.route(department, block, rt.send_to, rt.default_team, rt.default_person)
+		user = user or person
 	t = frappe.get_cached_value("Service Request Type", sr.request_type, "type_name") or sr.kind
 	job = frappe.get_doc({"doctype": "Field Job", "society": sr.society, "source_doctype": "Service Request", "source_name": sr.name,
 	                      "source_step": step.idx, "job_kind": "Service request", "status": OPEN, "department": department, "team": team,

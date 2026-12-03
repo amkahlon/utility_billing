@@ -299,6 +299,18 @@ def bulk(items: str, action: str, reason: str | None = None):
 
 
 # ---------------------------------------------------------------- reminders and escalation (FS-ACC-07)
+def staff_with_role(role, society=None) -> list[str]:
+	"""Enabled users with a role who may work in a society (not limited to other societies)."""
+	from utility_billing.utility_billing import approval  # noqa: PLC0415
+
+	out = []
+	for u in approval.users_with_role(role):
+		mine = societies_of(u)
+		if (not society or mine is None or society in mine) and cint(frappe.db.get_value("User", u, "enabled")):
+			out.append(u)
+	return out
+
+
 def _notify(users, doc, subject):
 	for u in users:
 		if frappe.db.exists("Notification Log", {"for_user": u, "document_type": doc.doctype, "document_name": doc.name, "subject": subject}):

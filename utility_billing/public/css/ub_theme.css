@@ -587,3 +587,19 @@ body[data-path="login"] .web-footer, body[data-path="login"] footer { color: #94
 }
 @media (max-width: 420px) { .ub-ops { grid-template-columns: 1fr; } .ub-hero-value { font-size: 26px; } }
 @media (prefers-reduced-motion: reduce) { .ub-hero, .ub-op { transition: none; } .ub-refresh.is-busy svg { animation: none; } }
+
+/* Customer Services Dashboard (increment 90) */
+.ub-svc-tabs { margin: 4px 0 16px; display: inline-flex; flex-wrap: wrap; width: fit-content; max-width: 100%; }
+.ub-svc-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; margin-bottom: 16px; }
+.ub-svc-tile { padding: 14px 16px; border-left: 4px solid transparent; }
+.ub-svc-tile.is-link { cursor: pointer; }
+.ub-svc-tile.is-link:hover, .ub-svc-tile.is-link:focus-visible { border-color: var(--border-color); box-shadow: var(--shadow-md); }
+.ub-svc-tile.tone-red { border-left-color: var(--red-500, #e03636); }
+.ub-svc-tile.tone-amber { border-left-color: var(--orange-500, #f39200); }
+.ub-svc-label { font-size: 12px; color: var(--text-muted); }
+.ub-svc-value { font-size: 26px; font-weight: 600; line-height: 1.25; margin: 4px 0 2px; color: var(--text-color); font-variant-numeric: tabular-nums; }
+.ub-svc-note { font-size: 12px; color: var(--text-muted); }
+.ub-svc-tables { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 12px; }
+.ub-svc-table tr[data-open] { cursor: pointer; }
+.ub-svc-table tr[data-open]:hover td, .ub-svc-table tr[data-open]:focus-visible td { background: var(--subtle-fg, var(--control-bg)); }
+.ub-svc-table td.num, .ub-svc-table th.num { text-align: right; font-variant-numeric: tabular-nums; }

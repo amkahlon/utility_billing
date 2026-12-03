@@ -107,9 +107,14 @@ class Complaint(Document):
 				self.db_set("field_job", job, update_modified=False)
 		if self.priority == "Emergency":
 			complaints.emergency_alert(self)
+		elif self.assigned_to:
+			complaints.alert(self, [self.assigned_to], _("Complaint {0} is yours: {1}, {2} ({3})").format(
+				self.name, self.type_name, complaints.where_text(self), _(self.priority)))
 		elif self.team:
 			complaints.alert(self, complaints.team_members(self.team), _("New complaint {0} for your team: {1}, {2} ({3})").format(
 				self.name, self.type_name, complaints.where_text(self), _(self.priority)))
+		if not self.team and not self.assigned_to:  # nobody has it: the desk is told (increment 90)
+			complaints.tell_desk_unassigned(self)
 
 	def on_trash(self):
 		if not self.flags.allow_delete:
@@ -144,12 +149,17 @@ class Complaint(Document):
 			self.due_by = frappe.utils.add_to_date(self.due_by, minutes=cint(self.held_minutes))
 
 	def auto_assign(self):
+		"""The type's choice of team and person (CMP-05; increment 90)."""
 		block = frappe.db.get_value("Property", self.property, "block") if self.property else None
-		team = complaints.team_for(self.department, block)
+		t = frappe.get_cached_doc("Complaint Type", self.complaint_type)
+		team, person = complaints.route(self.department, block, t.get("send_to"), t.get("default_team"), t.get("default_person"))
 		if team:
-			self.team, self.assigned_on, old = team, now_datetime(), self.status
+			self.team, self.assigned_to, self.assigned_on, old = team, person, now_datetime(), self.status
 			self.status = complaints.ASSIGNED
-			self.log("Assigned", _("To {0}.").format(frappe.db.get_value("Complaint Team", team, "team_name")), old=old, by="Administrator")
+			who = frappe.db.get_value("Complaint Team", team, "team_name")
+			if person:
+				who = f"{who}, {frappe.db.get_value('User', person, 'full_name') or person}"
+			self.log("Assigned", _("To {0}.").format(who), old=old, by="Administrator")
 
 	def link_known_outage(self):
 		"""A supply complaint from a house behind a recorded outage is part of it from the start (OUT-03): registered, and told so."""

@@ -16,7 +16,12 @@
   "billing_matter",
   "outage_related",
   "asks_meter_reading",
-  "safety_advice"
+  "safety_advice",
+  "routing_section",
+  "send_to",
+  "default_team",
+  "routing_cb",
+  "default_person"
  ],
  "fields": [
   {
@@ -110,6 +115,39 @@
    "fieldtype": "Small Text",
    "label": "Safety Advice",
    "description": "Read to the caller, and shown to the resident before anything else, for a danger such as a gas smell or a live wire."
+  },
+  {
+   "fieldname": "routing_section",
+   "fieldtype": "Section Break",
+   "label": "Who Gets It"
+  },
+  {
+   "fieldname": "send_to",
+   "fieldtype": "Select",
+   "label": "Send To",
+   "options": "Team for the house's block\nSociety-wide team\nA chosen team",
+   "default": "Team for the house's block",
+   "description": "Team for the house's block: the department's team that covers the block, else its society-wide team. Society-wide team: the department's team that covers every block. A chosen team: the team below. When it finds no team, the next one is tried, and in the end the complaint desk is told."
+  },
+  {
+   "fieldname": "default_team",
+   "fieldtype": "Link",
+   "label": "Default Team",
+   "options": "Complaint Team",
+   "depends_on": "eval:doc.send_to=='A chosen team'",
+   "mandatory_depends_on": "eval:doc.send_to=='A chosen team'",
+   "description": "A team of this complaint type's department."
+  },
+  {
+   "fieldname": "routing_cb",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "default_person",
+   "fieldtype": "Link",
+   "label": "Default Person",
+   "options": "User",
+   "description": "Optional: a member of the team who always gets this by name. Otherwise the whole team sees it and the first to accept takes it."
   }
  ],
  "links": [],
