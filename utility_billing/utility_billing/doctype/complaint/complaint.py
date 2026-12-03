@@ -16,7 +16,7 @@ PROTECTED = ("society", "status", "team", "assigned_to", "priority", "time_limit
              "assigned_on", "started_on", "resolved_on", "resolved_by", "closed_on", "closed_reason", "close_after", "resolution_note",
              "resolution_photo", "rating", "rating_note", "reopen_count", "reopened_on", "reject_reason", "duplicate_of", "department",
              "complaint_type", "property", "connection", "escalation_level", "escalated_on", "hold_reason", "hold_review_on", "held_on",
-             "held_minutes", "status_before_hold", "hold_review_told", "outage", "safety_advice")
+             "held_minutes", "status_before_hold", "hold_review_told", "outage", "safety_advice", "field_job")
 
 
 class Complaint(Document):
@@ -75,6 +75,16 @@ class Complaint(Document):
 		self.complaint_title = ", ".join(x for x in (t.type_name, where) if x)[:140]
 		self.priority_rank = complaints.rank_of(self)
 
+	def on_update(self):
+		if self.is_new() or self.flags.in_insert:
+			return
+		from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
+
+		job = fieldjobs.for_complaint(self, create=bool(self.flags.get("give_job")))
+		self.flags.give_job = False
+		if (job or None) != (self.field_job or None):
+			self.db_set("field_job", job, update_modified=False)
+
 	def onload(self):
 		self.set_onload("clock", complaints.clock(self))
 
@@ -89,6 +99,12 @@ class Complaint(Document):
 			self.safety_advice if self.priority == "Emergency" else None,
 			_("Your complaint is registered: {0}, number {1}.").format(self.type_name or "", self.name),
 			known or complaints.expected_text(self)) if x))
+		if self.team or self.assigned_to:  # given to a team on registering: it gets a field job (increment 89)
+			from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
+
+			job = fieldjobs.for_complaint(self, create=True)
+			if job:
+				self.db_set("field_job", job, update_modified=False)
 		if self.priority == "Emergency":
 			complaints.emergency_alert(self)
 		elif self.team:

@@ -13,7 +13,8 @@
   "supervisor",
   "manager",
   "duty_officer",
-  "emergency_contact"
+  "emergency_contact",
+  "common_fixes"
  ],
  "fields": [
   {
@@ -85,10 +86,16 @@
    "fieldtype": "Data",
    "label": "Emergency Number",
    "description": "Shown to residents for this department's emergencies."
+  },
+  {
+   "fieldname": "common_fixes",
+   "fieldtype": "Small Text",
+   "label": "Common Fixes",
+   "description": "One per line. Field staff choose one when they finish a job (or write a note); for example: Fuse replaced."
   }
  ],
  "links": [],
- "modified": "2026-12-03 16:00:00.000000",
+ "modified": "2026-12-03 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Complaint Department",

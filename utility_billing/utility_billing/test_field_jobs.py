@@ -1,0 +1,336 @@
+# Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
+"""Increment 89: field jobs from complaints and service requests, the office's assign and cancel, and the phone's job methods
+(JOB-01 to 10, SRV-05). On the billing test case: house N 2308 in block N."""
+
+import base64
+import hashlib
+import io
+
+import frappe
+from frappe.tests import UnitTestCase
+from frappe.utils.password import update_password
+from PIL import Image
+
+from utility_billing.api import field_v1
+from utility_billing.utility_billing import complaints, fieldjobs, licensing, servicereq
+from utility_billing.utility_billing.test_billing import SOC
+from utility_billing.utility_billing.test_complaints import ComplaintCase
+from utility_billing.utility_billing.testing import (
+	BILLING_MANAGER,
+	BILLING_OFFICER,
+	COMPLAINT_OFFICER,
+	COMPLAINT_SUPERVISOR,
+	FIELD_STAFF,
+	FIELD_STAFF_2,
+	RECOVERY_OFFICER,
+	licence_modules,
+)
+
+PWD = "Fld-Staff-7q!Lm2x"
+
+
+def _jpeg(colour):
+	buf = io.BytesIO()
+	Image.new("RGB", (16, 16), colour).save(buf, "JPEG")
+	return buf.getvalue()
+
+
+JPEG = _jpeg("white")
+
+
+class UnitTestFieldJobRules(UnitTestCase):
+	def test_the_records_and_the_rules_agree(self):
+		meta = frappe.get_meta("Field Job")
+		self.assertEqual(tuple(meta.get_field("status").options.split("\n")), fieldjobs.STATUSES)
+		self.assertEqual(set(fieldjobs.STEPS), {"accept", "on_the_way", "arrived", "done", "cant_complete"})
+		self.assertEqual([fieldjobs.ORDER[s] for s in fieldjobs.ACTIVE], [0, 1, 2, 3])
+		self.assertIn("House locked", fieldjobs.RETURN_REASONS)
+		self.assertEqual(fieldjobs.Gone.http_status_code, 409)
+		self.assertEqual((field_v1.ROLE, field_v1.FIELD_ROLE, field_v1.VERSION), ("Meter Reader", "Field Staff", "1.4.0"))
+		self.assertTrue(set(complaints.COMMON_FIXES) <= set(complaints.STARTING_LIST))
+
+
+class JobCase(ComplaintCase):
+	def setUp(self):
+		super().setUp()
+		frappe.db.set_value("Complaint Department", self.electricity, "supervisor", COMPLAINT_SUPERVISOR)
+		self.crew = self.team("Electricity", "Line crew", [FIELD_STAFF, FIELD_STAFF_2])
+		for u in (FIELD_STAFF, FIELD_STAFF_2):
+			update_password(u, PWD)
+		frappe.db.delete("Reader Phone", {"user": ["in", [FIELD_STAFF, FIELD_STAFF_2]]})
+		self.token = self.sign_in(FIELD_STAFF, "PHONE-F1")
+		self.token2 = self.sign_in(FIELD_STAFF_2, "PHONE-F2")
+		self.n = 0
+
+	def sign_in(self, user, device):
+		frappe.set_user("Guest")
+		try:
+			return field_v1.login(usr=user, pwd=PWD, device_id=device, device_name="Test phone", app_version="0.5.0")
+		finally:
+			frappe.set_user("Administrator")
+
+	def call(self, fn, token, **kw):
+		frappe.set_user("Guest")
+		try:
+			return fn(field_token=token["token"], **kw)
+		finally:
+			frappe.set_user("Administrator")
+
+	def jobs(self, token=None, held=None):
+		return self.call(field_v1.jobs, token or self.token, held=held)
+
+	def step(self, job, action, token=None, event_id=None, **kw):
+		self.n += 1
+		return self.call(field_v1.job_step, token or self.token, job=job, action=action, event_id=event_id or f"EVT-{self.n:04d}-{action}", **kw)
+
+	def photo(self, job, kind="After", token=None, content=JPEG):
+		return self.call(field_v1.job_photo, token or self.token, job=job, kind=kind, content_b64=base64.b64encode(content).decode(),
+		                 sha256=hashlib.sha256(content).hexdigest())
+
+	def job_of(self, c):
+		return frappe.db.get_value("Complaint", c.name, "field_job")
+
+	def step_office(self, fn, *args, **kw):
+		frappe.set_user(COMPLAINT_OFFICER)
+		try:
+			return fn(*args, **kw)
+		finally:
+			frappe.set_user("Administrator")
+
+
+class IntegrationTestSignIn(JobCase):
+	def test_field_staff_sign_in_for_jobs_and_readers_for_readings(self):
+		self.assertEqual(self.token["tabs"], {"readings": False, "jobs": True})
+		self.assertEqual(self.token["policy"]["jobs_refresh_minutes"], 5)
+		# field staff don't read meters: the readings methods refuse them
+		self.assertRaises(frappe.PermissionError, self.call, field_v1.sync_down, self.token)
+		# a meter reader with the Meter Reading App but not field staff has readings only
+		licence_modules(licensing.METER_APP)
+		frappe.get_doc("User", FIELD_STAFF_2).add_roles("Meter Reader")
+		self.assertEqual(self.sign_in(FIELD_STAFF_2, "PHONE-F3")["tabs"], {"readings": True, "jobs": True})
+		self.assertEqual(self.jobs(self.token2)["tabs"], {"readings": True, "jobs": True})
+		# without the Complaints and Field Jobs module a field staff member is refused as a whole phone, with the licence's reason
+		licensing.store_ai_modules([{"module": licensing.METER_APP, "plan": "Subscribed", "from_date": "2026-01-01"}], source="test")
+		with self.assertRaises(field_v1.PhoneRefused) as raised:
+			self.sign_in(FIELD_STAFF, "PHONE-F4")
+		self.assertIn("Complaints and Field Jobs", str(raised.exception))
+		self.assertRaises(field_v1.PhoneRefused, self.jobs)
+		self.assertEqual(self.sign_in(FIELD_STAFF_2, "PHONE-F5")["tabs"], {"readings": True, "jobs": False})  # still reads meters
+		# someone who is neither
+		with self.assertRaises(field_v1.PhoneRefused) as raised:
+			frappe.set_user("Guest")
+			update_password(COMPLAINT_OFFICER, PWD)
+			field_v1.login(usr=COMPLAINT_OFFICER, pwd=PWD, device_id="PHONE-X")
+		frappe.set_user("Administrator")
+		self.assertIn("isn't a meter reader or field staff", str(raised.exception))
+
+
+class IntegrationTestComplaintJobs(JobCase):
+	def test_a_complaint_given_to_a_team_appears_on_its_members_phones_and_is_worked_to_resolved(self):
+		c = self.register()
+		job = self.job_of(c)
+		self.assertTrue(job and job.startswith(f"JOB-{SOC}-"), job)
+		j = frappe.get_doc("Field Job", job)
+		self.assertEqual((j.status, j.team, j.assigned_to, j.priority, j.house_no, j.block, j.connection, j.resident_mobile),
+		                 ("Open", self.crew, None, "High", "N 2308", "N", self.conn, "03001234567"))
+		for token in (self.token, self.token2):  # on both members' lists until one takes it
+			(listed,) = self.jobs(token)["jobs"]
+			self.assertEqual((listed["id"], listed["title"], listed["needs_meter"], listed["source_status"]), (job, "No supply at the house, N 2308", False, "Assigned"))
+			self.assertIn("Fuse replaced", listed["fixes"])
+		# accepted by the first: theirs alone, and the complaint is in progress with them
+		out = self.step(job, "accept", latitude=31.45, longitude=74.27)
+		self.assertEqual(out["status"], "Accepted")
+		self.assertEqual(frappe.db.get_value("Complaint", c.name, ["status", "assigned_to"]), ("In Progress", FIELD_STAFF))
+		theirs = self.jobs(self.token2, held=[job])
+		self.assertEqual((theirs["jobs"], theirs["gone"]), ([], [{"id": job, "reason": "Given to someone else"}]))
+		self.step(job, "on_the_way")
+		self.step(job, "arrived")
+		# done needs the after photo, a fix or a note
+		self.assertRaises(frappe.ValidationError, self.step, job, "done", fix="Fuse replaced")
+		self.photo(job, "Before", content=_jpeg("black"))
+		self.assertEqual(self.photo(job)["duplicate"], False)
+		self.assertEqual(self.photo(job)["duplicate"], True)  # the same photo twice is kept once
+		self.assertRaises(frappe.ValidationError, self.step, job, "done")
+		out = self.step(job, "done", fix="Fuse replaced", note="Cut-out at the pole.")
+		self.assertEqual(out["status"], "Done")
+		c.reload()
+		self.assertEqual((c.status, c.resolution_note, c.resolved_by, bool(c.resolution_photo)),
+		                 ("Resolved", "Fuse replaced. Cut-out at the pole.", FIELD_STAFF, True))
+		j.reload()
+		self.assertEqual([e.action for e in j.events], ["Created", "Accepted", "On the way", "Arrived", "Before photo", "After photo", "Done"])
+		self.assertTrue(all(j.get(f) for f in ("accepted_on", "on_the_way_on", "arrived_on", "done_on", "before_photo", "after_photo")))
+		self.assertEqual(j.events[1].latitude, 31.45)
+		self.assertEqual(self.jobs(held=[job])["gone"], [{"id": job, "reason": "Done"}])
+		# "Not fixed": a new job for the team
+		self.step_office(complaints.reopen, c.name, "Off again.")
+		new = self.job_of(c)
+		self.assertNotEqual(new, job)
+		self.assertEqual(frappe.db.get_value("Field Job", new, "status"), "Open")
+
+	def test_a_step_sent_twice_counts_once_and_steps_may_arrive_together(self):
+		job = self.job_of(self.register())
+		first = self.step(job, "arrived", event_id="EVT-SAME-0001")  # accept and on the way implied
+		again = self.step(job, "arrived", event_id="EVT-SAME-0001")
+		self.assertEqual((first["status"], again["status"], again["duplicate"]), ("Arrived", "Arrived", True))
+		late = self.step(job, "accept")  # an earlier step arriving after: already past it
+		self.assertEqual((late["status"], late["duplicate"]), ("Arrived", True))
+		j = frappe.get_doc("Field Job", job)
+		self.assertEqual([e.action for e in j.events], ["Created", "Arrived"])
+		self.assertTrue(j.accepted_on and j.on_the_way_on)
+		self.assertRaises(frappe.ValidationError, self.step, job, "fly")
+		self.assertRaises(frappe.ValidationError, self.step, job, "accept", event_id="short")
+		other = self.job_of(self.register(self.voltage))
+		self.assertRaises(frappe.ValidationError, self.step, other, "accept", event_id="EVT-SAME-0001")  # an event id is one job's
+
+	def test_the_offices_change_stands_over_a_phone_offline(self):
+		c = self.register()
+		job = self.job_of(c)
+		self.step(job, "accept")
+		# the desk gives it to the other member while the first phone is offline
+		self.step_office(complaints.assign, c.name, user=FIELD_STAFF_2)
+		self.assertEqual(self.job_of(c), job)  # the same job, moved
+		j = frappe.get_doc("Field Job", job)
+		self.assertEqual((j.assigned_to, j.status, j.events[-1].action), (FIELD_STAFF_2, "Open", "Reassigned"))
+		# the first phone comes back and sends what it did: kept for review, not applied
+		with self.assertRaises(fieldjobs.Gone) as gone:
+			self.step(job, "arrived", event_id="EVT-OFFLINE-001", note="I was there")
+		self.assertIn("no longer on your list", str(gone.exception))
+		self.assertRaises(fieldjobs.Gone, self.step, job, "arrived", event_id="EVT-OFFLINE-001")  # the same answer again
+		j.reload()
+		self.assertEqual((j.status, j.events[-1].action, j.events[-1].applied, j.events[-1].note), ("Open", "Not applied: arrived", 0, "I was there"))
+		self.assertEqual(self.jobs(held=[job])["gone"], [{"id": job, "reason": "Given to someone else"}])
+		self.assertEqual([x["id"] for x in self.jobs(self.token2)["jobs"]], [job])
+		self.assertRaises(fieldjobs.Gone, self.photo, job)
+		self.assertTrue(any("was given to someone else" in s for s in frappe.get_all(
+			"Notification Log", filters={"for_user": FIELD_STAFF, "document_name": c.name}, pluck="subject")))
+
+	def test_cant_complete_returns_the_complaint_to_its_teams_queue(self):
+		c = self.register()
+		job = self.job_of(c)
+		self.step(job, "arrived")
+		self.assertRaises(frappe.ValidationError, self.step, job, "cant_complete", reason="Bored")
+		out = self.step(job, "cant_complete", reason="House locked", note="Nobody answered twice.")
+		self.assertEqual(out["status"], "Returned")
+		c.reload()
+		self.assertEqual((c.status, c.assigned_to, c.team, c.field_job, c.events[-1].action), ("Assigned", None, self.crew, None, "Returned from the field"))
+		self.assertIn("House locked. Nobody answered twice.", c.events[-1].note)
+		self.assertTrue(frappe.db.exists("Notification Log", {"for_user": COMPLAINT_SUPERVISOR, "document_name": c.name, "subject": ["like", "%returned%"]}))
+		self.step_office(complaints.assign, c.name, user=FIELD_STAFF_2)  # the desk sends it out again: a new job
+		self.assertNotEqual(self.job_of(c), job)
+
+	def test_the_office_cancels_and_closing_the_complaint_ends_its_job(self):
+		c = self.register()
+		job = self.job_of(c)
+		frappe.set_user(FIELD_STAFF)
+		self.assertRaises(frappe.PermissionError, fieldjobs.cancel, job, "x")  # the office's step
+		frappe.set_user("Administrator")
+		self.assertRaises(frappe.ValidationError, self.step_office, fieldjobs.cancel, job, "")
+		self.step_office(fieldjobs.cancel, job, "Sent to the wrong crew.")
+		self.assertEqual(frappe.db.get_value("Field Job", job, ["status", "ended_reason"]), ("Cancelled", "Sent to the wrong crew."))
+		self.assertEqual(self.jobs(held=[job])["gone"], [{"id": job, "reason": "Cancelled: Sent to the wrong crew."}])
+		self.assertIsNone(self.job_of(c))
+		self.step_office(complaints.assign, c.name, team=self.crew)
+		again = self.job_of(c)
+		self.step_office(complaints.reject, c.name, "The house's own wiring.")
+		self.assertEqual(frappe.db.get_value("Field Job", again, ["status", "ended_reason"]), ("Cancelled", "Complaint rejected"))
+		# a job assigned through the job screen goes through its complaint
+		third = self.job_of(self.register(self.voltage))
+		self.step_office(fieldjobs.assign, third, user=FIELD_STAFF_2)
+		self.assertEqual(frappe.db.get_value("Field Job", third, "assigned_to"), FIELD_STAFF_2)
+		self.assertEqual(frappe.db.get_value("Complaint", {"field_job": third}, "assigned_to"), FIELD_STAFF_2)
+
+	def test_a_meter_job_asks_for_the_reading_and_notes_a_different_meter(self):
+		meter_type = self.type("Electricity", "Meter burnt, stopped or display off")
+		self.assertEqual(frappe.db.get_value("Complaint Type", meter_type, "asks_meter_reading"), 1)
+		job = self.job_of(self.register(meter_type))
+		self.photo(job)
+		self.assertRaises(frappe.ValidationError, self.step, job, "done", fix="Meter replaced")
+		self.step(job, "done", fix="Meter replaced", meter_no="NOT-THE-SAME", meter_reading=4012.5)
+		j = frappe.get_doc("Field Job", job)
+		self.assertEqual((j.meter_reading, j.meter_no, j.meter_mismatch, bool(j.meter_no_expected)), (4012.5, "NOT-THE-SAME", 1, True))
+
+	def test_the_form_cant_change_a_job_and_it_is_never_deleted(self):
+		job = self.job_of(self.register())
+		frappe.set_user(COMPLAINT_OFFICER)
+		doc = frappe.get_doc("Field Job", job)
+		doc.status, doc.assigned_to = "Done", FIELD_STAFF_2
+		doc.save()
+		doc.reload()
+		self.assertEqual((doc.status, doc.assigned_to), ("Open", None))
+		frappe.set_user("Administrator")
+		self.assertRaises(frappe.ValidationError, frappe.delete_doc, "Field Job", job)
+		self.assertRaises(frappe.ValidationError, frappe.get_doc({"doctype": "Field Job", "society": SOC, "title": "x"}).insert)
+
+	def test_staff_see_their_teams_jobs_and_the_desk_sees_all(self):
+		job = self.job_of(self.register())
+		water = self.job_of(self.register(self.type("Water", "Leakage or low pressure")))  # no team: no job
+		self.assertIsNone(water)
+		def listed(user):
+			frappe.set_user(user)
+			return frappe.get_list("Field Job", filters={"society": SOC}, pluck="name")
+
+		try:
+			self.assertEqual((listed(FIELD_STAFF), listed(COMPLAINT_OFFICER)), ([job], [job]))
+			self.assertEqual(listed(BILLING_OFFICER), [])  # not a desk, department or team of complaints
+		finally:
+			frappe.set_user("Administrator")
+
+
+class IntegrationTestRequestJobs(JobCase):
+	def test_a_requests_field_step_becomes_a_job_and_its_done_completes_the_step(self):
+		servicereq.ensure_types(SOC)
+		frappe.set_user(BILLING_OFFICER)
+		sr = frappe.get_doc({"doctype": "Service Request", "request_type": f"{SOC}-DISC", "connection": self.conn, "disconnection_reason": "Safety"}).insert()
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Field Job", {"source_name": sr.name}))  # the approval comes first, at the office
+		frappe.set_user(BILLING_MANAGER)
+		servicereq.advance(sr.name, 1, remarks="Approved")
+		frappe.set_user("Administrator")
+		sr.reload()
+		step = next(s for s in sr.steps if s.idx == sr.current_step)
+		self.assertEqual(step.step_kind, "Field")
+		job = frappe.db.get_value("Field Job", {"source_name": sr.name, "status": "Open"}, "name")
+		j = frappe.get_doc("Field Job", job)
+		self.assertEqual((j.job_kind, j.source_step, j.team, j.department, j.needs_meter), ("Service request", step.idx, self.crew, self.electricity, 1))
+		self.assertIn("Supply disconnected", j.title)
+		self.assertIn(job, [x["id"] for x in self.jobs()["jobs"]])
+		# done from the phone: the step is done as the field staff member, without the step's role, with the reading and the photo
+		self.photo(job)
+		self.assertRaises(frappe.ValidationError, self.step, job, "done", note="Cut at the pole")  # the reading
+		self.step(job, "done", note="Cut at the pole", meter_reading=3990, latitude=31.45, longitude=74.27)
+		sr.reload()
+		done = next(s for s in sr.steps if s.idx == step.idx)
+		self.assertEqual((done.status, done.done_by, done.reading, bool(done.photo), done.latitude), ("Done", FIELD_STAFF, 3990, True, 31.45))
+		self.assertEqual((sr.status, frappe.db.get_value("Connection", self.conn, "status")), ("Completed", "Disconnected"))
+		self.assertEqual(frappe.db.get_value("Field Job", job, "status"), "Done")
+
+	def test_a_returned_request_job_waits_and_is_sent_out_again_and_office_work_ends_it(self):
+		servicereq.ensure_types(SOC)
+		frappe.set_user(BILLING_OFFICER)
+		sr = frappe.get_doc({"doctype": "Service Request", "request_type": f"{SOC}-DISC", "connection": self.conn, "disconnection_reason": "Safety"}).insert()
+		frappe.set_user(BILLING_MANAGER)
+		servicereq.advance(sr.name, 1, remarks="Approved")
+		frappe.set_user("Administrator")
+		job = frappe.db.get_value("Field Job", {"source_name": sr.name, "status": "Open"}, "name")
+		self.step(job, "cant_complete", reason="Unsafe to work")
+		sr.reload()
+		sr.save(ignore_permissions=True)  # any later save of the request doesn't send a returned job out by itself
+		self.assertFalse(frappe.db.exists("Field Job", {"source_name": sr.name, "status": "Open"}))
+		again = self.step_office(fieldjobs.assign, job, user=FIELD_STAFF_2)["name"]
+		self.assertNotEqual(again, job)
+		self.assertEqual(frappe.db.get_value("Field Job", again, ["status", "assigned_to"]), ("Open", FIELD_STAFF_2))
+		# the office does the step itself: the job ends
+		frappe.set_user(RECOVERY_OFFICER)
+		servicereq.advance(sr.name, sr.current_step, remarks="Done by the office", reading=3991)
+		frappe.set_user("Administrator")
+		self.assertEqual(frappe.db.get_value("Field Job", again, ["status", "ended_reason"]), ("Cancelled", "The request moved on at the office"))
+
+	def test_without_the_module_requests_get_no_jobs(self):
+		licensing.store_ai_modules([], source="test")
+		servicereq.ensure_types(SOC)
+		frappe.set_user(BILLING_OFFICER)
+		sr = frappe.get_doc({"doctype": "Service Request", "request_type": f"{SOC}-DISC", "connection": self.conn, "disconnection_reason": "Safety"}).insert()
+		frappe.set_user(BILLING_MANAGER)
+		servicereq.advance(sr.name, 1, remarks="Approved")
+		frappe.set_user("Administrator")
+		self.assertFalse(frappe.db.exists("Field Job", {"source_name": sr.name}))

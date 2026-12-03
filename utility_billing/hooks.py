@@ -119,10 +119,14 @@ doc_events = {
 	# superseded bills print; other cancelled documents still don't (user, 2026-11-21; bill_print.guard_cancelled_print)
 	"*": {"before_print": "utility_billing.utility_billing.bill_print.guard_cancelled_print"},
 	"Utility Bill": {"on_submit": "utility_billing.utility_billing.events.bill_issued"},
+	# a request at a field step gets a field job (increment 89)
+	"Service Request": {"on_update": "utility_billing.utility_billing.fieldjobs.request_changed"},
 	"Payment Receipt": {"on_submit": "utility_billing.utility_billing.events.payment_posted",
 	                    "on_cancel": "utility_billing.utility_billing.events.payment_reversed"},
 	"Connection": {"on_update": "utility_billing.utility_billing.events.connection_changed"},
-	"Service Request": {"on_update": "utility_billing.utility_billing.events.service_request_changed"},
+	# a request at a field step also gets a field job (increment 89)
+	"Service Request": {"on_update": ["utility_billing.utility_billing.events.service_request_changed",
+	                                  "utility_billing.utility_billing.fieldjobs.request_changed"]},
 }
 
 # Numbers and codes that identify something are refused when already used, ignoring case, spaces and dashes (user, 2026-11-15).
@@ -241,6 +245,9 @@ has_permission = {dt: "utility_billing.utility_billing.access.block_permission" 
 # complaints: a supervisor sees their departments', a field staff member their teams' and their own (increment 87)
 permission_query_conditions["Complaint"] = "utility_billing.utility_billing.complaints.query"
 has_permission["Complaint"] = "utility_billing.utility_billing.complaints.permitted"
+# field jobs: the same rule (increment 89)
+permission_query_conditions["Field Job"] = "utility_billing.utility_billing.fieldjobs.query"
+has_permission["Field Job"] = "utility_billing.utility_billing.fieldjobs.permitted"
 
 # Document Events
 # ---------------
