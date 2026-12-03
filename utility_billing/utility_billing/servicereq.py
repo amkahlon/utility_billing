@@ -229,6 +229,12 @@ def do_step(sr, step, user, remarks=None, reading=None, photo=None, latitude=Non
 		sr.save(ignore_permissions=True)
 		return {"status": sr.status}
 	check_step(sr, s, values)
+	if s.step_kind == "Approval" or not [x for x in sr.steps if x.status == "Pending" and x.idx != s.idx]:
+		from utility_billing.utility_billing.doctype.service_request.service_request import missing  # noqa: PLC0415
+
+		gaps = missing(sr, at_approval=True)  # a request from the resident app: what the office fills in, before it is approved
+		if gaps:
+			frappe.throw(_("Fill in {0} on the request before this step.").format(", ".join(_(sr.meta.get_label(f)) for f in gaps)))
 	if s.step_kind == "Document check":
 		for d in sr.documents:
 			if d.file:

@@ -413,10 +413,17 @@ def bill_pdf(phone, bill=None):
 
 @endpoint
 def receipts(phone, account=None):
-	if account not in R.visible_connections(phone.resident):
+	"""The receipts of the last 12 months: of an account, or of a billing account's services (a house billed together), newest first."""
+	if frappe.db.exists("Billing Account", account) and not frappe.db.exists("Connection", account):
+		from utility_billing.utility_billing import billaccounts  # noqa: PLC0415
+
+		conns = billaccounts.members(_my_billing_account(phone, account))  # found missing in the app's retest, 2026-12-04
+	elif account in R.visible_connections(phone.resident):
+		conns = [account]
+	else:
 		raise frappe.PermissionError(_("This house isn't linked to your app account."))
 	since = add_months(getdate(nowdate()), -BILL_MONTHS)
-	rows = frappe.get_all("Payment Receipt", filters={"connection": account, "docstatus": 1, "payment_date": [">=", since]},
+	rows = frappe.get_all("Payment Receipt", filters={"connection": ["in", conns or ["-"]], "docstatus": 1, "payment_date": [">=", since]},
 	                      fields=["name", "payment_date", "amount", "mode"], order_by="payment_date desc")
 	return {"receipts": [{"id": r.name, "date": str(r.payment_date), "amount": flt(r.amount), "channel": _(r.mode or "")} for r in rows]}
 
@@ -662,6 +669,8 @@ def new_request(phone, house=None, request_type=None, account=None, note=None, d
 		allowed.add("merge_into")
 	values = {"doctype": "Service Request", "request_type": t.name, "connection": account, "society": society, "resident": phone.resident,
 	          "app_request_id": app_id, "description": cstr(note).strip()[:2000] or None, **{k: v for k, v in fields.items() if k in allowed}}
+	if not values.get("property"):
+		values["property"] = frappe.db.get_value("Connection", account, "property")  # the house the request is for
 	sr = as_system(lambda: frappe.get_doc(values).insert())
 	_attach_documents(sr.name, documents)
 	return _request_out(sr.name)

@@ -385,6 +385,10 @@ class IntegrationTestAppRequestsOfDecember4(ResidentCase):
 		                 (ba.name, ba.account_no, cb, bill.payable_within_due, 1104))
 		self.assertEqual(card["lines"], [{"item": "Electricity", "amount": bill.payable_within_due}])
 		self.assertEqual([b["id"] for b in self.call(api.bills, token, account=ba.name)["bills"]], [cb])
+		# its receipts too: those of its services (found missing in the app's retest)
+		self.assertEqual([r["id"] for r in self.call(api.receipts, token, account=ba.name)["receipts"]],
+		                 [r["id"] for r in self.call(api.receipts, token, account=self.conn)["receipts"]])
+		self.assertTrue(self.call(api.receipts, token, account=ba.name)["receipts"])
 		self.assertTrue(base64.b64decode(self.call(api.bill_pdf, token, bill=cb)["content_b64"]).startswith(b"%PDF"))
 		pay = self.call(api.pay_info, token, bill=cb)
 		self.assertEqual((pay["bill"], pay["reference_no"]), (cb, ba.account_no))
@@ -424,6 +428,15 @@ class IntegrationTestAppRequestsOfDecember4(ResidentCase):
 		doc = frappe.get_doc("Service Request", owner["id"])
 		self.assertEqual((doc.new_holder_name, doc.new_holder_cnic, doc.new_consumer), ("Bilal Ahmed", "35202-1234567-1", None))  # the office adds the consumer
 		self.assertRaises(frappe.ValidationError, servicereq.change_holder, frappe.get_doc("Connection", self.conn), doc.new_consumer, "2026-12-04", "Owner")
+		# a change of category: the resident gives the new use; the office sets the tariff category and date before approving
+		cat = self.call(api.new_request, token, house=self.prop, request_type=kinds["Change of category"]["id"], app_id="APP-SR-CAT-01", new_use="Shop")
+		cat_doc = frappe.get_doc("Service Request", cat["id"])
+		self.assertEqual((cat_doc.new_use, cat_doc.new_category), ("Shop", None))
+		frappe.set_user(BILLING_MANAGER)
+		with self.assertRaises(frappe.ValidationError) as refused:
+			servicereq.advance(cat_doc.name, cat_doc.current_step, remarks="ok")
+		frappe.set_user("Administrator")
+		self.assertIn("Fill in", str(refused.exception))
 		self.assertRaises(frappe.ValidationError, self.call, api.new_request, token, house=self.prop, request_type=kinds["Merge accounts"]["id"],
 		                  app_id="APP-SR-MRG-01", merge_reference="1999999990")
 		frappe.db.sql("""update `tabService Document Template` set mandatory = 1 where document_name = 'Load details' and parenttype = 'Service Request Type'""")
