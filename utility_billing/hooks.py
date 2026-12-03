@@ -150,6 +150,9 @@ scheduler_events = {
 		"utility_billing.utility_billing.notify.process_queue",
 		# Deliver events to subscribed systems, with retries (FS-API-02)
 		"utility_billing.utility_billing.events.deliver",
+		# Complaints past their time limit are escalated, hold reviews told, planned shutdowns started (increment 88)
+		"utility_billing.utility_billing.complaints.check_time_limits",
+		"utility_billing.utility_billing.outages.tick",
 	],
 	"daily": [
 		"utility_billing.utility_billing.account.apply_surcharges",

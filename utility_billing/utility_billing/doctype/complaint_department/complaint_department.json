@@ -12,6 +12,7 @@
   "enabled",
   "supervisor",
   "manager",
+  "duty_officer",
   "emergency_contact"
  ],
  "fields": [
@@ -73,6 +74,13 @@
    "description": "Above the supervisor; also sees all the department's complaints."
   },
   {
+   "fieldname": "duty_officer",
+   "fieldtype": "Link",
+   "label": "Duty Officer",
+   "options": "User",
+   "description": "Told at once, also by SMS, of every emergency of this department."
+  },
+  {
    "fieldname": "emergency_contact",
    "fieldtype": "Data",
    "label": "Emergency Number",
@@ -80,7 +88,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-03 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Complaint Department",

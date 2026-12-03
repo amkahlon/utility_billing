@@ -16,7 +16,11 @@ PIDFILE="$HOME/qa-serve.pid"
 workers_up() { bench --site qa.localhost doctor 2>/dev/null | grep -qE "Workers online: [1-9]"; }
 workers_up || { echo "== regression NOT RUN: no background worker; start the bench (bench start) and run again"; exit 2; }
 
-for site in ub.localhost test.localhost qa.localhost; do
+# qa2.localhost is the second test site (increment 88): where it exists, the tests are split across qa.localhost and it.
+# Make it once with:  SITE=qa2.localhost bash server/wsl-6-qa-site.sh
+SECOND=qa2.localhost
+[ -d "sites/$SECOND" ] || SECOND=""
+for site in ub.localhost test.localhost qa.localhost $SECOND; do
   echo "== migrate $site"
   bench --site "$site" migrate > "$HOME/migrate-$site.log" 2>&1 || { echo "migrate failed, see ~/migrate-$site.log"; status=1; }
 done
@@ -25,7 +29,32 @@ echo "== DocType clash check on test.localhost (with ERPNext)"
 (cd sites && ../env/bin/python ../apps/utility_billing/e2e/check_clash.py test.localhost 2>/dev/null) || status=1
 
 # Never on ub.localhost (the dev site with the user's demo data): allow_tests is off there.
-for site in ${TEST_SITES:-qa.localhost}; do
+# With the second test site and no TEST_SITES asked for, the test files are split in two by their number of tests and the halves
+# run at the same time, one on each site (user, 2026-12-03: "make the test runs faster"; 17 minutes became 10.5). Each half
+# prints "Tests: N, Failing: 0, Errors: 0" and exits 0 only when all passed.
+if [ -n "$SECOND" ] && [ -z "${TEST_SITES:-}" ]; then
+  echo "== unit + integration, split across qa.localhost and $SECOND"
+  started=$(date +%s)
+  bench --site qa.localhost run-parallel-tests --app utility_billing --build-number 1 --total-builds 2 > "$HOME/tests-half1.log" 2>&1 &
+  half1=$!
+  bench --site "$SECOND" run-parallel-tests --app utility_billing --build-number 2 --total-builds 2 > "$HOME/tests-half2.log" 2>&1 &
+  half2=$!
+  wait "$half1" || status=1
+  wait "$half2" || status=1
+  total=0
+  for half in 1 2; do
+    line=$(sed "s/\x1b\[[0-9;]*m//g" "$HOME/tests-half$half.log" | grep -E "^Tests: [0-9]+, Failing: [0-9]+, Errors: [0-9]+" | tail -1)
+    echo "half $half: ${line:-NO RESULT, see ~/tests-half$half.log}"
+    grep -qE "^Tests: [0-9]+, Failing: 0, Errors: 0" <<< "$line" || status=1
+    total=$(( total + $(sed -E "s/^Tests: ([0-9]+).*/\1/" <<< "${line:-Tests: 0}") ))
+    sed "s/\x1b\[[0-9;]*m//g" "$HOME/tests-half$half.log" | grep -E "^ *(ERROR|FAIL) +test_" | cut -c1-200 | head -20  # the failing tests' names
+  done
+  echo "unit + integration: $total tests in $(( $(date +%s) - started )) s"
+  TEST_SITES_RUN=""
+else
+  TEST_SITES_RUN="${TEST_SITES:-qa.localhost}"
+fi
+for site in $TEST_SITES_RUN; do
   echo "== unit + integration on $site"
   out=$(bench --site "$site" run-tests --app utility_billing 2>&1 | sed "s/\x1b\[[0-9;]*m//g")
   grep -E "✖|FAIL|ERROR|^Ran |^OK" <<< "$out"

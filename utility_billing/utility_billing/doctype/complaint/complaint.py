@@ -15,7 +15,8 @@ from utility_billing.utility_billing import complaints, rights
 PROTECTED = ("society", "status", "team", "assigned_to", "priority", "time_limit_hours", "due_by", "registered_on", "registered_by",
              "assigned_on", "started_on", "resolved_on", "resolved_by", "closed_on", "closed_reason", "close_after", "resolution_note",
              "resolution_photo", "rating", "rating_note", "reopen_count", "reopened_on", "reject_reason", "duplicate_of", "department",
-             "complaint_type", "property", "connection")
+             "complaint_type", "property", "connection", "escalation_level", "escalated_on", "hold_reason", "hold_review_on", "held_on",
+             "held_minutes", "status_before_hold", "hold_review_told", "outage", "safety_advice")
 
 
 class Complaint(Document):
@@ -30,8 +31,10 @@ class Complaint(Document):
 			rights.require("complaints.desk")
 		self.status, self.registered_on, self.registered_by = complaints.REGISTERED, now_datetime(), frappe.session.user
 		self.source = self.source or "Office"
-		for f in ("team", "assigned_to", "assigned_on", "started_on", "resolved_on", "closed_on", "resolution_note", "rating", "duplicate_of"):
+		for f in ("team", "assigned_to", "assigned_on", "started_on", "resolved_on", "closed_on", "resolution_note", "rating", "duplicate_of",
+		          "escalated_on", "hold_reason", "hold_review_on", "held_on", "status_before_hold", "outage"):
 			self.set(f, None)
+		self.escalation_level = self.held_minutes = self.hold_review_told = 0
 		self.events = []
 		self.set_from_type()
 		existing = complaints.find_open(self.society, self.complaint_type, self.property)
@@ -42,6 +45,7 @@ class Complaint(Document):
 				exc=complaints.DuplicateComplaint, title=_("Already registered"))
 		self.log("Registered", _("By {0}.").format(_(self.source).lower() if self.source != "App" else _("the resident's app")))
 		self.auto_assign()
+		self.link_known_outage()
 
 	def validate(self):
 		complaints.require_module(self.society)
@@ -69,10 +73,27 @@ class Complaint(Document):
 			frappe.throw(_("Bill dispute {0} is about another account.").format(self.bill_dispute))
 		where = self.house_no or frappe.db.get_value("Property", self.property, "property_no") if self.property else cstr(self.location_note)[:40]
 		self.complaint_title = ", ".join(x for x in (t.type_name, where) if x)[:140]
+		self.priority_rank = complaints.rank_of(self)
+
+	def onload(self):
+		self.set_onload("clock", complaints.clock(self))
 
 	def after_insert(self):
+		known = None
+		if self.outage:
+			from utility_billing.utility_billing import outages  # noqa: PLC0415
+
+			known = (outages.known(self.property) or {}).get("text")
+		# a danger: the safety advice first (CMP-10); a known fault: say so instead of an expected time of its own (OUT-04)
 		complaints.tell_resident(self, " ".join(x for x in (
-			_("Your complaint is registered: {0}, number {1}.").format(self.type_name or "", self.name), complaints.expected_text(self)) if x))
+			self.safety_advice if self.priority == "Emergency" else None,
+			_("Your complaint is registered: {0}, number {1}.").format(self.type_name or "", self.name),
+			known or complaints.expected_text(self)) if x))
+		if self.priority == "Emergency":
+			complaints.emergency_alert(self)
+		elif self.team:
+			complaints.alert(self, complaints.team_members(self.team), _("New complaint {0} for your team: {1}, {2} ({3})").format(
+				self.name, self.type_name, complaints.where_text(self), _(self.priority)))
 
 	def on_trash(self):
 		if not self.flags.allow_delete:
@@ -101,7 +122,10 @@ class Complaint(Document):
 			frappe.throw(_("{0} is switched off; choose another complaint type.").format(t.type_name))
 		self.department, self.priority, self.time_limit_hours = t.department, t.priority, cint(t.time_limit_hours)
 		self.type_name, self.department_name = t.type_name, frappe.db.get_value("Complaint Department", t.department, "department_name")
+		self.safety_advice = t.safety_advice
 		self.due_by = complaints.add_to(get_datetime(self.registered_on), self.time_limit_hours)
+		if cint(self.held_minutes) and self.due_by:  # moved to another department after a hold: that time still doesn't count
+			self.due_by = frappe.utils.add_to_date(self.due_by, minutes=cint(self.held_minutes))
 
 	def auto_assign(self):
 		block = frappe.db.get_value("Property", self.property, "block") if self.property else None
@@ -110,6 +134,18 @@ class Complaint(Document):
 			self.team, self.assigned_on, old = team, now_datetime(), self.status
 			self.status = complaints.ASSIGNED
 			self.log("Assigned", _("To {0}.").format(frappe.db.get_value("Complaint Team", team, "team_name")), old=old, by="Administrator")
+
+	def link_known_outage(self):
+		"""A supply complaint from a house behind a recorded outage is part of it from the start (OUT-03): registered, and told so."""
+		t = frappe.get_cached_doc("Complaint Type", self.complaint_type)
+		if not (self.property and cint(t.outage_related)):
+			return
+		from utility_billing.utility_billing import outages  # noqa: PLC0415
+
+		name = outages.active_for(self.property, self.department)
+		if name:
+			self.outage = name
+			self.log("Linked to outage", _("Part of the known fault {0}.").format(name), by="Administrator")
 
 	def log(self, action, note=None, internal=0, old=None, by=None):
 		self.append("events", {"at": now_datetime(), "by": by or frappe.session.user, "action": action, "from_status": old,

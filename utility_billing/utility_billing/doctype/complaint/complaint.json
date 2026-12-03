@@ -28,6 +28,8 @@
   "priority",
   "due_by",
   "time_limit_hours",
+  "escalation_level",
+  "escalated_on",
   "cb_progress",
   "team",
   "assigned_to",
@@ -38,6 +40,13 @@
   "started_on",
   "resolved_on",
   "closed_on",
+  "hold_section",
+  "hold_reason",
+  "hold_review_on",
+  "cb_hold",
+  "held_on",
+  "held_minutes",
+  "outage",
   "result_section",
   "resolution_note",
   "resolution_photo",
@@ -57,7 +66,11 @@
   "complaint_title",
   "type_name",
   "department_name",
-  "billing_matter"
+  "billing_matter",
+  "status_before_hold",
+  "hold_review_told",
+  "priority_rank",
+  "safety_advice"
  ],
  "fields": [
   {
@@ -219,6 +232,23 @@
    "no_copy": 1
   },
   {
+   "fieldname": "escalation_level",
+   "fieldtype": "Int",
+   "label": "Escalated (level)",
+   "depends_on": "escalation_level",
+   "description": "1: supervisor. 2: manager. 3: General Manager.",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "escalated_on",
+   "fieldtype": "Datetime",
+   "label": "Last Escalated",
+   "depends_on": "escalation_level",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
    "fieldname": "cb_progress",
    "fieldtype": "Column Break"
   },
@@ -284,6 +314,54 @@
    "fieldname": "closed_on",
    "fieldtype": "Datetime",
    "label": "Closed",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "hold_section",
+   "fieldtype": "Section Break",
+   "label": "On Hold",
+   "depends_on": "eval:doc.status === 'On Hold' || doc.held_minutes"
+  },
+  {
+   "fieldname": "hold_reason",
+   "fieldtype": "Small Text",
+   "label": "Why It Waits",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "hold_review_on",
+   "fieldtype": "Datetime",
+   "label": "Review On",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "cb_hold",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "held_on",
+   "fieldtype": "Datetime",
+   "label": "On Hold Since",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "held_minutes",
+   "fieldtype": "Int",
+   "label": "Time On Hold (minutes)",
+   "description": "Not counted in the time limit.",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "outage",
+   "fieldtype": "Link",
+   "label": "Outage",
+   "options": "Outage",
+   "depends_on": "outage",
    "read_only": 1,
    "no_copy": 1
   },
@@ -434,10 +512,42 @@
    "fetch_from": "complaint_type.billing_matter",
    "hidden": 1,
    "read_only": 1
+  },
+  {
+   "fieldname": "status_before_hold",
+   "fieldtype": "Data",
+   "label": "Status Before the Hold",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "hold_review_told",
+   "fieldtype": "Check",
+   "label": "Hold Review Told",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "priority_rank",
+   "fieldtype": "Int",
+   "label": "Queue Order",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "safety_advice",
+   "fieldtype": "Small Text",
+   "label": "Safety Advice",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-03 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Complaint",
@@ -524,8 +634,8 @@
   }
  ],
  "row_format": "Dynamic",
- "sort_field": "registered_on",
- "sort_order": "DESC",
+ "sort_field": "priority_rank",
+ "sort_order": "ASC",
  "states": [],
  "title_field": "complaint_title",
  "show_title_field_in_link": 1,

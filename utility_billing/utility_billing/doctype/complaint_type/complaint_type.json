@@ -13,7 +13,9 @@
   "time_limit_hours",
   "enabled",
   "common_area",
-  "billing_matter"
+  "billing_matter",
+  "outage_related",
+  "safety_advice"
  ],
  "fields": [
   {
@@ -87,10 +89,23 @@
    "label": "A Billing Matter",
    "default": "0",
    "description": "About a bill or a payment: the complaint offers to open a Bill Dispute."
+  },
+  {
+   "fieldname": "outage_related",
+   "fieldtype": "Check",
+   "label": "A Supply Fault",
+   "default": "0",
+   "description": "No supply, no water and the like: such complaints from houses behind a recorded outage are linked to it and resolved with it."
+  },
+  {
+   "fieldname": "safety_advice",
+   "fieldtype": "Small Text",
+   "label": "Safety Advice",
+   "description": "Read to the caller, and shown to the resident before anything else, for a danger such as a gas smell or a live wire."
   }
  ],
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-03 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Complaint Type",

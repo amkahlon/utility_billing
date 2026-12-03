@@ -8,12 +8,16 @@ they cover). A **Complaint** is registered by the complaint desk for a caller or
 91), gets the next number of the society's one series, and moves only through the steps here:
 
     Registered -> Assigned -> In Progress -> Resolved -> Closed
-    with On Hold (increment 88), Reopened ("Not fixed"), Rejected and Duplicate beside them.
+    with On Hold, Reopened ("Not fixed"), Rejected and Duplicate beside them.
 
 Every step is kept as a Complaint Event with who did it and when; an event marked internal never reaches the resident
 (`public_timeline`). Nothing is deleted: a complaint that isn't valid is Rejected or marked Duplicate, with the reason.
 
-Time limits beyond the due time (holds, escalation, emergency alerts) are increment 88; jobs on field staff's phones are 89.
+The clock (increment 88): a complaint is expected by its type's time limit. A supervisor can put it **on hold** with a reason and a
+review date; the time on hold doesn't count (the expected time moves on by it). Past its time limit a complaint is **escalated**: to
+the department's supervisor at the limit, to its manager and then to the General Manager at the society's percentages of it. An
+**emergency** alerts the department's duty officer and supervisor at once, also by SMS, and the resident is given the type's safety
+advice first. Staff are told in the app of what concerns them (`alert`). Jobs on field staff's phones are increment 89.
 The module is part of the licence (licensing.COMPLAINTS): without it the screens and these functions refuse."""
 
 import frappe
@@ -32,6 +36,23 @@ WORKABLE = (REGISTERED, ASSIGNED, IN_PROGRESS, ON_HOLD, REOPENED)  # not yet fix
 PRIORITIES = ("Emergency", "High", "Medium", "Low", "Normal")
 SOURCES = ("Office", "Phone", "Walk-in", "App")
 AUTO_CLOSE_DAYS = 3  # a society's own setting replaces it (Society > Complaints)
+HOLDABLE = (REGISTERED, ASSIGNED, IN_PROGRESS, REOPENED)
+MANAGER_PERCENT, GM_PERCENT = 150, 200  # of the time limit; the society's own settings replace them
+# the queue's order: overdue first, then by priority; what is finished goes last (CMP-06)
+RANK = {"Emergency": 1, "High": 2, "Medium": 3, "Normal": 4, "Low": 5}
+OVERDUE_RANK, DONE_RANK = 0, 9
+# Starting values a society reviews and changes (Complaint Type > Safety Advice): what the resident is told before anything else.
+SAFETY = {
+	"Sparking, live wire or fire": "Stay well away and keep others away. Do not touch wires, poles, meters or anything wet near them. "
+	                               "If there is a fire, leave the house and call Rescue 1122.",
+	"Smell of gas": "Leave the house and move to open air now. Do not use switches, flames or a phone indoors. "
+	                "Call the gas company's emergency number 1199 from outside.",
+	"Suspicious person or activity": "Do not confront anyone. If someone is in danger, call the police on 15.",
+	"Theft": "Do not confront anyone. If someone is in danger, call the police on 15.",
+	"Fallen or dangerous tree": "Keep away from the tree and from any wires it has touched.",
+}
+# supply faults: linked to a recorded outage and resolved with it
+OUTAGE_TYPES = ("No supply at the house", "No supply in the street or block", "No water, or dirty water", "Low pressure or no gas")
 
 # The starting list a society gets with "Create the Starting List" (specification 4.1); every row can be changed or switched off.
 # department: (the utility it belongs to or None, [(complaint, priority, hours, about a common area, a billing matter)])
@@ -163,6 +184,193 @@ def expected_text(c) -> str:
 	return _("Expected by {0}.").format(frappe.utils.format_datetime(c.due_by, "dd-MM-yyyy HH:mm")) if c.due_by else ""
 
 
+# ---------------------------------------------------------------- telling staff
+def alert(c, users, subject, sms=False):
+	"""Tell staff about a complaint in the app (the bell), once per person and wording; for an emergency also by SMS to the mobile
+	number on their user record, through the society's message queue and at once (specification 6.3, staff notifications)."""
+	from utility_billing.utility_billing import access, notify  # noqa: PLC0415
+
+	users = [u for u in dict.fromkeys(users) if u and u not in ("Administrator", "Guest") and cint(frappe.db.get_value("User", u, "enabled"))]
+	if not users:
+		return []
+	access._notify(users, c, subject[:140])
+	if sms:
+		queued = []
+		for u in users:
+			mobile, name = frappe.db.get_value("User", u, ["mobile_no", "full_name"])
+			if mobile:
+				queued.append(notify._new_log(c.society, "complaint.updated", "SMS", frappe._dict(consumer_name=name, mobile_no=mobile), None,
+				                              None, subject, True, reference=("Complaint", c.name)).name)
+		notify.queue_send(queued)
+	return users
+
+
+def team_members(team) -> list[str]:
+	return frappe.get_all("Complaint Team Member", filters={"parent": team, "parenttype": "Complaint Team"}, pluck="user") if team else []
+
+
+def department_heads(c) -> frappe._dict:
+	return frappe.db.get_value("Complaint Department", c.department, ["supervisor", "manager", "duty_officer"], as_dict=True) or frappe._dict()
+
+
+def where_text(c) -> str:
+	return (_("house {0}").format(c.house_no) if c.house_no else cstr(c.location_note)) or ""
+
+
+def emergency_alert(c):
+	"""An emergency goes to the duty officer and the supervisor the moment it is registered, also by SMS (CMP-09)."""
+	heads = department_heads(c)
+	subject = _("EMERGENCY {0}: {1}, {2}. Caller {3}").format(c.name, c.type_name, where_text(c), c.reporter_mobile or c.reporter_name or "-")
+	return alert(c, [heads.duty_officer, heads.supervisor, *team_members(c.team)], subject, sms=True)
+
+
+# ---------------------------------------------------------------- the clock (CMP-07)
+def minutes_between(a, b) -> int:
+	return max(int((get_datetime(b) - get_datetime(a)).total_seconds() // 60), 0)
+
+
+def clock(c, now=None) -> dict:
+	"""{used, left, on_hold, overdue} in minutes: time used since registering without the time on hold, and time left to the expected
+	time (None without a limit). While on hold both stand still."""
+	now = get_datetime(now) if now else now_datetime()
+	end = get_datetime(c.resolved_on or c.closed_on or now) if c.status not in WORKABLE else now
+	held = cint(c.held_minutes)
+	if c.status == ON_HOLD and c.held_on:
+		held += minutes_between(c.held_on, now)
+	used = max(minutes_between(c.registered_on, end) - held, 0)
+	left = None
+	if c.due_by and c.status in WORKABLE:
+		at = get_datetime(c.held_on) if c.status == ON_HOLD and c.held_on else now
+		left = int((get_datetime(c.due_by) - at).total_seconds() // 60)
+	return {"used": used, "left": left, "on_hold": c.status == ON_HOLD, "overdue": bool(left is not None and left < 0 and c.status != ON_HOLD)}
+
+
+def end_hold(c, now=None):
+	"""The hold is over: its time is taken out of the clock by moving the expected time on by it."""
+	now = get_datetime(now) if now else now_datetime()
+	waited = minutes_between(c.held_on, now) if c.held_on else 0
+	c.held_minutes = cint(c.held_minutes) + waited
+	if c.due_by and waited:
+		c.due_by = add_to_date(get_datetime(c.due_by), minutes=waited)
+	c.held_on = c.hold_review_on = c.status_before_hold = None
+	c.hold_review_told = 0
+	return waited
+
+
+@frappe.whitelist(methods=["POST"])
+def hold(name: str, reason: str | None = None, review_on: str | None = None):
+	"""Put a complaint on hold: it waits for something outside the team's hands (a part, the resident, another body). A supervisor
+	does it, with the reason and the day it will be looked at again; the resident is told both (CMP-07)."""
+	c = _get(name)
+	rights.require("complaints.supervise")
+	if c.status not in HOLDABLE:
+		frappe.throw(_("A {0} complaint can't be put on hold.").format(_(c.status).lower()))
+	if not cstr(reason).strip():
+		frappe.throw(_("Say what it waits for."))
+	if not review_on or get_datetime(review_on) <= now_datetime():
+		frappe.throw(_("Give a review date in the future: the day it will be looked at again."))
+	old = c.status
+	c.status_before_hold, c.status = c.status, ON_HOLD
+	c.hold_reason, c.hold_review_on, c.held_on, c.hold_review_told = cstr(reason).strip(), get_datetime(review_on), now_datetime(), 0
+	review = frappe.utils.format_datetime(c.hold_review_on, "dd-MM-yyyy HH:mm")
+	out = _save(c, "On hold", _("{0} Review on {1}.").format(c.hold_reason.rstrip(".") + ".", review), old=old)
+	tell_resident(c, _("Complaint {0} is waiting: {1} We will look at it again by {2}.").format(c.name, c.hold_reason.rstrip(".") + ".", review))
+	return out
+
+
+@frappe.whitelist(methods=["POST"])
+def resume(name: str, note: str | None = None):
+	"""Take a complaint off hold: its clock runs again from where it stopped."""
+	c = _get(name)
+	rights.require("complaints.supervise")
+	if c.status != ON_HOLD:
+		frappe.throw(_("Only a complaint on hold can be resumed."))
+	back = c.status_before_hold or (ASSIGNED if c.team or c.assigned_to else REGISTERED)
+	waited = end_hold(c)
+	c.status = back
+	out = _save(c, "Resumed", " ".join(x for x in (_("After {0} on hold.").format(duration(waited)), note) if x), old=ON_HOLD)
+	tell_resident(c, _("Work on complaint {0} continues. {1}").format(c.name, expected_text(c)).strip())
+	alert(c, [c.assigned_to, *team_members(c.team)], _("Complaint {0} is off hold: {1}, {2}").format(c.name, c.type_name, where_text(c)))
+	return out
+
+
+def duration(minutes) -> str:
+	minutes = cint(minutes)
+	if minutes < 60:
+		return _("{0} min").format(minutes)
+	if minutes < 48 * 60:
+		return _("{0} h {1} min").format(minutes // 60, minutes % 60)
+	return _("{0} days").format(round(minutes / 1440, 1))
+
+
+# ---------------------------------------------------------------- escalation (CMP-08)
+def escalation_percents(society) -> tuple[int, int]:
+	m, g = frappe.get_cached_value("Society", society, ["complaint_escalate_manager_percent", "complaint_escalate_gm_percent"]) or (0, 0)
+	m = cint(m) or MANAGER_PERCENT
+	return max(m, 100), max(cint(g) or GM_PERCENT, m, 100)
+
+
+def escalation_times(c) -> list:
+	"""When the complaint reaches levels 1, 2 and 3: at its expected time, and at the society's percentages of the time limit after
+	registering (the time on hold is already in the expected time)."""
+	if not c.due_by or not cint(c.time_limit_hours):
+		return []
+	due, limit = get_datetime(c.due_by), cint(c.time_limit_hours) * 60
+	manager, gm = escalation_percents(c.society)
+	return [due, add_to_date(due, minutes=int(limit * (manager - 100) / 100)), add_to_date(due, minutes=int(limit * (gm - 100) / 100))]
+
+
+def general_managers(society) -> list[str]:
+	named = frappe.get_cached_value("Society", society, "complaint_final_escalation")
+	if named:
+		return [named]
+	return frappe.get_all("Has Role", filters={"role": "General Manager", "parenttype": "User"}, pluck="parent")
+
+
+def escalation_targets(c, level) -> list[str]:
+	heads = department_heads(c)
+	return [heads.supervisor] if level == 1 else [heads.manager] if level == 2 else general_managers(c.society)
+
+
+LEVEL_NAMES = {1: "the supervisor", 2: "the manager", 3: "the General Manager"}
+
+
+def check_time_limits(now=None, society=None) -> dict:
+	"""Every few minutes: a complaint past its time limit goes up a level and that person is told; a hold whose review date has come
+	is brought to the supervisor. Nothing moves the complaint itself: escalation tells people, it doesn't take the work away.
+	The scheduler runs it for every society; `society` keeps it to one."""
+	out = {"escalated": 0, "reviews": 0}
+	if not licensing.module_on(licensing.COMPLAINTS):
+		return out
+	now = get_datetime(now) if now else now_datetime()
+	only = {"society": society} if society else {}
+	for name in frappe.get_all("Complaint", filters={"status": ["in", HOLDABLE], "due_by": ["<=", now], "escalation_level": ["<", 3], **only}, pluck="name"):
+		c = frappe.get_doc("Complaint", name)
+		if not licensing.module_on(licensing.COMPLAINTS, c.society):
+			continue
+		reached = sum(1 for t in escalation_times(c) if t <= now)
+		if reached <= cint(c.escalation_level):
+			continue
+		late = duration(minutes_between(c.due_by, now))
+		for level in range(cint(c.escalation_level) + 1, reached + 1):
+			told = alert(c, escalation_targets(c, level), _("Overdue by {0}: complaint {1}, {2}, {3} ({4})").format(
+				late, c.name, c.type_name, where_text(c), _(c.priority)))
+			c.log("Escalated", _("To {0}: {1}.").format(_(LEVEL_NAMES[level]), ", ".join(told) if told else _("nobody is set for this department")),
+			      internal=1, by="Administrator")
+		c.escalation_level, c.escalated_on = reached, now
+		c.flags.via_action = True
+		c.save(ignore_permissions=True)
+		alert(c, [c.assigned_to, *team_members(c.team)], _("Overdue by {0}: complaint {1}, {2}, {3}").format(late, c.name, c.type_name, where_text(c)))
+		out["escalated"] += 1
+	for name in frappe.get_all("Complaint", filters={"status": ON_HOLD, "hold_review_on": ["<=", now], "hold_review_told": 0, **only}, pluck="name"):
+		c = frappe.get_doc("Complaint", name)
+		heads = department_heads(c)
+		alert(c, [heads.supervisor or heads.manager], _("Review the hold on complaint {0}: {1}").format(c.name, c.hold_reason or ""))
+		frappe.db.set_value("Complaint", c.name, "hold_review_told", 1, update_modified=False)
+		out["reviews"] += 1
+	return out
+
+
 # ---------------------------------------------------------------- the steps (each checks the right, changes the complaint, keeps an event)
 def _get(name):
 	c = frappe.get_doc("Complaint", name)
@@ -192,7 +400,7 @@ def assign(name: str, team: str | None = None, user: str | None = None, note: st
 	if user and not cint(frappe.db.get_value("User", user, "enabled")):
 		frappe.throw(_("{0} isn't an active user.").format(user))
 	old = c.status
-	was = c.assigned_to or c.team
+	was, before_user = c.assigned_to or c.team, c.assigned_to
 	c.team, c.assigned_to = team or c.team, user or (None if team and team != c.team else c.assigned_to)
 	if user and not team:
 		c.team = next((t for t in my_teams(user) if frappe.db.get_value("Complaint Team", t, "department") == c.department), c.team)
@@ -203,6 +411,11 @@ def assign(name: str, team: str | None = None, user: str | None = None, note: st
 	out = _save(c, "Reassigned" if was else "Assigned", " ".join(x for x in (_("To {0}.").format(who), note) if x), old=old)
 	if old != c.status:
 		tell_resident(c, _("Complaint {0} is assigned. {1}").format(c.name, expected_text(c)).strip())
+	now_with = [c.assigned_to] if c.assigned_to else team_members(c.team)
+	alert(c, now_with, _("Complaint {0} is yours: {1}, {2} ({3})").format(c.name, c.type_name, where_text(c), _(c.priority)),
+	      sms=c.priority == "Emergency")
+	if before_user and before_user not in now_with:
+		alert(c, [before_user], _("Complaint {0} was given to someone else: {1}, {2}").format(c.name, c.type_name, where_text(c)))
 	return out
 
 
@@ -230,16 +443,25 @@ def resolve(name: str, note: str | None = None, photo: str | None = None):
 		frappe.throw(_("A {0} complaint can't be resolved.").format(_(c.status).lower()))
 	if not cstr(note).strip():
 		frappe.throw(_("Say what was done."))
+	return mark_resolved(c, cstr(note).strip(), photo=photo)
+
+
+def mark_resolved(c, note, photo=None, by=None):
+	"""Record the fix on a complaint (the Resolve step, and an outage's restoration for its linked complaints)."""
 	old = c.status
-	c.status, c.resolved_on, c.resolution_note = RESOLVED, now_datetime(), cstr(note).strip()
-	c.resolved_by = frappe.session.user
+	if old == ON_HOLD:
+		end_hold(c)
+	c.status, c.resolved_on, c.resolution_note = RESOLVED, now_datetime(), note
+	c.resolved_by = by or frappe.session.user
 	if photo:
 		c.resolution_photo = photo
 	c.close_after = add_days(now_datetime(), auto_close_days(c.society))
-	out = _save(c, "Resolved", c.resolution_note, old=old)
+	c.log("Resolved", note, old=old, by=by)
+	c.flags.via_action = True
+	c.save(ignore_permissions=True)
 	tell_resident(c, _("Complaint {0} is resolved: {1} If it isn't fixed, tell the office within {2} days.").format(
-		c.name, c.resolution_note, auto_close_days(c.society)))
-	return out
+		c.name, note.rstrip(".") + ".", auto_close_days(c.society)))
+	return {"name": c.name, "status": c.status, "team": c.team, "assigned_to": c.assigned_to}
 
 
 @frappe.whitelist(methods=["POST"])
@@ -269,8 +491,12 @@ def reopen(name: str, reason: str | None = None):
 	old = c.status
 	c.status, c.reopened_on, c.reopen_count = REOPENED, now_datetime(), cint(c.reopen_count) + 1
 	c.resolved_on = c.closed_on = c.closed_reason = c.close_after = c.rating = c.rating_note = None
+	resolver = c.resolved_by
+	c.escalation_level, c.escalated_on = 0, None
 	out = _save(c, "Reopened", cstr(reason).strip(), old=old)
 	tell_resident(c, _("Complaint {0} is open again.").format(c.name))
+	alert(c, [department_heads(c).supervisor, resolver, c.assigned_to], _("Not fixed: complaint {0} is open again, {1}, {2}. {3}").format(
+		c.name, c.type_name, where_text(c), cstr(reason).strip()))
 	return out
 
 
@@ -322,6 +548,7 @@ def transfer(name: str, department: str | None = None, complaint_type: str | Non
 	c.department, c.complaint_type = department, complaint_type
 	c.team = c.assigned_to = c.assigned_on = None
 	c.status = REGISTERED
+	c.outage = None
 	c.set_from_type(keep_registered=True)
 	c.auto_assign()
 	return _save(c, "Moved", " ".join(x for x in (_("From {0} to {1}.").format(was, c.department_name), note) if x), old=old)
@@ -346,13 +573,15 @@ def public_timeline(name) -> list[dict]:
 
 
 # ---------------------------------------------------------------- the nightly job
-def daily(now=None):
-	"""A resolved complaint the resident didn't answer closes by itself after the society's days (CMP-12)."""
+def daily(now=None, society=None):
+	"""A resolved complaint the resident didn't answer closes by itself after the society's days (CMP-12). The scheduler runs it for
+	every society; `society` keeps it to one."""
 	now = get_datetime(now) if now else now_datetime()
 	if not licensing.module_on(licensing.COMPLAINTS):
 		return 0
 	closed = 0
-	for name in frappe.get_all("Complaint", filters={"status": RESOLVED, "close_after": ["<=", now]}, pluck="name"):
+	for name in frappe.get_all("Complaint", filters={"status": RESOLVED, "close_after": ["<=", now], **({"society": society} if society else {})},
+	                           pluck="name"):
 		c = frappe.get_doc("Complaint", name)
 		if not licensing.module_on(licensing.COMPLAINTS, c.society):
 			continue
@@ -382,10 +611,17 @@ def create_starting_list(society: str):
 			                       "enabled": enabled}).insert().name
 			made["departments"] += 1
 		for type_name, priority, hours, common, billing in types:
-			if not frappe.db.exists("Complaint Type", {"department": name, "type_name": type_name}):
+			existing = frappe.db.get_value("Complaint Type", {"department": name, "type_name": type_name}, ["name", "safety_advice", "outage_related"],
+			                               as_dict=True)
+			if not existing:
 				frappe.get_doc({"doctype": "Complaint Type", "society": society, "department": name, "type_name": type_name, "priority": priority,
-				                "time_limit_hours": hours, "common_area": common, "billing_matter": billing, "enabled": 1}).insert()
+				                "time_limit_hours": hours, "common_area": common, "billing_matter": billing, "enabled": 1,
+				                "safety_advice": SAFETY.get(type_name), "outage_related": int(type_name in OUTAGE_TYPES)}).insert()
 				made["types"] += 1
+			elif not existing.safety_advice and not cint(existing.outage_related) and (type_name in SAFETY or type_name in OUTAGE_TYPES):
+				# a list made before increment 88: fill what that increment added, where the society hasn't set anything
+				frappe.db.set_value("Complaint Type", existing.name, {"safety_advice": SAFETY.get(type_name), "outage_related": int(type_name in OUTAGE_TYPES)})
+				frappe.clear_document_cache("Complaint Type", existing.name)
 	return made
 
 
@@ -403,8 +639,11 @@ def house(connection: str | None = None, property: str | None = None, society: s
 		prop = property or (c and c.property)
 		p = frappe.db.get_value("Property", prop, ["name", "society", "property_no", "block", "sector"], as_dict=True) if prop else None
 		mobile = frappe.db.get_value("Consumer", c.consumer, "mobile_no") if c else None
+		from utility_billing.utility_billing import outages  # noqa: PLC0415
+
 		return {"connection": c and c.name, "property": p and p.name, "society": (p and p.society) or (c and c.society),
-		        "house": p and p.property_no, "block": p and p.block, "consumer_name": c and c.consumer_name, "mobile": mobile}
+		        "house": p and p.property_no, "block": p and p.block, "consumer_name": c and c.consumer_name, "mobile": mobile,
+		        "outage": outages.known(p.name) if p else None}
 	text = cstr(text).strip()
 	if len(text) < 3:
 		return []
@@ -418,6 +657,15 @@ def house(connection: str | None = None, property: str | None = None, society: s
 	                         where (c.name like %(like)s or p.property_no like %(like)s or k.mobile_no like %(like)s or c.consumer_name like %(like)s)
 	                         {conds} order by p.property_no, c.name limit 20""", values, as_dict=True)
 	return [r for r in rows if frappe.has_permission("Connection", "read", r.connection)]
+
+
+def rank_of(c) -> int:
+	"""Where the complaint stands in the queue: overdue first, then by priority; finished ones last."""
+	if c.status not in WORKABLE:
+		return DONE_RANK
+	if cint(c.escalation_level) and c.status != ON_HOLD:
+		return OVERDUE_RANK
+	return RANK.get(c.priority, 4)
 
 
 def add_to(start, hours):

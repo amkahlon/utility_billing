@@ -3,6 +3,23 @@
 const UB_CMP = "utility_billing.utility_billing.complaints.";
 const UB_CMP_OPEN = ["Registered", "Assigned", "In Progress", "On Hold", "Reopened"];
 
+function ub_cmp_duration(minutes) {
+	const m = Math.abs(minutes);
+	if (m < 60) return __("{0} min", [m]);
+	if (m < 2880) return __("{0} h {1} min", [Math.floor(m / 60), m % 60]);
+	return __("{0} days", [Math.round(m / 144) / 10]);
+}
+
+function ub_cmp_advice(frm) {
+	// the type's safety advice and a known fault at the house, shown to the desk while registering (CMP-10, OUT-04)
+	const parts = [];
+	if (frm.ub_advice) parts.push(`<b>${__("Tell the caller first:")}</b> ${frappe.utils.escape_html(frm.ub_advice)}`);
+	if (frm.ub_outage) parts.push(frappe.utils.escape_html(frm.ub_outage));
+	frm.set_intro("");
+	frm.set_intro(parts.length ? parts.join("<br>") : __("Find the house by reference number, mobile, house number or name, choose the department and the problem, and save. For a street, park or building, leave the house empty and say where it is."),
+		frm.ub_advice ? "red" : frm.ub_outage ? "orange" : "blue");
+}
+
 function ub_cmp_step(frm, method, fields, title, primary) {
 	const run = (values) => frappe.call({ method: UB_CMP + method, args: { name: frm.doc.name, ...(values || {}) }, freeze: true })
 		.then(() => frm.reload_doc());
@@ -17,6 +34,8 @@ function ub_cmp_fill(frm, args) {
 		const set = { society: h.society, property: h.property, connection: h.connection };
 		if (h.consumer_name && !frm.doc.reporter_name) set.reporter_name = h.consumer_name;
 		if (h.mobile && !frm.doc.reporter_mobile) set.reporter_mobile = h.mobile;
+		frm.ub_outage = h.outage ? h.outage.text : null;
+		ub_cmp_advice(frm);
 		frm.ub_filling = true;
 		return frm.set_value(set).then(() => { frm.ub_filling = false; });
 	});
@@ -69,22 +88,51 @@ frappe.ui.form.on("Complaint", {
 	department(frm) {
 		if (frm.is_new() && !frm.ub_filling) frm.set_value("complaint_type", null);
 	},
+	complaint_type(frm) {
+		if (!frm.is_new()) return;
+		frm.ub_advice = null;
+		if (!frm.doc.complaint_type) return ub_cmp_advice(frm);
+		frappe.db.get_value("Complaint Type", frm.doc.complaint_type, "safety_advice").then((r) => {
+			frm.ub_advice = (r.message || {}).safety_advice || null;
+			ub_cmp_advice(frm);
+		});
+	},
 	refresh(frm) {
 		const s = frm.doc.status;
+		const note_field = (label) => ({ fieldname: "note", fieldtype: "Small Text", label });
 		const can = (right) => (frappe.boot.ub_rights || []).includes(right) || frappe.user.has_role("System Manager");
 		if (frm.is_new()) {
 			frm.add_custom_button(__("Find the House"), () => ub_cmp_find(frm)).addClass("btn-primary");
-			frm.set_intro(__("Find the house by reference number, mobile, house number or name, choose the department and the problem, and save. For a street, park or building, leave the house empty and say where it is."), "blue");
+			ub_cmp_advice(frm);
 			return;
 		}
 		frm.set_intro("");
 		const colour = { Emergency: "red", High: "orange", Medium: "yellow", Low: "blue", Normal: "gray" }[frm.doc.priority] || "gray";
 		frm.dashboard.clear_headline();
-		if (UB_CMP_OPEN.includes(s) && frm.doc.due_by) {
-			const late = moment(frappe.datetime.now_datetime()).isAfter(moment(frm.doc.due_by));
+		const clock = (frm.doc.__onload || {}).clock;
+		if (UB_CMP_OPEN.includes(s) && clock) {
+			const left = clock.left === null || clock.left === undefined ? "" : clock.on_hold
+				? __("{0} left when it resumes", [ub_cmp_duration(clock.left)])
+				: clock.left < 0 ? __("overdue by {0}", [ub_cmp_duration(clock.left)]) : __("{0} left", [ub_cmp_duration(clock.left)]);
 			frm.dashboard.set_headline(`<span class="indicator-pill ${colour}">${__(frm.doc.priority)}</span>
-				${late ? `<span class="indicator-pill red">${__("Overdue")}</span>` : ""}
-				${__("Expected by {0}", [frappe.datetime.str_to_user(frm.doc.due_by)])}`);
+				${clock.overdue ? `<span class="indicator-pill red">${__("Overdue")}</span>` : ""}
+				${clock.on_hold ? `<span class="indicator-pill gray">${__("On hold: the clock is stopped")}</span>` : ""}
+				${frm.doc.escalation_level ? `<span class="indicator-pill red">${__("Escalated, level {0}", [frm.doc.escalation_level])}</span>` : ""}
+				${__("Time used {0}", [ub_cmp_duration(clock.used)])}${left ? " · " + left : ""}
+				${frm.doc.due_by && !clock.on_hold ? " · " + __("expected by {0}", [frappe.datetime.str_to_user(frm.doc.due_by)]) : ""}`);
+		}
+		if (frm.doc.safety_advice && UB_CMP_OPEN.includes(s) && frm.doc.priority === "Emergency") {
+			frm.set_intro(`<b>${__("Safety advice given:")}</b> ${frappe.utils.escape_html(frm.doc.safety_advice)}`, "red");
+		}
+		if (frm.doc.outage) frm.add_custom_button(__("The Outage"), () => frappe.set_route("Form", "Outage", frm.doc.outage), __("Open"));
+		if (["Registered", "Assigned", "In Progress", "Reopened"].includes(s) && can("complaints.supervise")) {
+			frm.add_custom_button(__("Put on Hold"), () => ub_cmp_step(frm, "hold", [
+				{ fieldname: "reason", fieldtype: "Small Text", label: __("What it waits for (the resident is told)"), reqd: 1 },
+				{ fieldname: "review_on", fieldtype: "Datetime", label: __("Look at it again on"), reqd: 1 },
+			], __("Put the complaint on hold"), __("Put on Hold")), __("More"));
+		}
+		if (s === "On Hold" && can("complaints.supervise")) {
+			frm.add_custom_button(__("Resume"), () => ub_cmp_step(frm, "resume", [note_field(__("Note"))], __("Take the complaint off hold"), __("Resume"))).addClass("btn-primary");
 		}
 		if (frm.doc.connection) frm.add_custom_button(__("Open Account"), () => frappe.set_route("Form", "Connection", frm.doc.connection), __("Open"));
 		if (frm.doc.duplicate_of) frm.add_custom_button(__("The First Complaint"), () => frappe.set_route("Form", "Complaint", frm.doc.duplicate_of), __("Open"));

@@ -378,10 +378,10 @@ class IntegrationTestComplaintDesk(ComplaintCase):
 		self.step(COMPLAINT_OFFICER, complaints.resolve, c.name, "Done.")
 		after = get_datetime(frappe.db.get_value("Complaint", c.name, "close_after"))
 		self.assertEqual((after.date() - getdate()).days, 5)
-		self.assertEqual(complaints.daily(now=add_days(now_datetime(), 4)), 0)
+		self.assertEqual(complaints.daily(society=SOC, now=add_days(now_datetime(), 4)), 0)
 		self.assertEqual(self.status(c), "Resolved")
 		open_one = self.register(self.voltage)
-		self.assertEqual(complaints.daily(now=add_days(now_datetime(), 6)), 1)
+		self.assertEqual(complaints.daily(society=SOC, now=add_days(now_datetime(), 6)), 1)
 		c.reload()
 		self.assertEqual((c.status, c.closed_reason, c.events[-1].action, c.events[-1].by), ("Closed", "No reply from the resident", "Closed", "Administrator"))
 		self.assertEqual(self.status(open_one), "Registered")  # only a resolved one closes by itself
