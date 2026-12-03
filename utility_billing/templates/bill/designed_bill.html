@@ -155,12 +155,14 @@
 			<tr><td class="k">{{ lb(o, T, "Bill month") }}</td><td>{{ month | e }}</td></tr>
 			<tr><td class="k">{{ lb(o, T, "Issue date") }}</td><td class="nw">{{ issue_date }}</td></tr>
 			<tr><td class="k">{{ lb(o, T, "Due date") }}</td><td class="strong nw">{{ due_date }}</td></tr>
+			{%- if house_code and not app_code_in_qr %}<tr><td class="k">{{ T("App code") }}</td><td class="strong nw">{{ house_code }}</td></tr>{% endif %}
 		</table>
 		{%- endif %}
 	</div>
 {%- elif kind == "qr" %}
 	{%- if qr %}<div style="text-align: {{ o.align | lower }};"><img src="{{ qr }}" style="width: {{ o.size }}mm; height: {{ o.size }}mm;">
-		{%- if o.caption %}<div class="note"{{ ed("caption") }}>{{ fill(o.caption) }}</div>{% endif %}</div>{% endif %}
+		{%- if o.caption %}<div class="note"{{ ed("caption") }}>{{ fill(o.caption) }}</div>{% endif %}
+		{%- if house_code and o.app_code != 0 %}<div class="note" style="line-height: 1.2;">{{ T("App code") }}<br><b style="font-size: 8pt;">{{ house_code }}</b></div>{% endif %}</div>{% endif %}
 {%- elif kind == "reading" %}
 	{%- if reading %}
 	{%- if o.style == "List" %}

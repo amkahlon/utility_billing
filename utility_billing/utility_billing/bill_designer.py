@@ -123,6 +123,8 @@ BLOCKS = {
 	"qr": {"label": "QR code", "description": "The reference number or the society's payment link, as the society chose.", "options": [
 		_opt("size", "Size (mm)", "int", 23, min=12, max=45),
 		_opt("caption", "Caption", "text", ""),
+		# increment 91: the resident app's house code, printed where the society has the Resident App
+		_opt("app_code", "App code under the QR", "check", 1),
 		_opt("align", "Alignment", "select", "Center", choices=ALIGN),
 	]},
 	"reading": {"label": "Meter reading", "description": "Previous and present readings and units.", "options": [
@@ -391,6 +393,10 @@ def render_bill(bill, settings, duplicate=0, ctx=None, designer=False) -> str:
 		ctx["barcode"] = barcode.png_data_uri(ref)
 	if bill.get("name") == SAMPLE_BILL and not ctx.get("walk"):  # previews: a stand-in walk place, so the space it takes is seen
 		ctx["walk"] = _("Route {0} · {1}").format("07", 123)
+	if bill.get("name") == SAMPLE_BILL:  # and a stand-in app code (the sample's number is no real bill's)
+		ctx["house_code"] = "ABCD-2345"
+	# a template without a QR block prints the app code with the reference number instead (increment 91)
+	ctx["app_code_in_qr"] = _has_block(layout, "qr")
 	if bill.get("name") == SAMPLE_BILL and _has_block(layout, "solar") and not bill.get("nm_method"):
 		make_solar(bill, ctx)
 	if _has_block(layout, "meter_photo") and not ctx.get("meter_photo"):

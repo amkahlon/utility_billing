@@ -81,6 +81,18 @@ class IntegrationTestBillDesignerLayout(BillingCase):
 		for key in ("Arrears", "Payable within due date", "Month", "Previous reading", "Units"):  # totals, history and reading labels
 			self.assertIn(f'data-edit="label:{key}"', preview, key)
 
+	def test_the_app_code_prints_under_the_qr_or_with_the_reference(self):
+		"""The resident app's house code on designed bills too (user, 2026-12-03); the preview shows a stand-in."""
+		bill = bill_designer.sample_bill(SOC)
+		with_qr = bill_designer.render_bill(bill, bill_designer._settings_from({}, layout_of("reference", "qr")))
+		self.assertEqual(with_qr.count("ABCD-2345"), 1)  # once: under the QR, not again with the reference
+		no_qr = bill_designer.render_bill(bill, bill_designer._settings_from({}, layout_of("reference")))
+		self.assertIn("ABCD-2345", no_qr)
+		layout = layout_of("reference", "qr")
+		layout["sections"][0]["rows"][0]["cells"][0]["blocks"][1]["options"] = {"app_code": 0}
+		self.assertNotIn("ABCD-2345", bill_designer.render_bill(bill, bill_designer._settings_from({}, layout)))
+		self.assertEqual(json.loads(bill_designer.clean_layout(layout))["sections"][0]["rows"][0]["cells"][0]["blocks"][1]["options"]["app_code"], 0)
+
 	def test_every_block_and_starter_renders(self):
 		bill = bill_designer.sample_bill(SOC)
 		settings = bill_designer._settings_from({}, layout_of(*bill_designer.BLOCKS))
