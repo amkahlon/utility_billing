@@ -131,7 +131,7 @@ GROUPS = [
 	("Messages", [("DocType", "Message Log"), ("DocType", "Broadcast"), ("DocType", "Notification Template"), ("DocType", "Messaging Provider")]),
 	("Service Requests", [("DocType", "Service Request"), ("DocType", "Service Request Type")]),
 	# complaint management (increment 87): shown only where the licence has Complaints and Field Jobs
-	("Complaints", [("DocType", "Complaint", "Complaints"), ("DocType", "Complaint Department", "Departments"),
+	("Complaints", [("DocType", "Complaint", "Complaints"), ("DocType", "Outage", "Outages"), ("DocType", "Complaint Department", "Departments"),
 	                ("DocType", "Complaint Type", "Complaint Types"), ("DocType", "Complaint Team", "Teams")]),
 	("Corrections", [("DocType", "Bill Revision"), ("DocType", "Due Date Extension"), ("DocType", "Bill Dispute"), ("DocType", "Court Hold"), ("DocType", "Bulk Adjustment"),
 	               ("DocType", "Installment Plan"), ("DocType", "Write Off")]),

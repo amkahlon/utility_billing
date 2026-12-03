@@ -1,0 +1,306 @@
+{
+ "actions": [],
+ "creation": "2026-12-03 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "society",
+  "scope",
+  "feeder",
+  "transformer",
+  "block",
+  "department",
+  "utility",
+  "cb1",
+  "status",
+  "planned",
+  "cause",
+  "starts_on",
+  "expected_restoration",
+  "restored_on",
+  "restored_by",
+  "houses_section",
+  "houses_count",
+  "complaints_linked",
+  "notices_sent",
+  "houses",
+  "notes_section",
+  "notes",
+  "recorded_by",
+  "outage_title"
+ ],
+ "fields": [
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "label": "Society",
+   "options": "Society",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "scope",
+   "fieldtype": "Select",
+   "label": "Where",
+   "options": "Feeder\nTransformer\nBlock\nWhole Society",
+   "reqd": 1,
+   "in_list_view": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "feeder",
+   "fieldtype": "Link",
+   "label": "Feeder",
+   "options": "Feeder",
+   "depends_on": "eval:doc.scope === 'Feeder'",
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "transformer",
+   "fieldtype": "Link",
+   "label": "Transformer",
+   "options": "Transformer",
+   "depends_on": "eval:doc.scope === 'Transformer'",
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "block",
+   "fieldtype": "Data",
+   "label": "Block",
+   "depends_on": "eval:doc.scope === 'Block'",
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Complaint Department",
+   "description": "Whose fault it is, for example Electricity or Water. Its supply complaints from the affected houses are linked to the outage."
+  },
+  {
+   "fieldname": "utility",
+   "fieldtype": "Link",
+   "label": "Utility",
+   "options": "Utility Type",
+   "description": "Only this utility's accounts are counted. Filled from the department."
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Planned\nActive\nRestored\nCancelled",
+   "default": "Active",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "planned",
+   "fieldtype": "Check",
+   "label": "A Planned Shutdown",
+   "default": "0"
+  },
+  {
+   "fieldname": "cause",
+   "fieldtype": "Data",
+   "label": "Cause",
+   "description": "In a few words the residents can be told, such as transformer fault or cable work."
+  },
+  {
+   "fieldname": "starts_on",
+   "fieldtype": "Datetime",
+   "label": "From",
+   "in_list_view": 1,
+   "description": "Empty: now. A later time makes it a planned shutdown, announced at once."
+  },
+  {
+   "fieldname": "expected_restoration",
+   "fieldtype": "Datetime",
+   "label": "Expected Back By",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "restored_on",
+   "fieldtype": "Datetime",
+   "label": "Restored",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "restored_by",
+   "fieldtype": "Link",
+   "label": "Restored By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "houses_section",
+   "fieldtype": "Section Break",
+   "label": "Houses Affected"
+  },
+  {
+   "fieldname": "houses_count",
+   "fieldtype": "Int",
+   "label": "Houses",
+   "in_list_view": 1,
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "complaints_linked",
+   "fieldtype": "Int",
+   "label": "Complaints Linked",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "notices_sent",
+   "fieldtype": "Int",
+   "label": "Notices Sent",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "houses",
+   "fieldtype": "Table",
+   "label": "Houses",
+   "options": "Outage House",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "notes_section",
+   "fieldtype": "Section Break",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "notes",
+   "fieldtype": "Small Text",
+   "label": "Notes"
+  },
+  {
+   "fieldname": "recorded_by",
+   "fieldtype": "Link",
+   "label": "Recorded By",
+   "options": "User",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "outage_title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "hidden": 1,
+   "read_only": 1,
+   "no_copy": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-03 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Outage",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Complaint Supervisor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Complaint Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "General Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Society Admin",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Billing Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Field Staff",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Management",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Auditor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "outage_title",
+ "show_title_field_in_link": 1,
+ "search_fields": "outage_title,status",
+ "track_changes": 1
+}

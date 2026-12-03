@@ -173,6 +173,10 @@
   "ra_checks",
   "complaints_section",
   "complaint_auto_close_days",
+  "cb_complaints",
+  "complaint_escalate_manager_percent",
+  "complaint_escalate_gm_percent",
+  "complaint_final_escalation",
   "modules_section",
   "modules_html",
   "block_access_section",
@@ -1291,6 +1295,30 @@
    "description": "When the resident doesn't answer whether it is fixed. Departments, complaint types and teams are set up under Complaints in the menu."
   },
   {
+   "fieldname": "cb_complaints",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "complaint_escalate_manager_percent",
+   "fieldtype": "Int",
+   "label": "Escalate to the Manager At (% of the time limit)",
+   "default": "150",
+   "description": "A complaint goes to its supervisor when its time limit passes, and to the department's manager at this share of it."
+  },
+  {
+   "fieldname": "complaint_escalate_gm_percent",
+   "fieldtype": "Int",
+   "label": "Escalate to the General Manager At (%)",
+   "default": "200"
+  },
+  {
+   "fieldname": "complaint_final_escalation",
+   "fieldtype": "Link",
+   "label": "General Manager for Complaints",
+   "options": "User",
+   "description": "Who the last escalation goes to. Empty: every user with the General Manager role."
+  },
+  {
    "fieldname": "modules_section",
    "fieldtype": "Section Break",
    "label": "Modules",
@@ -1321,7 +1349,7 @@
  "image_field": "logo",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-03 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Society",

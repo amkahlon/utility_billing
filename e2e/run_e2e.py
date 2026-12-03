@@ -2557,6 +2557,82 @@ def t_phone_refused(d: Desk):
 		USERS["reader"].login(EMAIL["reader"], pw)
 
 
+@case("QA-114", "Increment 88 (CMP-07 to 10; OUT-01 to 04): a hold stops the clock; an emergency carries its safety advice; an outage links, tells and resolves")
+def t_holds_and_outages(d: Desk):
+	import datetime
+
+	cm, out = "utility_billing.utility_billing.complaints", "utility_billing.utility_billing.outages"
+	soc, conn, desk, sup = S["society"], S["conn"]["name"], USERS["cmp"], USERS["sup"]
+	module = "Complaints and Field Jobs"
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != module]
+	at = lambda **kw: (datetime.datetime.now() + datetime.timedelta(**kw)).strftime("%Y-%m-%d %H:%M:%S")  # noqa: E731
+	one = lambda doctype, **f: d.call("frappe.client.get_value", doctype=doctype, filters=json.dumps(f), fieldname="name")["name"]  # noqa: E731
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": module, "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		d.call(f"{cm}.create_starting_list", society=soc)
+		electricity = one("Complaint Department", society=soc, department_name="Electricity")
+		d.save_doc(dict(d.get("Complaint Department", electricity), supervisor=EMAIL["sup"]))
+		voltage = one("Complaint Type", department=electricity, type_name="Low or high voltage")
+		no_supply = one("Complaint Type", department=electricity, type_name="No supply at the house")
+		sparking = one("Complaint Type", department=electricity, type_name="Sparking, live wire or fire")
+		new = lambda t, **kw: desk.save_doc({"doctype": "Complaint", "connection": conn, "society": soc, "department": electricity,  # noqa: E731
+		                                     "complaint_type": t, "source": "Phone", **kw})
+		# a hold: the supervisor's step, with a reason and a review date; the clock stops and starts again
+		c = new(voltage)
+		expect_error(lambda: desk.call(f"{cm}.hold", name=c["name"], reason="Part on order", review_on=at(days=2)))
+		expect_error(lambda: sup.call(f"{cm}.hold", name=c["name"], reason="Part on order", review_on=at(days=-1)), "future")
+		eq(sup.call(f"{cm}.hold", name=c["name"], reason="A stabiliser is on order", review_on=at(days=2))["status"], "On Hold", "on hold")
+		held = sup.get("Complaint", c["name"])
+		eq((held["hold_reason"], bool(held["held_on"]), held["__onload"]["clock"]["on_hold"] if "__onload" in held else True),
+		   ("A stabiliser is on order", True, True), "the reason and the stopped clock")
+		eq(sup.call(f"{cm}.resume", name=c["name"], note="It arrived")["status"], held["status_before_hold"], "resumed to where it was")
+		eq([e["action"] for e in sup.get("Complaint", c["name"])["events"]][-2:], ["On hold", "Resumed"], "both steps are kept")
+		# an emergency carries its safety advice and goes to the top of the queue
+		e = new(sparking)
+		eq((e["priority"], e["priority_rank"], "Stay well away" in (e["safety_advice"] or "")), ("Emergency", 1, True), "an emergency with its safety advice")
+		desk.call(f"{cm}.resolve", name=e["name"], note="Made safe; meter replaced.")
+		# an outage: its houses, the open supply complaint linked, the desk told it is known, and resolved with it
+		# (a house with an active account: the suite's electricity account is disconnected by now, and such a house isn't counted)
+		live = d.call("frappe.client.get_list", doctype="Connection", filters=json.dumps({"society": soc, "status": "Active"}), limit_page_length=1)[0]["name"]
+		supply = new(no_supply, connection=live)
+		expect_error(lambda: USERS["fld"].save_doc({"doctype": "Outage", "society": soc, "scope": "Whole Society"}))
+		expect_error(lambda: sup.save_doc({"doctype": "Outage", "society": soc, "scope": "Whole Society", "department": electricity}),
+		             "No house with an active account")  # no active electricity account in this society
+		eq(sup.call(f"{out}.preview", society=soc, scope="Whole Society")["houses"] >= 1, True, "the houses are counted before saving")
+		o = sup.save_doc({"doctype": "Outage", "society": soc, "scope": "Whole Society", "cause": "feeder tripped", "expected_restoration": at(hours=3)})
+		eq((o["status"], o["houses_count"] >= 1, o["name"].startswith(f"OUT-{soc}-")), ("Active", True, True), "the outage is on, with its houses")
+		eq((sup.get("Complaint", supply["name"]).get("outage"), sup.get("Complaint", c["name"]).get("outage")), (o["name"], None),
+		   "the supply complaint is linked; the voltage complaint isn't")
+		known = desk.call(f"{cm}.house", connection=live)["outage"]
+		eq((known["outage"], "already known" in known["text"]), (o["name"], True), "the desk is told the fault is known")
+		tampered = sup.save_doc(dict(sup.get("Outage", o["name"]), status="Restored"))
+		eq(tampered["status"], "Active", "an outage changes only through its steps")
+		sup.call(f"{out}.update_expected", name=o["name"], expected_restoration=at(hours=5), note="Second fault found")
+		done = sup.call(f"{out}.restore", name=o["name"], note="Feeder re-energised")
+		eq((done["status"], done["complaints_resolved"]), ("Restored", 1), "restored, with its complaint")
+		eq((sup.get("Complaint", supply["name"])["status"], sup.get("Complaint", c["name"])["status"] != "Resolved"), ("Resolved", True),
+		   "only the outage's complaint is resolved with it")
+		import time
+
+		back = False
+		for _ in range(30):  # the notices are sent by a background job
+			told = d.call("frappe.client.get_list", doctype="Message Log", filters=json.dumps({"reference_doctype": "Outage", "reference_name": o["name"]}),
+			              fields=json.dumps(["body"]), limit_page_length=500)
+			back = any("is back in your area" in (m["body"] or "") for m in told)
+			if back:
+				break
+			time.sleep(2)
+		eq(back, True, "the houses are told supply is back")
+		eq(len(told) >= 3, True, "and were told when it started and when the expected time changed")
+		expect_error(lambda: d.call("frappe.client.delete", doctype="Outage", name=o["name"]), "never deleted")
+		for name in (c["name"], supply["name"]):  # leave nothing open on the test society
+			if desk.get("Complaint", name)["status"] != "Resolved":
+				desk.call(f"{cm}.resolve", name=name, note="Closed at the end of the case.")
+	finally:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+
+
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
 def t_rights_and_users(d: Desk):
 	rights, users = "utility_billing.utility_billing.rights", "utility_billing.utility_billing.users"
@@ -3266,6 +3342,7 @@ def main():
 	make_user(d, "iso", ["Billing Manager"])
 	make_user(d, "cmp", ["Complaint Officer"])
 	make_user(d, "fld", ["Field Staff"])
+	make_user(d, "sup", ["Complaint Supervisor"])
 	results = []
 	for qa_id, req, fn in CASES:
 		try:

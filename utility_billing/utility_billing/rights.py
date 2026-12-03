@@ -42,10 +42,12 @@ ACTIONS = {
 	                    "or mark it a duplicate.", ["Complaint Officer", "Complaint Supervisor", "General Manager", "Billing Manager", "Society Admin"]),
 	"complaints.work": ("Complaints", "Work on complaints", "Start work on a complaint and record the fix.",
 	                    ["Field Staff", "Complaint Supervisor", "Complaint Officer"]),
-	"complaints.supervise": ("Complaints", "Supervise complaints", "Move a complaint to another department.",
+	"complaints.supervise": ("Complaints", "Supervise complaints", "Put a complaint on hold and take it off, and move it to another department.",
 	                         ["Complaint Supervisor", "General Manager", "Society Admin"]),
 	"complaints.all": ("Complaints", "See every department's complaints", "Others see only the complaints of their own departments and teams.",
 	                   ["Complaint Officer", "General Manager", "Billing Manager", "Society Admin", "Management", "Billing Auditor"]),
+	"complaints.outages": ("Complaints", "Record outages", "Record an outage or planned shutdown, change its expected time, restore or "
+	                       "cancel it. The affected houses are told.", ["Complaint Supervisor", "Complaint Officer", "General Manager", "Society Admin"]),
 	"complaints.setup": ("Complaints", "Set up complaints", "Departments, complaint types, teams and the starting list.",
 	                     ["Society Admin", "General Manager"]),
 	# readings
