@@ -352,6 +352,7 @@ class IntegrationTestComplaintDesk(ComplaintCase):
 
 	def test_each_department_sees_its_own_and_the_desk_sees_all(self):
 		frappe.db.set_value("Complaint Department", self.dep("Water"), "supervisor", COMPLAINT_SUPERVISOR)
+		frappe.db.set_value("Complaint Department", self.electricity, "supervisor", None)
 		self.team("Electricity", "Line crew", [FIELD_STAFF])
 		power = self.register()
 		water = self.register(self.type("Water", "Leakage or low pressure"))

@@ -51,6 +51,19 @@ SAFETY = {
 	"Theft": "Do not confront anyone. If someone is in danger, call the police on 15.",
 	"Fallen or dangerous tree": "Keep away from the tree and from any wires it has touched.",
 }
+# what field staff choose from when they finish a job (Complaint Department > Common Fixes); a society changes them
+COMMON_FIXES = {
+	"Electricity": "Fuse replaced\nConnection tightened\nCable or wire repaired\nBreaker reset\nMeter replaced\nNo fault found",
+	"Water": "Leak repaired\nValve opened\nPipe replaced\nSupply restored\nNo fault found",
+	"Sewerage": "Line cleared\nManhole cleaned\nPipe repaired",
+	"Gas": "Leak sealed\nRegulator replaced\nSupply restored\nNo fault found",
+	"Sanitation": "Garbage collected\nArea cleaned",
+	"Streets and Lighting": "Bulb replaced\nLight repaired\nRoad repaired",
+	"Parks and Horticulture": "Tree removed or trimmed\nPark cleaned",
+	"Security": "Guard sent\nPatrol increased\nGate repaired",
+	"Maintenance": "Repaired",
+}
+METER_TYPES = ("Meter burnt, stopped or display off",)
 # supply faults: linked to a recorded outage and resolved with it
 OUTAGE_TYPES = ("No supply at the house", "No supply in the street or block", "No water, or dirty water", "Low pressure or no gas")
 
@@ -379,9 +392,10 @@ def _get(name):
 	return c
 
 
-def _save(c, action, note=None, internal=0, old=None):
+def _save(c, action, note=None, internal=0, old=None, give_job=False):
 	c.log(action, note, internal=internal, old=old)
 	c.flags.via_action = True
+	c.flags.give_job = give_job  # given to a team or person: it gets a field job (increment 89)
 	c.save(ignore_permissions=True)
 	return {"name": c.name, "status": c.status, "team": c.team, "assigned_to": c.assigned_to}
 
@@ -408,7 +422,7 @@ def assign(name: str, team: str | None = None, user: str | None = None, note: st
 	if c.status in (REGISTERED, REOPENED):
 		c.status = ASSIGNED
 	who = frappe.db.get_value("User", c.assigned_to, "full_name") if c.assigned_to else frappe.db.get_value("Complaint Team", c.team, "team_name")
-	out = _save(c, "Reassigned" if was else "Assigned", " ".join(x for x in (_("To {0}.").format(who), note) if x), old=old)
+	out = _save(c, "Reassigned" if was else "Assigned", " ".join(x for x in (_("To {0}.").format(who), note) if x), old=old, give_job=True)
 	if old != c.status:
 		tell_resident(c, _("Complaint {0} is assigned. {1}").format(c.name, expected_text(c)).strip())
 	now_with = [c.assigned_to] if c.assigned_to else team_members(c.team)
@@ -493,7 +507,7 @@ def reopen(name: str, reason: str | None = None):
 	c.resolved_on = c.closed_on = c.closed_reason = c.close_after = c.rating = c.rating_note = None
 	resolver = c.resolved_by
 	c.escalation_level, c.escalated_on = 0, None
-	out = _save(c, "Reopened", cstr(reason).strip(), old=old)
+	out = _save(c, "Reopened", cstr(reason).strip(), old=old, give_job=True)
 	tell_resident(c, _("Complaint {0} is open again.").format(c.name))
 	alert(c, [department_heads(c).supervisor, resolver, c.assigned_to], _("Not fixed: complaint {0} is open again, {1}, {2}. {3}").format(
 		c.name, c.type_name, where_text(c), cstr(reason).strip()))
@@ -551,7 +565,7 @@ def transfer(name: str, department: str | None = None, complaint_type: str | Non
 	c.outage = None
 	c.set_from_type(keep_registered=True)
 	c.auto_assign()
-	return _save(c, "Moved", " ".join(x for x in (_("From {0} to {1}.").format(was, c.department_name), note) if x), old=old)
+	return _save(c, "Moved", " ".join(x for x in (_("From {0} to {1}.").format(was, c.department_name), note) if x), old=old, give_job=True)
 
 
 @frappe.whitelist(methods=["POST"])
@@ -608,20 +622,25 @@ def create_starting_list(society: str):
 		if not name:
 			enabled = 1 if dep != "Gas" else int(bool(utility and frappe.db.exists("Connection", {"society": society, "utility": utility})))
 			name = frappe.get_doc({"doctype": "Complaint Department", "society": society, "department_name": dep, "utility": utility,
-			                       "enabled": enabled}).insert().name
+			                       "enabled": enabled, "common_fixes": COMMON_FIXES.get(dep)}).insert().name
 			made["departments"] += 1
+		elif COMMON_FIXES.get(dep) and not frappe.db.get_value("Complaint Department", name, "common_fixes"):
+			frappe.db.set_value("Complaint Department", name, "common_fixes", COMMON_FIXES[dep])  # a list made before increment 89
 		for type_name, priority, hours, common, billing in types:
 			existing = frappe.db.get_value("Complaint Type", {"department": name, "type_name": type_name}, ["name", "safety_advice", "outage_related"],
 			                               as_dict=True)
 			if not existing:
 				frappe.get_doc({"doctype": "Complaint Type", "society": society, "department": name, "type_name": type_name, "priority": priority,
 				                "time_limit_hours": hours, "common_area": common, "billing_matter": billing, "enabled": 1,
-				                "safety_advice": SAFETY.get(type_name), "outage_related": int(type_name in OUTAGE_TYPES)}).insert()
+				                "safety_advice": SAFETY.get(type_name), "outage_related": int(type_name in OUTAGE_TYPES),
+				                "asks_meter_reading": int(type_name in METER_TYPES)}).insert()
 				made["types"] += 1
 			elif not existing.safety_advice and not cint(existing.outage_related) and (type_name in SAFETY or type_name in OUTAGE_TYPES):
 				# a list made before increment 88: fill what that increment added, where the society hasn't set anything
 				frappe.db.set_value("Complaint Type", existing.name, {"safety_advice": SAFETY.get(type_name), "outage_related": int(type_name in OUTAGE_TYPES)})
 				frappe.clear_document_cache("Complaint Type", existing.name)
+			if type_name in METER_TYPES and existing:
+				frappe.db.set_value("Complaint Type", existing.name, "asks_meter_reading", 1)
 	return made
 
 

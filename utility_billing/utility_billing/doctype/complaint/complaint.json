@@ -33,6 +33,7 @@
   "cb_progress",
   "team",
   "assigned_to",
+  "field_job",
   "registered_on",
   "registered_by",
   "cb_progress2",
@@ -269,6 +270,15 @@
    "in_standard_filter": 1,
    "read_only": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "field_job",
+   "fieldtype": "Link",
+   "label": "Field Job",
+   "options": "Field Job",
+   "read_only": 1,
+   "no_copy": 1,
+   "depends_on": "field_job"
   },
   {
    "fieldname": "registered_on",
@@ -547,7 +557,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 16:00:00.000000",
+ "modified": "2026-12-03 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Complaint",

@@ -15,6 +15,7 @@
   "common_area",
   "billing_matter",
   "outage_related",
+  "asks_meter_reading",
   "safety_advice"
  ],
  "fields": [
@@ -98,6 +99,13 @@
    "description": "No supply, no water and the like: such complaints from houses behind a recorded outage are linked to it and resolved with it."
   },
   {
+   "fieldname": "asks_meter_reading",
+   "fieldtype": "Check",
+   "label": "Asks for the Meter Reading",
+   "default": "0",
+   "description": "Field staff enter the meter number and reading to finish the job."
+  },
+  {
    "fieldname": "safety_advice",
    "fieldtype": "Small Text",
    "label": "Safety Advice",
@@ -105,7 +113,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 16:00:00.000000",
+ "modified": "2026-12-03 20:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Complaint Type",

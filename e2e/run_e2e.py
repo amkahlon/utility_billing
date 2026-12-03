@@ -2642,6 +2642,103 @@ def t_holds_and_outages(d: Desk):
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
 
 
+@case("QA-115", "Increment 89 (JOB-01 to 10, SRV-05): a complaint's field job on the phone, from the team's list to resolved; the office's change stands")
+def t_field_jobs(d: Desk):
+	import hashlib
+	import io
+	import secrets
+
+	import requests as _rq
+	from PIL import Image
+
+	cm, fj, api = "utility_billing.utility_billing.complaints", "utility_billing.utility_billing.fieldjobs", f"{URL}/api/method/utility_billing.api.field_v1"
+	soc, conn, desk = S["society"], S["conn"]["name"], USERS["cmp"]
+	module = "Complaints and Field Jobs"
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != module]
+	one = lambda doctype, **f: d.call("frappe.client.get_value", doctype=doctype, filters=json.dumps(f), fieldname="name")["name"]  # noqa: E731
+	pw = secrets.token_urlsafe(16) + "!9a"
+	seq = iter(range(1, 1000))
+
+	def phone(method, token, files=None, **data):
+		"""A call as the phone makes it: a form POST with the token in its header."""
+		return _rq.post(f"{api}.{method}", headers={"Host": SITE, "X-Field-Token": token}, data=data, files=files)
+
+	def ok(r, what):
+		eq(r.status_code, 200, f"{what} ({r.text[:300]})")
+		return r.json()["message"]
+
+	def step(token, job, action, **kw):
+		return phone("job_step", token, job=job, action=action, event_id=f"QA115-{RUN}-{next(seq):03d}", **kw)
+
+	def jpeg(colour):
+		buf = io.BytesIO()
+		Image.new("RGB", (32, 32), colour).save(buf, "JPEG")
+		return buf.getvalue()
+
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": module, "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		d.call(f"{cm}.create_starting_list", society=soc)
+		electricity = one("Complaint Department", society=soc, department_name="Electricity")
+		d.save_doc(dict(d.get("Complaint Department", electricity), common_fixes="Fuse replaced\nCut-out replaced\nCable joint repaired"))
+		# types the other complaint cases don't use on this house: a second complaint of the same type would be a repeat
+		street = one("Complaint Type", department=electricity, type_name="No supply in the street or block")
+		meter = one("Complaint Type", department=electricity, type_name="Meter burnt, stopped or display off")
+		crew = d.save_doc({"doctype": "Complaint Team", "department": electricity, "team_name": f"Job crew {RUN}", "members": [{"user": EMAIL["fld"]}]})["name"]
+		# the field staff member signs in on the phone: the jobs tab only
+		d.save_doc(dict(d.get("User", EMAIL["fld"]), new_password=pw))
+		r = _rq.post(f"{api}.login", headers={"Host": SITE}, data={"usr": EMAIL["fld"], "pwd": pw, "device_id": f"QA115-{RUN}", "device_name": "Test phone"})
+		signed = ok(r, "the field staff member signs in")
+		token = signed["token"]
+		eq((signed["tabs"], signed["policy"]["jobs_refresh_minutes"]), ({"readings": False, "jobs": True}, 5), "the jobs tab, and how often to ask for jobs")
+		eq(phone("sync_down", token).status_code, 403, "the readings tab's calls are refused")
+		# the desk registers a complaint and gives it to the crew: a job on the crew's phones
+		c = desk.save_doc({"doctype": "Complaint", "connection": conn, "society": soc, "department": electricity, "complaint_type": street, "source": "Phone"})
+		desk.call(f"{cm}.assign", name=c["name"], team=crew)
+		job = desk.get("Complaint", c["name"])["field_job"]
+		eq(bool(job) and job.startswith(f"JOB-{soc}-"), True, "the complaint has a field job")
+		listed = {j["id"]: j for j in ok(phone("jobs", token), "the phone asks for its jobs")["jobs"]}
+		eq((job in listed, listed.get(job, {}).get("status"), "Fuse replaced" in listed.get(job, {}).get("fixes", [])), (True, "Open", True),
+		   "on the phone, open, with the department's common fixes")
+		# the form can't move a job on
+		tampered = desk.save_doc(dict(desk.get("Field Job", job), status="Done"))
+		eq(tampered["status"], "Open", "a job changes only through its steps")
+		# accepted on the phone: the complaint is in progress with them
+		eq(ok(step(token, job, "accept", latitude=31.45, longitude=74.27), "accept")["status"], "Accepted", "accepted")
+		eq(desk.get("Complaint", c["name"])["status"], "In Progress", "the complaint is in progress")
+		ok(step(token, job, "arrived"), "arrived")
+		# done needs the after photo: sent as a file, as the phone does; the same photo twice is kept once
+		r = step(token, job, "done", fix="Fuse replaced")
+		eq(r.status_code == 417 and "photo" in r.text, True, "done without the after photo is refused")
+		after = jpeg("white")
+		sent = lambda: phone("job_photo", token, job=job, kind="After", sha256=hashlib.sha256(after).hexdigest(),  # noqa: E731
+		                     files={"file": ("after.jpg", after, "image/jpeg")})
+		eq((ok(sent(), "the after photo")["duplicate"], ok(sent(), "the same photo again")["duplicate"]), (False, True), "the photo is kept once")
+		done = ok(step(token, job, "done", fix="Fuse replaced", note="Loose neutral at the pole."), "done")
+		eq(done["status"], "Done", "the job is done")
+		final = desk.get("Complaint", c["name"])
+		eq((final["status"], bool(final["resolution_photo"]), "Fuse replaced" in (final["resolution_note"] or "")), ("Resolved", True, True),
+		   "the complaint is resolved with the photo and what was done")
+		eq(ok(phone("jobs", token, held=json.dumps([job])), "jobs again")["gone"], [{"id": job, "reason": "Done"}], "the phone is told the job left its list")
+		# the office cancels a job the phone still holds: the phone's later step is answered Gone (409) and kept for the office
+		c2 = desk.save_doc({"doctype": "Complaint", "connection": conn, "society": soc, "department": electricity, "complaint_type": meter,
+		                    "source": "Phone", "description": "Second case"})
+		desk.call(f"{cm}.assign", name=c2["name"], team=crew)
+		job2 = desk.get("Complaint", c2["name"])["field_job"]
+		ok(step(token, job2, "accept"), "accept the second job")
+		expect_error(lambda: desk.call(f"{fj}.cancel", name=job2, reason=""), "reason")
+		eq(desk.call(f"{fj}.cancel", name=job2, reason="Sent to the wrong crew.")["status"], "Cancelled", "the office cancels it")
+		r = step(token, job2, "arrived", note="I was there")
+		eq((r.status_code, r.json().get("exc_type")), (409, "Gone"), "the phone's late step is answered Gone")
+		kept = desk.get("Field Job", job2)["events"][-1]
+		eq((kept["action"], kept["applied"], kept["note"]), ("Not applied: arrived", 0, "I was there"), "what it sent is kept, not applied")
+		eq(desk.get("Complaint", c2["name"])["status"] in ("Assigned", "In Progress"), True, "the complaint waits for the desk")
+		expect_error(lambda: d.call("frappe.client.delete", doctype="Field Job", name=job2), "never deleted")
+		desk.call(f"{cm}.resolve", name=c2["name"], note="Closed at the end of the case.")  # leave nothing open on the test society
+	finally:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+
+
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
 def t_rights_and_users(d: Desk):
 	rights, users = "utility_billing.utility_billing.rights", "utility_billing.utility_billing.users"

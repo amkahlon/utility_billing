@@ -202,19 +202,27 @@ def advance(request: str, step: int, remarks: str | None = None, reading: float 
             latitude: float | None = None, longitude: float | None = None, reject: int = 0):
 	"""Do (or, at an approval, reject) the current step of a request; the last step makes the change."""
 	sr = frappe.get_doc("Service Request", request)
+	return do_step(sr, step, frappe.session.user, remarks=remarks, reading=reading, photo=photo, latitude=latitude, longitude=longitude,
+	               reject=reject)
+
+
+def do_step(sr, step, user, remarks=None, reading=None, photo=None, latitude=None, longitude=None, reject=0, check_role=True):
+	"""Do (or reject) the request's current step as `user`. A field job finishing the step (increment 89) doesn't check the step's
+	role: the office gave the job to that person."""
 	if sr.status not in ("Open", "In Progress"):
 		frappe.throw(_("{0} is {1}.").format(sr.name, _(sr.status).lower()))
 	s = _step(sr, step)
 	if s.status != "Pending" or cint(step) != cint(sr.current_step):
 		frappe.throw(_("Step {0} isn't the step to do now (step {1} is).").format(step, sr.current_step))
-	check_can_do(sr, s, frappe.session.user)
+	if check_role:
+		check_can_do(sr, s, user)
 	values = {"latitude": latitude, "longitude": longitude}
 	if cint(reject):
 		if s.step_kind != "Approval":
 			frappe.throw(_("Only an approval step can reject a request."))
 		if len((remarks or "").strip()) < 5:
 			frappe.throw(_("Give the reason for rejecting."))
-		s.update({"status": "Rejected", "done_by": frappe.session.user, "done_on": now_datetime(), "remarks": remarks})
+		s.update({"status": "Rejected", "done_by": user, "done_on": now_datetime(), "remarks": remarks})
 		sr.status = "Rejected"
 		undo_demand(sr, remarks)
 		sr.flags.from_steps = True
@@ -225,7 +233,7 @@ def advance(request: str, step: int, remarks: str | None = None, reading: float 
 		for d in sr.documents:
 			if d.file:
 				d.verified = 1
-	s.update({"status": "Done", "done_by": frappe.session.user, "done_on": now_datetime(), "remarks": remarks,
+	s.update({"status": "Done", "done_by": user, "done_on": now_datetime(), "remarks": remarks,
 	          "reading": flt(reading) if reading not in (None, "") else None, "photo": photo, "latitude": flt(latitude) or None, "longitude": flt(longitude) or None})
 	pending = [x for x in sr.steps if x.status == "Pending"]
 	sr.current_step = pending[0].idx if pending else 0

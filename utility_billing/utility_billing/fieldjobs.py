@@ -1,0 +1,485 @@
+# Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
+"""Field jobs (increment 89; specification JOB-01 to 10, SRV-05).
+
+A **Field Job** is one visit by field staff: a lineman to a complaint, a meter man to a service request's field step (meter change,
+disconnection, reconnection, installation, inspection). It is kept in step with what it comes from, which stays the record of the
+work:
+
+- **A complaint** gets a job when it is given to a team or a person (on registering, assigning, reopening, moving). Reassigning
+  the complaint moves its job; resolving, rejecting or closing it at the office ends the job. The job's Done resolves the complaint.
+- **A service request** gets a job when it reaches a step of kind Field (Complaints and Field Jobs module on). The job's Done
+  completes that step with its reading, photo and location, as the office would; the request then moves on as before.
+
+Field staff work the job from the readers' app (Jobs tab; the app is built in its own session), through the field API: Accept, On
+the way, Arrived, Done, or Can't complete with a reason. Each step comes with the phone's own event ID and is applied once
+however often it is sent (`apply_step`). **The office's change stands**: a step sent for a job that was meanwhile reassigned or
+cancelled is kept on the job for review but not applied, and the phone is told the job has left its list (JOB-10).
+
+Done needs an "after" photo, a note or a fix chosen from the department's list, and the meter reading where the job involves a
+meter (JOB-04, 06). Can't complete returns the job with a reason; the complaint goes back to its team's queue with the supervisor
+told, the request's step waits for a new job (JOB-05)."""
+
+import frappe
+from frappe import _
+from frappe.utils import cint, cstr, flt, get_datetime, now_datetime
+
+from utility_billing.utility_billing import complaints, licensing, rights
+
+OPEN, ACCEPTED, ON_THE_WAY, ARRIVED = "Open", "Accepted", "On the Way", "Arrived"
+DONE, RETURNED, CANCELLED = "Done", "Returned", "Cancelled"
+STATUSES = (OPEN, ACCEPTED, ON_THE_WAY, ARRIVED, DONE, RETURNED, CANCELLED)
+ACTIVE = (OPEN, ACCEPTED, ON_THE_WAY, ARRIVED)
+# the phone's steps, in order; a later step may come without the ones before it (a phone offline sends them all at once anyway)
+STEPS = {"accept": ACCEPTED, "on_the_way": ON_THE_WAY, "arrived": ARRIVED, "done": DONE, "cant_complete": RETURNED}
+ORDER = {OPEN: 0, ACCEPTED: 1, ON_THE_WAY: 2, ARRIVED: 3, DONE: 4}
+RETURN_REASONS = ("House locked", "Resident not at home", "Part or material needed", "Needs another team", "Unsafe to work",
+                  "Wrong address", "Other")
+PHOTO_KINDS = ("Before", "After")
+COMPLAINT_CLOSED = (complaints.RESOLVED, complaints.CLOSED, complaints.REJECTED, complaints.DUPLICATE)
+
+
+class Gone(frappe.ValidationError):
+	"""The job is no longer this person's: reassigned, cancelled or finished at the office. The office's change stands (JOB-10)."""
+
+	http_status_code = 409
+
+
+def module_on(society) -> bool:
+	return licensing.module_on(licensing.COMPLAINTS, society)
+
+
+def open_job(doctype, name, step=None) -> str | None:
+	filters = {"source_doctype": doctype, "source_name": name, "status": ["in", ACTIVE]}
+	if step is not None:
+		filters["source_step"] = cint(step)
+	return frappe.db.get_value("Field Job", filters, "name")
+
+
+def log(job, action, note=None, by=None, applied=1, refusal=None, event_id=None, at=None, latitude=None, longitude=None, device=None):
+	job.append("events", {"event_id": event_id, "action": action, "at": get_datetime(at) if at else now_datetime(), "received_at": now_datetime(),
+	                      "by": by or frappe.session.user, "device": device, "latitude": flt(latitude) or None, "longitude": flt(longitude) or None,
+	                      "note": cstr(note).strip()[:1000] or None, "applied": cint(applied), "refusal": refusal, "status_after": job.status})
+
+
+def save(job):
+	job.flags.via_action = True
+	job.save(ignore_permissions=True)
+	return job
+
+
+def place_of(property=None, latitude=None, longitude=None):
+	"""Where to go: a map pin (the complaint's own, else the house's) and the house's number and block."""
+	p = frappe.db.get_value("Property", property, ["property_no", "block", "latitude", "longitude"], as_dict=True) if property else None
+	lat, lng = flt(latitude) or (p and flt(p.latitude)), flt(longitude) or (p and flt(p.longitude))
+	return {"house_no": p and p.property_no, "block": p and p.block, "latitude": lat or None, "longitude": lng or None}
+
+
+def meter_of(connection) -> str | None:
+	meter = frappe.db.get_value("Connection", connection, "current_meter") if connection else None
+	return meter or None  # a meter is named by its serial number
+
+
+# ---------------------------------------------------------------- complaints
+def for_complaint(c, create=False):
+	"""Keep the complaint's job in step with it. `create`: the complaint was just given to a team or person (registering, assigning,
+	reopening, moving), so it gets a job if it has none. Otherwise only an existing job is updated or ended."""
+	if frappe.flags.field_step:  # a phone's step changes the complaint and its job together
+		return c.field_job
+	if not module_on(c.society):
+		return None
+	name = open_job("Complaint", c.name)
+	if c.status in COMPLAINT_CLOSED or c.status == complaints.REGISTERED and not (c.team or c.assigned_to):
+		if name:
+			reason = {complaints.RESOLVED: _("Resolved at the office"), complaints.CLOSED: _("Closed"), complaints.REJECTED: _("Complaint rejected"),
+			          complaints.DUPLICATE: _("Complaint marked a duplicate")}.get(c.status, _("Taken back to the desk"))
+			end(frappe.get_doc("Field Job", name), CANCELLED, reason)
+		return None
+	if not (c.team or c.assigned_to):
+		return name
+	if not name:
+		if not create:
+			return None
+		job = frappe.get_doc({"doctype": "Field Job", "society": c.society, "source_doctype": "Complaint", "source_name": c.name,
+		                      "job_kind": "Complaint", "status": OPEN})
+		fill_from_complaint(job, c)
+		job.flags.via_action = True
+		log(job, "Created", _("For complaint {0}.").format(c.name), by="Administrator")
+		job.insert(ignore_permissions=True)
+		return job.name
+	job = frappe.get_doc("Field Job", name)
+	before = (job.team, job.assigned_to)
+	fill_from_complaint(job, c)
+	if (job.team, job.assigned_to) != before:
+		who = frappe.db.get_value("User", job.assigned_to, "full_name") if job.assigned_to else frappe.db.get_value("Complaint Team", job.team, "team_name")
+		if job.status != OPEN and before[1] and before[1] != job.assigned_to:
+			job.status = OPEN  # with someone else now: it starts again for them
+		log(job, "Reassigned", _("To {0}.").format(who), by="Administrator")
+	save(job)
+	return job.name
+
+
+def fill_from_complaint(job, c):
+	t = frappe.get_cached_doc("Complaint Type", c.complaint_type)
+	job.update({"department": c.department, "team": c.team, "assigned_to": c.assigned_to, "priority": c.priority, "due_by": c.due_by,
+	            "property": c.property, "connection": c.connection or complaints.connection_of(c.property), "location_note": c.location_note,
+	            "resident_name": c.reporter_name, "resident_mobile": c.reporter_mobile, "resident_photo": c.photo,
+	            "title": c.complaint_title, "instructions": "\n".join(x for x in (c.type_name, c.description) if x),
+	            "safety_advice": c.safety_advice if c.priority == "Emergency" else None, "needs_meter": cint(t.asks_meter_reading)})
+	job.update(place_of(c.property, c.latitude, c.longitude))
+	job.meter_no_expected = meter_of(job.connection)
+
+
+# ---------------------------------------------------------------- service requests (SRV-05)
+def for_request(sr):
+	"""A request at a Field step gets a job for that step; a job for a step the request has left (done at the office, cancelled,
+	rejected) ends."""
+	if frappe.flags.field_step or not module_on(sr.society):  # a phone's step changes the request and its job together
+		return None
+	step = next((s for s in sr.steps if s.idx == cint(sr.current_step)), None)
+	at_field = sr.status in ("Open", "In Progress") and step is not None and step.step_kind == "Field" and step.status == "Pending"
+	for name in frappe.get_all("Field Job", filters={"source_doctype": "Service Request", "source_name": sr.name, "status": ["in", ACTIVE]}, pluck="name"):
+		job = frappe.get_doc("Field Job", name)
+		if not at_field or cint(job.source_step) != step.idx:
+			end(job, CANCELLED, _("The request moved on at the office") if sr.status in ("Open", "In Progress", "Completed") else _("Request {0}").format(_(sr.status).lower()))
+	if not at_field or open_job("Service Request", sr.name, step.idx) or frappe.db.exists(
+			"Field Job", {"source_doctype": "Service Request", "source_name": sr.name, "source_step": step.idx, "status": RETURNED}):
+		return None  # a returned job waits for the office to send it again
+	return new_request_job(sr, step)
+
+
+def new_request_job(sr, step, team=None, user=None):
+	conn = frappe.db.get_value("Connection", sr.connection, ["utility", "property"], as_dict=True) if sr.connection else None
+	utility, prop = sr.utility or (conn and conn.utility), sr.property or (conn and conn.property)  # a new connection's request has no connection yet
+	department = frappe.db.get_value("Complaint Department", {"society": sr.society, "utility": utility, "enabled": 1}, "name") if utility else None
+	block = frappe.db.get_value("Property", prop, "block") if prop else None
+	team = team or (complaints.team_for(department, block) if department else None)
+	t = frappe.get_cached_value("Service Request Type", sr.request_type, "type_name") or sr.kind
+	job = frappe.get_doc({"doctype": "Field Job", "society": sr.society, "source_doctype": "Service Request", "source_name": sr.name,
+	                      "source_step": step.idx, "job_kind": "Service request", "status": OPEN, "department": department, "team": team,
+	                      "assigned_to": user, "priority": "Normal", "due_by": get_datetime(step.due_date) if step.due_date else None,
+	                      "property": prop, "connection": sr.connection, "resident_name": sr.consumer_name,
+	                      "resident_mobile": frappe.db.get_value("Consumer", sr.consumer, "mobile_no") if sr.consumer else None,
+	                      "title": f"{t}: {step.step_name}"[:140], "needs_meter": int(bool(sr.connection and meter_of(sr.connection))),
+	                      "instructions": "\n".join(x for x in (f"{t}: {step.step_name}", sr.description) if x)})
+	job.update(place_of(prop))
+	job.meter_no_expected = meter_of(sr.connection)
+	job.flags.via_action = True
+	log(job, "Created", _("For request {0}, step {1}: {2}.").format(sr.name, step.idx, step.step_name), by="Administrator")
+	job.insert(ignore_permissions=True)
+	tell_staff(job, _("New job {0}: {1}, {2}").format(job.name, job.title, where_text(job)))
+	return job.name
+
+
+# ---------------------------------------------------------------- telling staff
+def where_text(job) -> str:
+	return (_("house {0}").format(job.house_no) if job.house_no else cstr(job.location_note)) or ""
+
+
+def tell_staff(job, subject, sms=False):
+	return complaints.alert(job, [job.assigned_to] if job.assigned_to else complaints.team_members(job.team), subject, sms=sms)
+
+
+def end(job, status, reason, by=None):
+	"""Cancel or return a job (never delete it). Whoever had it is told it has left their list."""
+	had = job.assigned_to
+	job.status, job.ended_reason = status, cstr(reason)[:140]
+	job.set("cancelled_on" if status == CANCELLED else "returned_on", now_datetime())
+	log(job, "Cancelled" if status == CANCELLED else "Returned", reason, by=by or "Administrator")
+	save(job)
+	if status == CANCELLED and had and had != frappe.session.user:
+		complaints.alert(job, [had], _("Job {0} was taken off your list: {1}").format(job.name, reason))
+
+
+# ---------------------------------------------------------------- the office (JOB-10)
+def _office_job(name):
+	job = frappe.get_doc("Field Job", name)
+	licensing.require_module(licensing.COMPLAINTS, job.society)
+	rights.require("complaints.desk")
+	job.check_permission("write")
+	return job
+
+
+@frappe.whitelist(methods=["POST"])
+def assign(name: str, team: str | None = None, user: str | None = None, note: str | None = None):
+	"""Give a job to a team or a person. A complaint's job is assigned through its complaint (one record of who has it); a request's
+	job directly. A returned or cancelled request job is sent out again as a new job."""
+	job = _office_job(name)
+	if not team and not user:
+		frappe.throw(_("Choose a team or a person."))
+	if job.source_doctype == "Complaint":
+		complaints.assign(job.source_name, team=team, user=user, note=note)
+		return {"name": open_job("Complaint", job.source_name)}
+	if team and frappe.db.get_value("Complaint Team", team, "society") != job.society:
+		frappe.throw(_("{0} isn't a team of this society.").format(team))
+	if job.status not in ACTIVE:
+		sr = frappe.get_doc("Service Request", job.source_name)
+		if sr.status not in ("Open", "In Progress") or cint(sr.current_step) != cint(job.source_step):
+			frappe.throw(_("Request {0} has moved on; this step needs no visit now.").format(sr.name))
+		if open_job("Service Request", sr.name, job.source_step):
+			frappe.throw(_("This step already has a job in the field."))
+		step = next(s for s in sr.steps if s.idx == cint(job.source_step))
+		return {"name": new_request_job(sr, step, team=team or job.team, user=user)}
+	had = job.assigned_to
+	job.team, job.assigned_to = team or job.team, user or (None if team and team != job.team else job.assigned_to)
+	if had and had != job.assigned_to:
+		job.status = OPEN
+	who = frappe.db.get_value("User", job.assigned_to, "full_name") if job.assigned_to else frappe.db.get_value("Complaint Team", job.team, "team_name")
+	log(job, "Reassigned" if had else "Assigned", " ".join(x for x in (_("To {0}.").format(who), note) if x))
+	save(job)
+	tell_staff(job, _("Job {0} is yours: {1}, {2}").format(job.name, job.title, where_text(job)))
+	if had and had != job.assigned_to:
+		complaints.alert(job, [had], _("Job {0} was given to someone else.").format(job.name))
+	return {"name": job.name}
+
+
+@frappe.whitelist(methods=["POST"])
+def cancel(name: str, reason: str | None = None):
+	"""Take a job out of the field. A complaint stays with its team's queue, waiting to be given out again."""
+	job = _office_job(name)
+	if job.status not in ACTIVE:
+		frappe.throw(_("A {0} job can't be cancelled.").format(_(job.status).lower()))
+	if not cstr(reason).strip():
+		frappe.throw(_("Give the reason."))
+	end(job, CANCELLED, cstr(reason).strip(), by=frappe.session.user)
+	if job.source_doctype == "Complaint":
+		c = frappe.get_doc("Complaint", job.source_name)
+		if c.status in complaints.WORKABLE:
+			c.assigned_to = None
+			c.log("Field job cancelled", cstr(reason).strip(), internal=1)
+			c.flags.via_action = True
+			c.save(ignore_permissions=True)
+	return {"name": job.name, "status": job.status}
+
+
+# ---------------------------------------------------------------- the phone's steps (JOB-03 to 08)
+def mine(job, user) -> bool:
+	"""Whether a job is on this person's list: given to them, or to their team and not yet taken by anyone."""
+	if job.status not in ACTIVE:
+		return False
+	return job.assigned_to == user or (not job.assigned_to and job.team and job.team in complaints.my_teams(user))
+
+
+def gone_reason(job, user) -> str:
+	if job.status == DONE:
+		return _("Done")
+	if job.status == CANCELLED:
+		return _("Cancelled: {0}").format(job.ended_reason or "")
+	if job.status == RETURNED:
+		return _("Returned: {0}").format(job.ended_reason or "")
+	return _("Given to someone else")
+
+
+def apply_step(job_name, user, action, event_id, at=None, latitude=None, longitude=None, note=None, fix=None, reason=None,
+               meter_no=None, meter_reading=None, device=None) -> dict:
+	"""One step from a phone. The same event ID answers the same however often it comes (JOB-08). A step for a job no longer the
+	sender's is kept for review and refused with Gone (JOB-10)."""
+	busy = frappe.flags.field_step
+	frappe.flags.field_step = True  # the step changes the job and its complaint together: the complaint's hook leaves the job alone
+	try:
+		return _apply_step(job_name, user, action, event_id, at, latitude, longitude, note, fix, reason, meter_no, meter_reading, device)
+	finally:
+		frappe.flags.field_step = busy
+
+
+def _apply_step(job_name, user, action, event_id, at, latitude, longitude, note, fix, reason, meter_no, meter_reading, device) -> dict:
+	event_id = cstr(event_id).strip()[:64]
+	if len(event_id) < 8:
+		frappe.throw(_("Send the step's own event ID."))
+	if action not in STEPS:
+		frappe.throw(_("Unknown step {0}.").format(action))
+	held = frappe.db.get_value("Field Job Event", {"event_id": event_id, "parenttype": "Field Job"}, ["parent", "applied", "refusal"], as_dict=True)
+	if held:
+		if held.parent != job_name:
+			frappe.throw(_("This event ID was already used for another job."))
+		if not cint(held.applied):
+			raise Gone(held.refusal)
+		return {**payload(frappe.get_doc("Field Job", job_name)), "duplicate": True}
+	if not frappe.db.exists("Field Job", job_name):
+		frappe.throw(_("No job {0}.").format(job_name), frappe.DoesNotExistError)
+	job = frappe.get_doc("Field Job", job_name)
+	if not module_on(job.society):
+		frappe.throw(licensing.module_refusal(licensing.COMPLAINTS, job.society), frappe.PermissionError)
+	ctx = {"event_id": event_id, "at": at, "latitude": latitude, "longitude": longitude, "device": device, "by": user}
+	if not mine(job, user):
+		refusal = _("This job is no longer on your list ({0}). What you sent is kept for the office.").format(gone_reason(job, user))
+		log(job, f"Not applied: {action}", note, applied=0, refusal=refusal, **ctx)
+		save(job)
+		if not frappe.flags.in_test:  # a test keeps its own transaction, rolled back at its end
+			frappe.db.commit()  # the refusal is answered with an error, which would otherwise roll back the record of it
+		raise Gone(refusal)
+	target = STEPS[action]
+	if action != "cant_complete" and ORDER[target] < ORDER.get(job.status, 0):
+		return {**payload(job), "duplicate": True}  # an earlier step arriving late: already past it
+	if not job.assigned_to:  # taken from the team's list by whoever accepts it first
+		job.assigned_to = user
+		if job.source_doctype == "Complaint":
+			c = frappe.get_doc("Complaint", job.source_name)
+			c.assigned_to = user
+			c.log("Taken", _("By {0}, from the team's list.").format(frappe.db.get_value("User", user, "full_name") or user))
+			c.flags.via_action = True
+			c.save(ignore_permissions=True)
+	if action == "done":
+		finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, ctx)
+	elif action == "cant_complete":
+		give_back(job, user, reason, note, ctx)
+	else:
+		now = get_datetime(at) if at else now_datetime()
+		for step in ("accept", "on_the_way", "arrived"):
+			field = f"{step}_on" if step != "accept" else "accepted_on"
+			if ORDER[STEPS[step]] <= ORDER[target] and not job.get(field):
+				job.set(field, now)
+		job.status = target
+		log(job, {"accept": "Accepted", "on_the_way": "On the way", "arrived": "Arrived"}[action], note, **ctx)
+		save(job)
+		if job.source_doctype == "Complaint":
+			c = frappe.get_doc("Complaint", job.source_name)
+			if c.status in (complaints.ASSIGNED, complaints.REGISTERED, complaints.REOPENED):
+				frappe.set_user(user)
+				try:
+					complaints.start(c.name, _("From the phone: {0}.").format(job.events[-1].action.lower()))
+				finally:
+					frappe.set_user("Administrator")
+	return payload(frappe.get_doc("Field Job", job.name))
+
+
+def finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, ctx):
+	what = " ".join(x for x in (cstr(fix).strip() + "." if cstr(fix).strip() else "", cstr(note).strip()) if x).strip()
+	if not what:
+		frappe.throw(_("Say what was done: choose a fix or write a short note."))
+	if not job.after_photo:
+		frappe.throw(_("Take the photo after the work first."))
+	if cint(job.needs_meter) and meter_reading in (None, ""):
+		frappe.throw(_("Enter the meter reading."))
+	job.update({"result_note": cstr(note).strip() or None, "fix": cstr(fix).strip()[:140] or None, "meter_no": cstr(meter_no).strip()[:60] or None,
+	            "meter_reading": flt(meter_reading) if meter_reading not in (None, "") else None})
+	if job.meter_no and job.meter_no_expected and job.meter_no.replace(" ", "").lower() != job.meter_no_expected.replace(" ", "").lower():
+		job.meter_mismatch = 1
+	frappe.db.savepoint("field_job_done")  # the job and what it finishes stand or fall together
+	try:
+		if job.source_doctype == "Complaint":
+			c = frappe.get_doc("Complaint", job.source_name)
+			if c.status in complaints.WORKABLE:
+				complaints.mark_resolved(c, what, photo=job.after_photo, by=user)
+		else:
+			from utility_billing.utility_billing import servicereq  # noqa: PLC0415
+
+			sr = frappe.get_doc("Service Request", job.source_name)
+			servicereq.do_step(sr, job.source_step, user, remarks=what, reading=job.meter_reading, photo=job.after_photo,
+			                   latitude=latitude, longitude=longitude, check_role=False)
+		job.status, job.done_on = DONE, get_datetime(ctx["at"]) if ctx.get("at") else now_datetime()
+		for field in ("accepted_on", "on_the_way_on", "arrived_on"):
+			job.set(field, job.get(field) or job.done_on)
+		log(job, "Done", what, **ctx)
+		save(job)
+	except Exception:
+		frappe.db.rollback(save_point="field_job_done")
+		raise
+
+
+def give_back(job, user, reason, note, ctx):
+	if reason not in RETURN_REASONS:
+		frappe.throw(_("Choose why it can't be completed."))
+	text = " ".join(x for x in (reason + ".", cstr(note).strip()) if x)
+	job.status, job.returned_on, job.ended_reason = RETURNED, now_datetime(), reason
+	log(job, "Can't complete", text, **ctx)
+	save(job)
+	if job.source_doctype == "Complaint":
+		c = frappe.get_doc("Complaint", job.source_name)
+		if c.status in complaints.WORKABLE:
+			c.assigned_to, c.field_job = None, None  # back in the team's queue, with no job until the desk sends it out again
+			if c.status == complaints.IN_PROGRESS:
+				c.status = complaints.ASSIGNED
+			c.log("Returned from the field", text, old=complaints.IN_PROGRESS)
+			c.flags.via_action = True
+			c.save(ignore_permissions=True)
+		complaints.alert(c, [complaints.department_heads(c).supervisor], _("Job for complaint {0} returned: {1}").format(c.name, text))
+	else:
+		heads = frappe.db.get_value("Complaint Department", job.department, ["supervisor"], as_dict=True) if job.department else None
+		complaints.alert(job, [heads and heads.supervisor], _("Job {0} for request {1} returned: {2}").format(job.name, job.source_name, text))
+
+
+def attach_photo(job_name, user, kind, content, digest) -> dict:
+	"""A before or after photo (JOB-04). The same photo twice is kept once."""
+	job = frappe.get_doc("Field Job", job_name)
+	if not mine(job, user):
+		raise Gone(_("This job is no longer on your list ({0}).").format(gone_reason(job, user)))
+	kind = kind if kind in PHOTO_KINDS else "After"
+	field = "before_photo" if kind == "Before" else "after_photo"
+	if job.get(f"{field}_sha256") == digest:
+		return {"job": job.name, "kind": kind, "file_url": job.get(field), "duplicate": True}
+	png = content[:8] == b"\x89PNG\r\n\x1a\n"
+	file = frappe.get_doc({"doctype": "File", "file_name": f"{job.name}-{kind.lower()}-{digest[:8]}.{'png' if png else 'jpg'}",
+	                       "attached_to_doctype": "Field Job", "attached_to_name": job.name, "is_private": 1, "content": content})
+	file.insert(ignore_permissions=True)
+	job.set(field, file.file_url)
+	job.set(f"{field}_sha256", digest)
+	log(job, f"{kind} photo", by=user)
+	save(job)
+	return {"job": job.name, "kind": kind, "file_url": file.file_url, "duplicate": False}
+
+
+# ---------------------------------------------------------------- what the phone gets (JOB-01, 02)
+def fixes_of(department) -> list[str]:
+	text = frappe.db.get_value("Complaint Department", department, "common_fixes") if department else None
+	return [x.strip() for x in cstr(text).splitlines() if x.strip()]
+
+
+def payload(job) -> dict:
+	source_status = frappe.db.get_value(job.source_doctype, job.source_name, "status")
+	return {"id": job.name, "kind": job.job_kind, "source": job.source_name, "source_status": source_status, "title": job.title,
+	        "status": job.status, "priority": job.priority, "rank": complaints.RANK.get(job.priority, 4), "due_by": str(job.due_by or "") or None,
+	        "department": frappe.db.get_value("Complaint Department", job.department, "department_name") if job.department else None,
+	        "house_no": job.house_no, "block": job.block, "location_note": job.location_note, "latitude": job.latitude, "longitude": job.longitude,
+	        "resident_name": job.resident_name, "resident_mobile": job.resident_mobile, "has_resident_photo": bool(job.resident_photo),
+	        "instructions": job.instructions, "safety_advice": job.safety_advice, "needs_meter": bool(cint(job.needs_meter)),
+	        "meter_no": job.meter_no_expected, "fixes": fixes_of(job.department), "return_reasons": list(RETURN_REASONS),
+	        "has_before_photo": bool(job.before_photo), "has_after_photo": bool(job.after_photo),
+	        "accepted_on": str(job.accepted_on or "") or None, "arrived_on": str(job.arrived_on or "") or None}
+
+
+def list_for(user, held=None) -> dict:
+	"""The person's jobs, most urgent first, and for each job the phone still holds that left the list, why (JOB-01, 10)."""
+	teams = complaints.my_teams(user)
+	rows = frappe.get_all("Field Job", filters={"status": ["in", ACTIVE]}, or_filters={"assigned_to": user, "team": ["in", teams or ["-"]]},
+	                      fields=["name", "assigned_to", "team", "society"], order_by="modified desc", limit=500)
+	jobs = []
+	for r in rows:
+		if r.assigned_to and r.assigned_to != user:
+			continue
+		if not module_on(r.society):
+			continue
+		jobs.append(payload(frappe.get_doc("Field Job", r.name)))
+	jobs.sort(key=lambda j: (j["rank"], j["due_by"] or "9999"))
+	listed = {j["id"] for j in jobs}
+	gone = []
+	for name in [cstr(x) for x in (held or []) if cstr(x) and cstr(x) not in listed][:500]:
+		job = frappe.get_doc("Field Job", name) if frappe.db.exists("Field Job", name) else None
+		gone.append({"id": name, "reason": gone_reason(job, user) if job else _("No longer exists")})
+	return {"server_time": str(now_datetime()), "jobs": jobs, "gone": gone}
+
+
+# ---------------------------------------------------------------- who sees what (hooks)
+def query(user=None) -> str:
+	user = user or frappe.session.user
+	if user == "Administrator" or complaints.sees_all(user):
+		return ""
+	parts = ["`tabField Job`.assigned_to = {0}".format(frappe.db.escape(user))]
+	deps, teams = complaints.my_departments(user), complaints.my_teams(user)
+	if deps:
+		parts.append("`tabField Job`.department in ({0})".format(", ".join(frappe.db.escape(d) for d in deps)))
+	if teams:
+		parts.append("`tabField Job`.team in ({0})".format(", ".join(frappe.db.escape(t) for t in teams)))
+	return "(" + " or ".join(parts) + ")"
+
+
+def permitted(doc, ptype=None, user=None) -> bool:
+	user = user or frappe.session.user
+	if user == "Administrator" or complaints.sees_all(user) or doc.is_new():
+		return True
+	return bool(doc.assigned_to == user or (doc.department and doc.department in complaints.my_departments(user))
+	            or (doc.team and doc.team in complaints.my_teams(user)))
+
+
+# ---------------------------------------------------------------- hooks from the sources
+def request_changed(doc, method=None):
+	for_request(doc)

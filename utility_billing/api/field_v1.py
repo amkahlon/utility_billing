@@ -12,6 +12,12 @@ A reading goes to the reader's Meter Reading of the open cycle through the same 
 and the whole session (every register as displayed, OCR confidence, corrections, location, photographs) is kept beside it as a
 Phone Reading Session, which nobody can edit. Values arrive as displayed: the multiplier is applied here, once, by the reading rules.
 
+Field jobs (increment 89): field staff (role Field Staff, module Complaints and Field Jobs) sign in the same way; `login` and every
+answer say which tabs the user has (`tabs`: readings, jobs). `jobs` lists the person's jobs, `job_step` takes one step (Accept, On
+the way, Arrived, Done, Can't complete) under the phone's own event ID, `job_photo` takes the before or after photo and
+`job_attachment` gives the resident's photo. A job that was reassigned or cancelled answers 409 with exc_type "Gone"; the office's
+change stands.
+
 Changes stay backward compatible within v1; a breaking change gets field_v2 beside it."""
 
 import base64
@@ -31,8 +37,10 @@ from frappe.utils.password import check_password
 from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
 
-VERSION = "1.3.0"
+VERSION = "1.4.0"
 ROLE = "Meter Reader"
+FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
+JOBS_REFRESH_MINUTES = 5  # how often the app asks for its jobs while it has a signal (no push notifications yet)
 FEEDS = {"Present Reading": "present_reading", "Export Reading": "present_export_reading", "Maximum Demand (kW)": "mdi_kw"}
 CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT TOU": "LT_TOU", "Bidirectional": "BIDIRECTIONAL",
               "Multifunction": "MULTIFUNCTION"}
@@ -98,7 +106,7 @@ def policy() -> dict:
 	        "refresh_hours": min(max(s.refresh_hours, 0), 168),      # 0: only when the reader asks
 	        "photo_keep_days": min(max(s.photo_keep_days, 0), 3650),  # 0: keep them
 	        "photo_max_side": within("photo_max_side", 800, 4000, 1600), "photo_quality": within("photo_quality", 50, 95, 88),
-	        "photos_wifi_only": bool(s.photos_wifi_only)}
+	        "photos_wifi_only": bool(s.photos_wifi_only), "jobs_refresh_minutes": JOBS_REFRESH_MINUTES}
 
 
 def _share(c):
@@ -181,10 +189,34 @@ def _device(token):
 		frappe.throw(_("Sign in again."), frappe.AuthenticationError)
 	if d.expires_on and get_datetime(d.expires_on) < now_datetime():
 		frappe.throw(_("Your sign-in has expired. Sign in again."), frappe.AuthenticationError)
-	if not cint(frappe.db.get_value("User", d.user, "enabled")) or ROLE not in frappe.get_roles(d.user):
+	if not cint(frappe.db.get_value("User", d.user, "enabled")):
 		_refuse(_("This user is no longer a meter reader."))
-	_require_module()
+	d.tabs = _require_access(d.user, _("This user is no longer a meter reader or field staff."))
 	return d
+
+
+def tabs_of(user) -> dict:
+	"""What the phone offers this user (increment 89): readings for a meter reader where the licence has the Meter Reading App, jobs
+	for field staff where it has Complaints and Field Jobs."""
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	roles = set(frappe.get_roles(user))
+	return {"readings": ROLE in roles and licensing.module_on(licensing.METER_APP),
+	        "jobs": FIELD_ROLE in roles and licensing.module_on(licensing.COMPLAINTS)}
+
+
+def _require_access(user, not_staff) -> dict:
+	"""The user's tabs, or the whole phone refused with the reason: not a reader or field staff at all, or the licence lacks the
+	module their role needs (increment 87)."""
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	roles = set(frappe.get_roles(user))
+	if not roles & {ROLE, FIELD_ROLE}:
+		_refuse(not_staff)
+	tabs = tabs_of(user)
+	if not any(tabs.values()):
+		_refuse(licensing.module_refusal(licensing.METER_APP if ROLE in roles else licensing.COMPLAINTS))
+	return tabs
 
 
 def _require_module():
@@ -194,6 +226,12 @@ def _require_module():
 	refused = licensing.module_refusal(licensing.METER_APP)
 	if refused:
 		_refuse(refused)
+
+
+def _need(device, tab):
+	"""A method of one tab, called by a user without it (the app hides the tab, so this is a stale or foreign call)."""
+	if not (device.get("tabs") or {}).get(tab):
+		frappe.throw(_("This user doesn't read meters.") if tab == "readings" else _("This user doesn't work field jobs."), frappe.PermissionError)
 
 
 def _rate_ok(device) -> bool:
@@ -246,9 +284,9 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 		tracker.add_failure_attempt()
 		frappe.throw(_("Wrong user ID or password."), frappe.AuthenticationError)
 	tracker.add_success_attempt()
-	if not cint(frappe.db.get_value("User", user, "enabled")) or ROLE not in frappe.get_roles(user):
+	if not cint(frappe.db.get_value("User", user, "enabled")):
 		_refuse(_("This user isn't a meter reader."))
-	_require_module()
+	tabs = _require_access(user, _("This user isn't a meter reader or field staff."))
 	existing = frappe.db.get_value("Reader Phone", {"user": user, "device_id": device_id}, ["name", "status"], as_dict=True)
 	if existing and existing.status == "Revoked":
 		_refuse(_("This phone has been blocked. Ask your supervisor."))
@@ -261,7 +299,7 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 	else:
 		frappe.get_doc({"doctype": "Reader Phone", "user": user, "device_id": device_id, **values}).insert(ignore_permissions=True)
 	return {"token": token, "user": user, "full_name": frappe.db.get_value("User", user, "full_name"), "expires_on": str(values["expires_on"]),
-	        "server_time": str(now_datetime()), "api_version": VERSION, "policy": policy()}
+	        "server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "tabs": tabs}
 
 
 @endpoint
@@ -518,6 +556,7 @@ def _submit_transformer(device, p, txn, request_hash):
 def sync_down(device):
 	"""Everything the reader's phone needs to work a route offline: the readings assigned to this reader in open cycles, the
 	published meter profiles, the not-read reasons and the policy."""
+	_need(device, "readings")
 	rows = frappe.db.sql(
 		"""select r.name, r.reading_cycle, r.connection, r.consumer_name, r.property, r.society, r.billing_month, r.meter, r.status,
 		          r.previous_reading, r.previous_reading_date, r.previous_export_reading, r.present_reading, r.reading_date,
@@ -577,7 +616,7 @@ def sync_down(device):
 		assignments += _transformer_assignments(device.user, by_name.get(UNIVERSAL), conf)
 	frappe.db.set_value("Reader Phone", device.name, {"last_list_at": now_datetime(), "last_list_count": len(assignments)}, update_modified=False)
 	return {
-		"server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "assignments": assignments,
+		"server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "tabs": device.tabs, "assignments": assignments,
 		"profiles": [profile_view(p) for p in profiles],
 		"exception_codes": frappe.get_all("Reading Exception Code", filters={"enabled": 1}, fields=["code", "description"], order_by="code"),
 	}
@@ -623,6 +662,7 @@ def submit_reading(device, reading=None):
 	values: [{register_id, raw_value, value, source (OCR|Manual), confidence, ocr_value, ocr_text, previous_value, consumption,
 	unavailable_reason, findings}], exception_code, remarks, serial_check, serial_seen, latitude, longitude, gps_accuracy_m,
 	confirmations, audit, app_version}. The same txn_id sent again gets the first answer and changes nothing."""
+	_need(device, "readings")
 	p = frappe._dict(frappe.parse_json(reading) if isinstance(reading, str) else (reading or {}))
 	txn = cstr(p.txn_id).strip()
 	if not TXN.fullmatch(txn):
@@ -738,6 +778,7 @@ def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=N
 	"""One photograph of a reading session already submitted: multipart field `file` (JPEG or PNG). A photo already held
 	(same SHA-256) is acknowledged, not stored twice. The display photo of the total (import) register becomes the reading's photo,
 	that of a net meter's total export its export photo; both are printed on the bill. A retaken photo replaces the earlier one."""
+	_need(device, "readings")
 	if not txn_id or not frappe.db.exists("Phone Reading Session", txn_id):
 		frappe.throw(_("Send the reading before its photographs."), frappe.DoesNotExistError)
 	fr = frappe.get_doc("Phone Reading Session", txn_id)
@@ -780,3 +821,69 @@ def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=N
 			"Meter Reading", fr.meter_reading, "reading_cycle"), "status") != "Closed":
 		frappe.db.set_value("Meter Reading", fr.meter_reading, target, file.file_url, update_modified=False)
 	return {"txn_id": fr.name, "sha256": digest, "file_url": file.file_url, "duplicate": False}
+
+
+# ---------------------------------------------------------------- field jobs (increment 89)
+def _photo_bytes(content_b64, sha256=None):
+	"""One photograph from the phone, checked the same way as a reading's: JPEG or PNG, at most PHOTO_MAX, arrived whole."""
+	upload = frappe.request.files.get("file") if getattr(frappe.local, "request", None) is not None and frappe.request.files else None
+	content = upload.stream.read() if upload else (base64.b64decode(content_b64) if content_b64 else b"")
+	if not content or len(content) > PHOTO_MAX:
+		frappe.throw(_("Send one photograph of at most {0} MB.").format(PHOTO_MAX // (1024 * 1024)))
+	if content[:3] != b"\xff\xd8\xff" and content[:8] != b"\x89PNG\r\n\x1a\n":
+		frappe.throw(_("The photograph must be a JPEG or PNG image."))
+	digest = hashlib.sha256(content).hexdigest()
+	if sha256 and cstr(sha256).lower() != digest:
+		frappe.throw(_("The photograph arrived damaged; it will be sent again."))
+	return content, digest
+
+
+@endpoint
+def jobs(device, held=None):
+	"""The person's open jobs, most urgent first, and for each job id in `held` (the ones the phone still shows) that left the list,
+	why: done, cancelled, returned or given to someone else."""
+	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
+
+	_need(device, "jobs")
+	held = frappe.parse_json(held) if isinstance(held, str) else (held or [])
+	return {**fieldjobs.list_for(device.user, held), "api_version": VERSION, "policy": policy(), "tabs": device.tabs}
+
+
+@endpoint
+def job_step(device, job=None, action=None, event_id=None, at=None, latitude=None, longitude=None, note=None, fix=None, reason=None,
+             meter_no=None, meter_reading=None):
+	"""One step of a job: action accept, on_the_way, arrived, done or cant_complete, under the phone's own event_id (the same id
+	again gets the same answer). Done needs the after photo sent first, a fix or a note, and the meter reading where the job asks for
+	it; cant_complete needs one of the job's return_reasons. Answers the job as `jobs` lists it."""
+	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
+
+	_need(device, "jobs")
+	return fieldjobs.apply_step(cstr(job), device.user, cstr(action), event_id, at=at, latitude=latitude, longitude=longitude, note=note,
+	                            fix=fix, reason=reason, meter_no=meter_no, meter_reading=meter_reading, device=device.name)
+
+
+@endpoint
+def job_photo(device, job=None, kind="After", sha256=None, content_b64=None):
+	"""The before or after photo of a job (multipart field `file`, or content_b64). The same photo again is acknowledged once."""
+	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
+
+	_need(device, "jobs")
+	if not job or not frappe.db.exists("Field Job", job):
+		frappe.throw(_("No job {0}.").format(job), frappe.DoesNotExistError)
+	content, digest = _photo_bytes(content_b64, sha256)
+	return fieldjobs.attach_photo(job, device.user, cstr(kind), content, digest)
+
+
+@endpoint
+def job_attachment(device, job=None):
+	"""The resident's photo of a job's complaint, as base64, for a job on the person's list."""
+	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
+
+	_need(device, "jobs")
+	doc = frappe.get_doc("Field Job", job) if job and frappe.db.exists("Field Job", job) else None
+	if not doc or not fieldjobs.mine(doc, device.user):
+		frappe.throw(_("This job is no longer on your list."), fieldjobs.Gone)
+	if not doc.resident_photo:
+		return {"job": doc.name, "content_b64": None}
+	f = frappe.get_doc("File", {"file_url": doc.resident_photo})
+	return {"job": doc.name, "file_name": f.file_name, "content_b64": base64.b64encode(f.get_content()).decode()}
