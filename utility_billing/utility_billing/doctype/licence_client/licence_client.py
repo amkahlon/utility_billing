@@ -16,6 +16,9 @@ class LicenceClient(Document):
 		for r in self.get("ai_modules") or []:  # a row without its own fee takes the price list's
 			r.billing = r.billing or licensing.MONTHLY
 			r.key_source = r.key_source or licensing.OWN_KEY
+			if r.module != licensing.ADD_ON:  # the other modules: the fee is typed on the row (none: free), and there is no AI key
+				r.key_source, r.cost_cap_usd = licensing.OWN_KEY, 0
+				continue
 			if not flt(r.fee):
 				r.fee = licensing.default_fee(r.billing)
 			if r.key_source == licensing.SOFTVERX_KEY and r.plan != licensing.SUSPENDED:

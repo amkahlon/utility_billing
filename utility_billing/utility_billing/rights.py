@@ -37,6 +37,17 @@ ACTIONS = {
 	                      "Accounts Officer", "Management", "Billing Auditor"]),
 	"servicereq.setup": ("Consumers", "Set up service request types", "Create the society's standard request types and their steps.",
 	                     ["Society Admin", "Billing Manager"]),
+	# complaints (increment 87)
+	"complaints.desk": ("Complaints", "Run the complaint desk", "Register a complaint for a resident, assign it, close, reopen, reject it "
+	                    "or mark it a duplicate.", ["Complaint Officer", "Complaint Supervisor", "General Manager", "Billing Manager", "Society Admin"]),
+	"complaints.work": ("Complaints", "Work on complaints", "Start work on a complaint and record the fix.",
+	                    ["Field Staff", "Complaint Supervisor", "Complaint Officer"]),
+	"complaints.supervise": ("Complaints", "Supervise complaints", "Move a complaint to another department.",
+	                         ["Complaint Supervisor", "General Manager", "Society Admin"]),
+	"complaints.all": ("Complaints", "See every department's complaints", "Others see only the complaints of their own departments and teams.",
+	                   ["Complaint Officer", "General Manager", "Billing Manager", "Society Admin", "Management", "Billing Auditor"]),
+	"complaints.setup": ("Complaints", "Set up complaints", "Departments, complaint types, teams and the starting list.",
+	                     ["Society Admin", "General Manager"]),
 	# readings
 	"readings.view": ("Meter readings", "See the reading dashboard and review queue", "Reading progress, flagged readings and check meters.",
 	                  [*READINGS]),

@@ -1,0 +1,181 @@
+{
+ "actions": [],
+ "creation": "2026-12-03 12:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "department",
+  "society",
+  "type_name",
+  "type_name_ur",
+  "cb1",
+  "priority",
+  "time_limit_hours",
+  "enabled",
+  "common_area",
+  "billing_matter"
+ ],
+ "fields": [
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Complaint Department",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "set_only_once": 1
+  },
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "label": "Society",
+   "options": "Society",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "type_name",
+   "fieldtype": "Data",
+   "label": "Complaint",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "As the resident would say it: \"No supply at the house\"."
+  },
+  {
+   "fieldname": "type_name_ur",
+   "fieldtype": "Data",
+   "label": "Name in Urdu"
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "label": "Priority",
+   "options": "Emergency\nHigh\nMedium\nLow\nNormal",
+   "default": "Normal",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "time_limit_hours",
+   "fieldtype": "Int",
+   "label": "Time Limit (hours)",
+   "in_list_view": 1,
+   "description": "From registration to the fix. Empty: no limit."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "In Use",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "common_area",
+   "fieldtype": "Check",
+   "label": "About a Street, Park or Building",
+   "default": "0",
+   "description": "Can be registered without a house, with a few words or a map pin saying where."
+  },
+  {
+   "fieldname": "billing_matter",
+   "fieldtype": "Check",
+   "label": "A Billing Matter",
+   "default": "0",
+   "description": "About a bill or a payment: the complaint offers to open a Bill Dispute."
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-03 12:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Complaint Type",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Society Admin",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "General Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "create": 1
+  },
+  {
+   "role": "Complaint Supervisor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Complaint Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Field Staff",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Management",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Auditor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "format:{department}-{type_name}",
+ "title_field": "type_name",
+ "show_title_field_in_link": 1,
+ "search_fields": "type_name,priority",
+ "track_changes": 1
+}

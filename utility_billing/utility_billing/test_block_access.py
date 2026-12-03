@@ -15,8 +15,9 @@ from utility_billing.utility_billing.testing import BILLING_MANAGER, BILLING_OFF
 class UnitTestBlockDoctypes(UnitTestCase):
 	def test_the_hooks_cover_every_record_of_an_account(self):
 		self.assertEqual(sorted(hooks._BLOCK_DOCTYPES), sorted(access.BLOCK_FIELDS))
-		self.assertEqual(set(hooks.permission_query_conditions), set(access.BLOCK_FIELDS))
-		self.assertEqual(set(hooks.has_permission), set(access.BLOCK_FIELDS))
+		others = {"Complaint"}  # complaints are limited by department and team, not by block (increment 87)
+		self.assertEqual(set(hooks.permission_query_conditions) - others, set(access.BLOCK_FIELDS))
+		self.assertEqual(set(hooks.has_permission) - others, set(access.BLOCK_FIELDS))
 		for doctype, field in access.BLOCK_FIELDS.items():
 			meta = frappe.get_meta(doctype)
 			self.assertTrue(meta.has_field(field or "block"), f"{doctype}.{field}")

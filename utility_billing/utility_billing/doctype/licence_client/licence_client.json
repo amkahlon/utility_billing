@@ -153,13 +153,13 @@
   {
    "fieldname": "ai_section",
    "fieldtype": "Section Break",
-   "label": "AI Add-on",
-   "description": "The AI Add-on for this client's societies: one row per society (or one for all), on trial or subscribed, billed monthly or annually. The client's site reads it every day."
+   "label": "Modules",
+   "description": "The modules for this client's societies: one row per module and society (or one for all its societies), on trial or subscribed, billed monthly or annually. The AI Add-on takes the price list's fee when its fee is empty; the other modules are charged the fee typed on the row (none: free). Billing is always on."
   },
   {
    "fieldname": "ai_modules",
    "fieldtype": "Table",
-   "label": "AI Add-on",
+   "label": "Modules",
    "options": "Licence AI Module"
   },
   {
@@ -171,7 +171,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 18:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Licence Client",

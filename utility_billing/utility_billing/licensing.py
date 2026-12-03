@@ -250,6 +250,12 @@ def daily(as_of=None):
 # AI Settings.
 ADD_ON = "AI Add-on"
 OLD_MODULES = ("Insights", "Ask", "Explanations")  # the first version listed the features apart; read as the bundle
+# The product is one package whose parts SoftVerx switches on per society, on the same rows as the AI Add-on (user, 2026-12-02:
+# "Softverx admin may have the options to set-up modules for a society just like the option of AI modules"; increment 87). Billing
+# is the product itself and is always on. A module without a usable row is off: its menu entries go, and its screens and services
+# refuse; its records stay and are there again when it comes back.
+METER_APP, COMPLAINTS, RESIDENT_APP = "Meter Reading App", "Complaints and Field Jobs", "Resident App"
+MODULES = (ADD_ON, METER_APP, COMPLAINTS, RESIDENT_APP)
 TRIAL, SUBSCRIBED, SUSPENDED = "Trial", "Subscribed", "Suspended"
 MONTHLY, ANNUAL = "Monthly", "Annual"
 NOT_SUBSCRIBED, NOT_STARTED, EXPIRED, ACTIVE = "Not subscribed", "Not started", "Expired", "Active"
@@ -275,7 +281,7 @@ def ai_entitlement(society=None, on=None) -> dict:
 	site's rows for every society (a row usable now wins over one that ended)."""
 	best = {"state": NOT_SUBSCRIBED, "to_date": None, "billing": None, "key_source": OWN_KEY, "cost_cap_usd": 0}
 	for r in settings().get("ai_modules") or []:
-		if r.society and r.society != society:
+		if (r.module or ADD_ON) != ADD_ON or (r.society and r.society != society):
 			continue
 		state = ai_state(r.plan, r.from_date, r.to_date, on)
 		if RANK[state] > RANK[best["state"]]:
@@ -300,6 +306,56 @@ def ai_refusal(society=None, on=None) -> str | None:
 	return _("The AI Add-on isn't part of this society's licence.")
 
 
+# ---- the other modules (increment 87)
+def module_entitlement(module, society=None, on=None) -> dict:
+	"""{"state", "to_date"} of a module for a society: the best of its own rows and the site's rows for every society. With no society
+	named (the menu, a phone signing in), the best of any row of the module on the site."""
+	best = {"state": NOT_SUBSCRIBED, "to_date": None}
+	for r in settings().get("ai_modules") or []:
+		if (r.module or ADD_ON) != module or (society and r.society and r.society != society):
+			continue
+		state = ai_state(r.plan, r.from_date, r.to_date, on)
+		if RANK[state] > RANK[best["state"]]:
+			best = {"state": state, "to_date": r.to_date}
+	return best
+
+
+def module_refusal(module, society=None, on=None) -> str | None:
+	"""Why a module can't be used today (for a society, or anywhere on the site), or None when it can."""
+	e = module_entitlement(module, society, on)
+	if e["state"] in (ACTIVE, TRIAL):
+		return None
+	name = _(module)
+	if e["state"] == EXPIRED:
+		return _("{0} ended on {1}. Ask SoftVerx to renew it.").format(name, frappe.utils.formatdate(e["to_date"]))
+	if e["state"] == SUSPENDED:
+		return _("{0} is suspended. Ask SoftVerx.").format(name)
+	if e["state"] == NOT_STARTED:
+		return _("{0} hasn't started yet.").format(name)
+	return _("{0} isn't part of this society's licence. Ask SoftVerx to switch it on.").format(name) if society else _(
+		"{0} isn't part of this site's licence. Ask SoftVerx to switch it on.").format(name)
+
+
+def module_on(module, society=None) -> bool:
+	return module_refusal(module, society) is None
+
+
+def require_module(module, society=None):
+	refused = module_refusal(module, society)
+	if refused:
+		raise frappe.PermissionError(refused)
+
+
+@frappe.whitelist()
+def my_modules(society: str | None = None) -> list[dict]:
+	"""What a society has: each module with its state and end date, for the Society screen. Society staff see it and can't change it."""
+	out = [{"module": _("Billing"), "state": ACTIVE, "to_date": None, "note": _("Always on")}]
+	for m in MODULES:
+		e = ai_entitlement(society) if m == ADD_ON else module_entitlement(m, society)
+		out.append({"module": _(m), "state": e["state"], "to_date": str(e["to_date"]) if e["to_date"] else None, "note": None})
+	return out
+
+
 def ai_usage(month) -> tuple[int, float]:
 	"""(calls, cost in USD) the site's AI Log recorded in a month."""
 	start = month_start(month)
@@ -312,7 +368,8 @@ def ai_usage(month) -> tuple[int, float]:
 def ai_modules_of(client) -> list[dict]:
 	"""A client's add-on rows as its site receives them: without the fees, and all suspended while the client isn't active."""
 	c = frappe.get_doc("Licence Client", client)
-	return [{"module": ADD_ON, "society": r.society or None, "plan": r.plan if c.status == "Active" else SUSPENDED, "billing": r.billing,
+	return [{"module": r.module if r.module in MODULES else ADD_ON, "society": r.society or None,
+	         "plan": r.plan if c.status == "Active" else SUSPENDED, "billing": r.billing,
 	         "from_date": str(r.from_date), "to_date": str(r.to_date) if r.to_date else None, "key_source": r.key_source or OWN_KEY,
 	         "cost_cap_usd": flt(r.cost_cap_usd), "note": r.note} for r in c.get("ai_modules") or []]
 
@@ -320,7 +377,7 @@ def ai_modules_of(client) -> list[dict]:
 def ai_key_of(client) -> str | None:
 	"""The SoftVerx key a client's site gets: only while the client is active and one of its rows is on the SoftVerx key."""
 	c = frappe.get_doc("Licence Client", client)
-	if c.status != "Active" or not any((r.key_source or OWN_KEY) == SOFTVERX_KEY for r in c.get("ai_modules") or []):
+	if c.status != "Active" or not any((r.key_source or OWN_KEY) == SOFTVERX_KEY and (r.module or ADD_ON) == ADD_ON for r in c.get("ai_modules") or []):
 		return None
 	return c.get_password("ai_api_key", raise_exception=False) if c.ai_api_key else None
 
@@ -334,10 +391,11 @@ UNCHANGED = object()
 
 def store_ai_modules(rows, source=None, key=UNCHANGED):
 	"""Keep what the control site sent as this site's AI Add-on rows, and the SoftVerx key with them (None takes it away)."""
-	clean = [{"module": ADD_ON, "society": (x.get("society") or "")[:140] or None, "plan": x.get("plan"), "billing": x.get("billing") or MONTHLY,
+	clean = [{"module": x["module"] if x.get("module") in MODULES else ADD_ON, "society": (x.get("society") or "")[:140] or None,
+	          "plan": x.get("plan"), "billing": x.get("billing") or MONTHLY,
 	          "from_date": x.get("from_date"), "to_date": x.get("to_date") or None, "key_source": x.get("key_source") or OWN_KEY,
 	          "cost_cap_usd": flt(x.get("cost_cap_usd")), "note": (x.get("note") or "")[:140] or None}
-	         for x in rows or [] if x.get("module") in (ADD_ON, *OLD_MODULES) and x.get("plan") in (TRIAL, SUBSCRIBED, SUSPENDED) and x.get("from_date")]
+	         for x in rows or [] if x.get("module") in (*MODULES, *OLD_MODULES) and x.get("plan") in (TRIAL, SUBSCRIBED, SUSPENDED) and x.get("from_date")]
 	s = frappe.get_doc("Licence Settings")
 	s.set("ai_modules", clean)
 	s.ai_source = source or _("From the control site, {0}").format(frappe.utils.format_datetime(now_datetime()))
@@ -350,6 +408,7 @@ def store_ai_modules(rows, source=None, key=UNCHANGED):
 
 		remove_encrypted_password("Licence Settings", "Licence Settings", "ai_api_key")
 	frappe.clear_document_cache("Licence Settings", "Licence Settings")
+	frappe.cache.delete_value("bootinfo")  # a module switched on or off changes every user's menu
 
 
 def softverx_key() -> str | None:

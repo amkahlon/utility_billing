@@ -25,6 +25,7 @@ EVENTS = {
 	"connection.reconnected": ("Connection reconnected", False),
 	"reading.taken": ("Reading taken", False),
 	"request.updated": ("Request updated", False),
+	"complaint.updated": ("Complaint updated", False),
 	"outage.notice": ("Outage or maintenance notice", True),
 	"recovery.notice": ("Recovery notice", True),
 }
@@ -37,6 +38,7 @@ DEFAULT_RULES = {
 	"payment.reversed": (SMS, EMAIL, None), "reminder.due": (SMS, EMAIL, None), "bill.overdue": (SMS, EMAIL, None),
 	"disconnection.notice": (SMS, EMAIL, None), "connection.disconnected": (SMS, EMAIL, None),
 	"connection.reconnected": (SMS, EMAIL, None), "reading.taken": (SMS, None, None), "request.updated": (SMS, EMAIL, None),
+	"complaint.updated": (SMS, None, None),
 	"outage.notice": (SMS, EMAIL, None), "recovery.notice": (SMS, EMAIL, None),
 }
 RETRY_MINUTES = (5, 15, 60)  # wait before the 2nd, 3rd and later attempts

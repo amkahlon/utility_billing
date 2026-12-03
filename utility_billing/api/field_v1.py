@@ -169,7 +169,15 @@ def _device(token):
 		raise frappe.AuthenticationError(_("Your sign-in has expired. Sign in again."))
 	if not cint(frappe.db.get_value("User", d.user, "enabled")) or ROLE not in frappe.get_roles(d.user):
 		raise frappe.AuthenticationError(_("This user is no longer a meter reader."))
+	_require_module()
 	return d
+
+
+def _require_module():
+	"""The readers' app is a module of the licence (increment 87): without it the app is refused, with the reason."""
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	licensing.require_module(licensing.METER_APP)
 
 
 def _rate_ok(device) -> bool:
@@ -224,6 +232,7 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 	tracker.add_success_attempt()
 	if not cint(frappe.db.get_value("User", user, "enabled")) or ROLE not in frappe.get_roles(user):
 		raise frappe.PermissionError(_("This user isn't a meter reader."))
+	_require_module()
 	existing = frappe.db.get_value("Reader Phone", {"user": user, "device_id": device_id}, ["name", "status"], as_dict=True)
 	if existing and existing.status == "Revoked":
 		raise frappe.PermissionError(_("This phone has been blocked. Ask your supervisor."))

@@ -16,7 +16,7 @@
    "fieldname": "event",
    "fieldtype": "Select",
    "label": "Event",
-   "options": "bill.issued\nbill.revised\npayment.received\npayment.reversed\nreminder.due\nbill.overdue\ndisconnection.notice\nconnection.disconnected\nconnection.reconnected\nreading.taken\nrequest.updated\noutage.notice\nrecovery.notice",
+   "options": "bill.issued\nbill.revised\npayment.received\npayment.reversed\nreminder.due\nbill.overdue\ndisconnection.notice\nconnection.disconnected\nconnection.reconnected\nreading.taken\nrequest.updated\ncomplaint.updated\noutage.notice\nrecovery.notice",
    "reqd": 1,
    "in_list_view": 1,
    "columns": 3
@@ -63,7 +63,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-14 14:00:00.000000",
+ "modified": "2026-12-03 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Notification Rule",

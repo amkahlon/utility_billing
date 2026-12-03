@@ -43,6 +43,7 @@ DEFAULT_TEXT = {
 	"connection.reconnected": "Dear {consumer}, supply to account {reference} has been restored.",
 	"reading.taken": "Dear {consumer}, the meter reading for account {reference} was taken on {date}.",
 	"request.updated": "Dear {consumer}, your request for account {reference} was updated: {message}",
+	"complaint.updated": "Dear {consumer}, {message}",
 	"outage.notice": "{society}: {message}", "recovery.notice": "{message}",
 }
 
