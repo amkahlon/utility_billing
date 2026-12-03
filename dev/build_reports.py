@@ -133,6 +133,9 @@ GROUPS = [
 	# complaint management (increment 87): shown only where the licence has Complaints and Field Jobs
 	("Complaints", [("Page", "ub-service-dashboard", "Customer Services Dashboard"), ("DocType", "Complaint", "Complaints"), ("DocType", "Field Job", "Field Jobs"), ("DocType", "Outage", "Outages"), ("DocType", "Complaint Department", "Departments"),
 	                ("DocType", "Complaint Type", "Complaint Types"), ("DocType", "Complaint Team", "Teams")]),
+	# the resident app (increment 91): residents, their houses (the desk's approvals) and phones
+	("Resident App", [("DocType", "Resident House", "House Links"), ("DocType", "Resident", "Residents"), ("DocType", "Resident Phone", "Residents' Phones"),
+	                  ("DocType", "Resident Notice", "Notices to Residents")]),
 	("Corrections", [("DocType", "Bill Revision"), ("DocType", "Due Date Extension"), ("DocType", "Bill Dispute"), ("DocType", "Court Hold"), ("DocType", "Bulk Adjustment"),
 	               ("DocType", "Installment Plan"), ("DocType", "Write Off")]),
 	("Recovery", [("Page", "ub-recovery", "Defaulters and Recovery"), ("DocType", "Recovery Case"), ("DocType", "Recovery Run"),

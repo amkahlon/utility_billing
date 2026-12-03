@@ -12,7 +12,7 @@ from frappe.utils import cint, cstr, get_datetime, getdate, now_datetime
 from utility_billing.utility_billing import complaints, rights
 
 # set by the steps in complaints.py, never typed on the form
-PROTECTED = ("society", "status", "team", "assigned_to", "priority", "time_limit_hours", "due_by", "registered_on", "registered_by",
+PROTECTED = ("resident", "app_complaint_id", "society", "status", "team", "assigned_to", "priority", "time_limit_hours", "due_by", "registered_on", "registered_by",
              "assigned_on", "started_on", "resolved_on", "resolved_by", "closed_on", "closed_reason", "close_after", "resolution_note",
              "resolution_photo", "rating", "rating_note", "reopen_count", "reopened_on", "reject_reason", "duplicate_of", "department",
              "complaint_type", "property", "connection", "escalation_level", "escalated_on", "hold_reason", "hold_review_on", "held_on",

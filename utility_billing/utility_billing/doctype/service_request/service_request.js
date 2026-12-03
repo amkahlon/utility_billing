@@ -17,6 +17,10 @@ frappe.ui.form.on("Service Request", {
 		if (!step || !["Open", "In Progress"].includes(status)) return;
 		frm.add_custom_button(__("Done: {0}", [step.step_name]), () => do_step(frm, step, 0)).addClass("btn-primary");
 		if (step.step_kind === "Approval") frm.add_custom_button(__("Reject"), () => do_step(frm, step, 1));
+		// SRV-04 (increment 91): ask the resident for more; they answer in the app
+		frm.add_custom_button(__("Ask the Resident for More"), () => frappe.prompt([{ fieldname: "question", fieldtype: "Small Text", label: __("What is needed (the resident sees it)"), reqd: 1 }],
+			(v) => frappe.call({ method: "utility_billing.utility_billing.servicereq.ask_info", args: { request: frm.doc.name, question: v.question } }).then(() => frm.reload_doc()),
+			__("Ask for more information"), __("Ask")), __("More"));
 		frm.add_custom_button(__("Cancel Request"), () =>
 			frappe.prompt([{ fieldname: "reason", fieldtype: "Small Text", label: __("Why?"), reqd: 1 }], (v) =>
 				frappe.call({ method: "utility_billing.utility_billing.servicereq.cancel", args: { request: frm.doc.name, reason: v.reason }, freeze: true })

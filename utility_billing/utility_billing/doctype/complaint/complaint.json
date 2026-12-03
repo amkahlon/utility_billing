@@ -14,6 +14,8 @@
   "reporter_name",
   "reporter_mobile",
   "source",
+  "resident",
+  "app_complaint_id",
   "what_section",
   "department",
   "complaint_type",
@@ -138,6 +140,21 @@
    "label": "Received By",
    "options": "Office\nPhone\nWalk-in\nApp",
    "default": "Phone"
+  },
+  {
+   "fieldname": "resident",
+   "fieldtype": "Link",
+   "label": "Resident (App)",
+   "options": "Resident",
+   "depends_on": "eval:doc.resident",
+   "read_only": 1
+  },
+  {
+   "fieldname": "app_complaint_id",
+   "fieldtype": "Data",
+   "label": "App Complaint ID",
+   "hidden": 1,
+   "read_only": 1
   },
   {
    "fieldname": "what_section",

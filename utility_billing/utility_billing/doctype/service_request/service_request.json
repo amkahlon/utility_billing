@@ -21,6 +21,11 @@
   "due_by",
   "current_step",
   "description",
+  "resident",
+  "app_request_id",
+  "info_requested",
+  "info_question",
+  "info_answer",
   "connection_section",
   "utility",
   "new_category",
@@ -190,6 +195,41 @@
    "fieldname": "description",
    "fieldtype": "Small Text",
    "label": "What Is Asked"
+  },
+  {
+   "fieldname": "resident",
+   "fieldtype": "Link",
+   "label": "Resident (App)",
+   "options": "Resident",
+   "depends_on": "eval:doc.resident",
+   "read_only": 1
+  },
+  {
+   "fieldname": "app_request_id",
+   "fieldtype": "Data",
+   "label": "App Request ID",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "info_requested",
+   "fieldtype": "Check",
+   "label": "More Information Asked For",
+   "read_only": 1
+  },
+  {
+   "fieldname": "info_question",
+   "fieldtype": "Small Text",
+   "label": "What the Office Asked",
+   "depends_on": "eval:doc.info_requested || doc.info_question",
+   "read_only": 1
+  },
+  {
+   "fieldname": "info_answer",
+   "fieldtype": "Small Text",
+   "label": "Resident's Answer",
+   "depends_on": "eval:doc.info_answer",
+   "read_only": 1
   },
   {
    "fieldname": "connection_section",

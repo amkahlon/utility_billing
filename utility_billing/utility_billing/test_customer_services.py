@@ -290,3 +290,15 @@ class IntegrationTestBillQr(ComplaintCase):
 		self.assertEqual((fields["54"], emvqr.parse(fields["62"])[0]), ("3210.00", ("01", "TSTREF90")))
 		soc.qr_content = "Reference number"
 		self.assertEqual(bill_print.qr_text(soc, bill, "TSTREF90"), "TSTREF90")  # QR-05: without a merchant account, as before
+
+	def test_a_bill_made_after_the_society_sets_its_merchant_qr_prints_it(self):
+		"""The bill prints from its own snapshot, so the merchant QR must be in it (found while fixing increment 91: it wasn't)."""
+		frappe.clear_document_cache("Society", SOC)
+		soc = frappe.get_doc("Society", SOC)
+		soc.update({"show_qr_code": 1, "qr_content": "Bank or wallet merchant QR", "merchant_qr": merchant_qr()})
+		soc.save()
+		bill = frappe.get_doc("Utility Bill", self.bill(self.september_posted_with_arrears()).name)
+		snap = bill_print.snapshot_of(bill)["society"]
+		self.assertEqual(snap["merchant_qr"], merchant_qr())
+		fields = dict(emvqr.check(bill_print.qr_text(snap, bill, "TSTREF91")))
+		self.assertEqual(fields["54"], f"{bill.payable_within_due:.2f}")

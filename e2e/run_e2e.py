@@ -2803,6 +2803,86 @@ def t_routing_dashboard_qr(d: Desk):
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
 
 
+@case("QA-117", "Increment 91 (APP-02 to 12, OFF-04, SEC-01, 03, 07): the resident app signs in with the house code printed on the bill; home, bill PDF, a complaint, the desk's approval, signing out")
+def t_resident_app(d: Desk):
+	import base64
+	import io
+	import re
+
+	import requests as _rq
+	from PIL import Image
+
+	api, rs = f"{URL}/api/method/utility_billing.api.resident_v1", "utility_billing.utility_billing.residents"
+	soc = S["society"]
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") not in ("Resident App", "Complaints and Field Jobs")]
+	one = lambda doctype, **f: d.call("frappe.client.get_value", doctype=doctype, filters=json.dumps(f), fieldname="name")["name"]  # noqa: E731
+
+	def app(method, token=None, **data):
+		"""A call as the app makes it: a form POST, with the phone's token in its header once signed in."""
+		headers = {"Host": SITE, **({"X-Resident-Token": token} if token else {})}
+		return _rq.post(f"{api}.{method}", headers=headers, data={k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in data.items()})
+
+	def ok(r, what):
+		eq(r.status_code, 200, f"{what} ({r.text[:300]})")
+		return r.json()["message"]
+
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others,
+		           {"module": "Resident App", "plan": "Subscribed", "from_date": "2026-01-01"},
+		           {"module": "Complaints and Field Jobs", "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		d.call("utility_billing.utility_billing.complaints.create_starting_list", society=soc)
+		# the latest posted bill of the suite's account, and the house code printed on it
+		bills = d.call("frappe.client.get_list", doctype="Utility Bill", filters=json.dumps({"society": soc, "docstatus": 1, "status": ["!=", "Superseded"]}),
+		               fields=json.dumps(["name", "connection"]), order_by="billing_month desc, issue_date desc", limit_page_length=1)
+		bill, conn = bills[0]["name"], bills[0]["connection"]
+		ref = d.get("Connection", conn)["reference_no"]
+		page = d.s.get(f"{URL}/printview", params={"doctype": "Utility Bill", "name": bill}).text
+		found = re.search(r"App code<br><b[^>]*>([A-Z2-9]{4}-[A-Z2-9]{4})</b>", page)
+		eq(bool(found), True, "the bill prints its house code")
+		code = found.group(1)
+		# a wrong code is refused; the right one signs in and links the house
+		bad = app("link_with_code", reference_no=ref, house_code="ZZZZ-ZZZZ", device_id=f"QA117-A-{RUN}")
+		eq((bad.status_code, "doesn't match" in bad.text), (417, True), "a wrong code is refused")
+		signed = ok(app("link_with_code", reference_no=ref, house_code=code, device_id=f"QA117-A-{RUN}", full_name="Resident QA", mobile_no=f"0300{RUN}111",
+		                pin="4826", agreed=1, device_name="Test phone", platform="android"), "signed in with the bill's code")
+		token = signed["token"]
+		house = signed["houses"][0]["house"]
+		eq(signed["houses"][0]["status"], "Linked", "the house is linked")
+		home = ok(app("home", token, house=house), "home")
+		eq(any(a["account"] == conn and a["bill"] and a["bill"]["id"] == bill for a in home["accounts"]), True, "home shows the account's current bill")
+		pdf = base64.b64decode(ok(app("bill_pdf", token, bill=bill), "the bill's PDF")["content_b64"])
+		eq(pdf[:4], b"%PDF", "the bill comes as the PDF issued")
+		eq(app("bill_pdf", token, bill="UB-NOT-MINE").status_code in (403, 404, 417), True, "another bill is refused")
+		pay = ok(app("pay_info", token, bill=bill), "how to pay")
+		eq(pay["reference_no"], ref, "the reference number to copy")
+		# a complaint from the app, sent twice, is one complaint
+		types = ok(app("complaint_types", token, house=house), "complaint types")["departments"]
+		# a type no other case uses on this house (a second complaint of the same type would rightly be a repeat)
+		voltage = next(t["id"] for dep in types for t in dep["types"] if t["name"] == "Leakage or low pressure")
+		buf = io.BytesIO()
+		Image.new("RGB", (32, 32), "white").save(buf, "JPEG")
+		photo = base64.b64encode(buf.getvalue()).decode()
+		first = ok(app("new_complaint", token, house=house, complaint_type=voltage, note="Lights dim at night", photo_b64=photo, app_id=f"QA117-CMP-{RUN}"), "a complaint")
+		again = ok(app("new_complaint", token, house=house, complaint_type=voltage, app_id=f"QA117-CMP-{RUN}"), "the same complaint again")
+		eq((again["id"], again["duplicate"]), (first["id"], True), "sent twice, recorded once")
+		eq(d.get("Complaint", first["id"])["source"], "App", "registered from the app")
+		eq(len(ok(app("notices", token), "notices")["notices"]) >= 1, True, "the notice list has the house's notices")
+		# without the bill: the desk approves
+		asked = ok(app("ask_desk", reference_no=ref, full_name="Tenant QA", mobile_no=f"0301{RUN}222", cnic_last4="1234", pin="5917",
+		               device_id=f"QA117-B-{RUN}", agreed=1), "asked the desk")
+		eq(asked["houses"][0]["status"], "Pending", "waiting for the desk")
+		USERS["cmp"].call(f"{rs}.approve", name=asked["houses"][0]["id"])
+		eq(ok(app("houses", asked["token"]), "the houses again")["houses"][0]["status"], "Linked", "the desk approved")
+		# signed out: the whole phone is refused
+		ok(app("sign_out", token), "signed out")
+		r = app("houses", token)
+		eq((r.status_code, r.json().get("exc_type")), (403, "PhoneRefused"), "a signed-out phone is refused")
+		USERS["cmp"].call("utility_billing.utility_billing.complaints.resolve", name=first["id"], note="End of the case.")
+	finally:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+
+
 @case("QA-86", "Increment 25: action rights decided by the society; Society Users; a record printed to PDF on any server (bug report 1)")
 def t_rights_and_users(d: Desk):
 	rights, users = "utility_billing.utility_billing.rights", "utility_billing.utility_billing.users"
