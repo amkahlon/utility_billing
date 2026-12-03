@@ -273,6 +273,44 @@ def _house_conns(phone, house):
 	return mine[house]
 
 
+def _combined_of(conns):
+	"""The billing account the house's accounts are billed together under, when the society (or the account) makes one combined bill
+	(increment 22): the active one holding most of the house's accounts. None when they are billed separately."""
+	from utility_billing.utility_billing import billaccounts  # noqa: PLC0415
+
+	found = {}
+	for c in conns:
+		ba = billaccounts.account_of_connection(c)
+		if ba and billaccounts.is_combined(ba):
+			found[ba] = found.get(ba, 0) + 1
+	return max(found, key=found.get) if found else None
+
+
+def _combined_card(ba):
+	"""APP-05 for a house billed together (user, 2026-12-04: "Most of the societies issue a single bill for all utilities ... it
+	should be aligned with the society bill"): one monthly bill with a line per service, the total, and the last payment."""
+	from utility_billing.utility_billing import account, bill_print, billaccounts  # noqa: PLC0415
+
+	members = billaccounts.members(ba)
+	owed = sum(flt(account.balance(c)) for c in members)
+	cb = frappe.db.get_value("Combined Bill", {"billing_account": ba}, ["name", "billing_month", "due_date", "payable_within_due", "payable_after_due"],
+	                         as_dict=True, order_by="billing_month desc")
+	lines = []
+	if cb:
+		for it in frappe.get_all("Combined Bill Item", filters={"parent": cb.name, "parenttype": "Combined Bill"}, fields=["utility", "payable_within_due"],
+		                         order_by="idx"):
+			lines.append({"item": _(it.utility or "") or _("Charges"), "amount": flt(it.payable_within_due)})
+	paid = frappe.db.get_value("Payment Receipt", {"connection": ["in", members or ["-"]], "docstatus": 1}, ["name", "payment_date", "amount"],
+	                           as_dict=True, order_by="payment_date desc, creation desc")
+	b = frappe.db.get_value("Billing Account", ba, ["account_no", "status"], as_dict=True)
+	return {"account": ba, "utility": _("Monthly bill"), "reference_no": b.account_no, "status": b.status, "owed_now": max(owed, 0),
+	        "bill": {"id": cb.name, "month": str(cb.billing_month), "due_date": str(cb.due_date or ""), "payable_by_due_date": flt(cb.payable_within_due),
+	                 "payable_after_due_date": flt(cb.payable_after_due), "payable_today": bill_print.payable_on(cb) if owed > 0 else 0,
+	                 "paid": owed <= 0} if cb else None,
+	        "lines": lines,
+	        "last_payment": {"receipt": paid.name, "date": str(paid.payment_date), "amount": flt(paid.amount)} if paid else None}
+
+
 def _latest_bill(connection):
 	return frappe.db.get_value("Utility Bill", {"connection": connection, "docstatus": 1, "status": ["!=", "Superseded"]},
 	                           ["name", "billing_month", "issue_date", "due_date", "payable_within_due", "payable_after_due", "outstanding_amount", "utility"],
@@ -297,13 +335,34 @@ def home(phone, house=None):
 		                     "payable_by_due_date": flt(bill.payable_within_due), "payable_after_due_date": flt(bill.payable_after_due),
 		                     "payable_today": bill_print.payable_on(bill) if owed > 0 else 0, "paid": owed <= 0} if bill else None,
 		            "last_payment": {"receipt": paid.name, "date": str(paid.payment_date), "amount": flt(paid.amount)} if paid else None})
+	conns = [a["account"] for a in out]
+	ba = _combined_of(conns)
+	combined = _combined_card(ba) if ba else None
 	outage = None
 	prop = frappe.db.get_value("Connection", out[0]["account"], "property") if out else None
 	if prop:
 		from utility_billing.utility_billing import outages  # noqa: PLC0415
 
 		outage = outages.known(prop)
-	return {"house": house, "accounts": out, "outage": outage, "server_time": str(now_datetime())}
+	return {"house": house, "accounts": out, "combined": combined, "outage": outage, "server_time": str(now_datetime())}
+
+
+def _my_billing_account(phone, ba):
+	"""A billing account whose services include a house of the resident's (SEC-01)."""
+	from utility_billing.utility_billing import billaccounts  # noqa: PLC0415
+
+	if not ba or not frappe.db.exists("Billing Account", ba) or not set(billaccounts.members(ba)) & R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This bill isn't one of your houses'."))
+	_ok_module(frappe.db.get_value("Billing Account", ba, "society"))
+	return ba
+
+
+def _my_combined(phone, bill):
+	cb = frappe.db.get_value("Combined Bill", bill, ["name", "billing_account", "society"], as_dict=True)
+	if not cb:
+		raise frappe.PermissionError(_("This bill isn't one of your houses'."))
+	_my_billing_account(phone, cb.billing_account)
+	return cb
 
 
 def _my_bill(phone, bill):
@@ -316,7 +375,14 @@ def _my_bill(phone, bill):
 
 @endpoint
 def bills(phone, account=None):
-	"""APP-06: the account's bills of the last 12 months."""
+	"""APP-06: the account's bills of the last 12 months; for a billing account (a house billed together), its monthly bills."""
+	if frappe.db.exists("Billing Account", account) and not frappe.db.exists("Connection", account):
+		_my_billing_account(phone, account)
+		since = add_months(getdate(nowdate()), -BILL_MONTHS)
+		rows = frappe.get_all("Combined Bill", filters={"billing_account": account, "billing_month": [">=", since]},
+		                      fields=["name", "billing_month", "issue_date", "due_date", "payable_within_due", "payable_after_due"], order_by="billing_month desc")
+		return {"bills": [{"id": r.name, "month": str(r.billing_month), "issued": str(r.issue_date or ""), "due_date": str(r.due_date or ""),
+		                   "payable_by_due_date": flt(r.payable_within_due), "payable_after_due_date": flt(r.payable_after_due)} for r in rows]}
 	if account not in R.visible_connections(phone.resident):
 		raise frappe.PermissionError(_("This house isn't linked to your app account."))
 	since = add_months(getdate(nowdate()), -BILL_MONTHS)
@@ -331,6 +397,15 @@ def bill_pdf(phone, bill=None):
 	"""APP-06: the bill as issued (the same PDF the office prints), as base64; its opening is recorded."""
 	from utility_billing.utility_billing import bill_print  # noqa: PLC0415
 
+	if frappe.db.exists("Combined Bill", bill):  # one monthly bill for the house, as the society prints it (increment 22)
+		from utility_billing import pdf as ubpdf  # noqa: PLC0415
+		from utility_billing.utility_billing import billaccounts  # noqa: PLC0415
+
+		cb = _my_combined(phone, bill)
+		for item in frappe.get_all("Combined Bill Item", filters={"parent": cb.name, "parenttype": "Combined Bill"}, pluck="utility_bill"):
+			N.bill_opened(phone.resident, item)
+		html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' + billaccounts.combined_html(cb.name) + "</body></html>"
+		return {"bill": cb.name, "file_name": f"{cb.name}.pdf", "content_b64": base64.b64encode(ubpdf.render(html, options=dict(bill_print.PDF_OPTIONS))).decode()}
 	b = _my_bill(phone, bill)
 	N.bill_opened(phone.resident, b.name)
 	return {"bill": b.name, "file_name": f"{b.name}.pdf", "content_b64": base64.b64encode(bill_print.pdf_of([b.name])).decode()}
@@ -363,9 +438,14 @@ def pay_info(phone, bill=None):
 	"""APP-07: the payment QR with the amount payable today (QR-03), the reference number to copy, and the society's channels."""
 	from utility_billing.utility_billing import bill_print, emvqr  # noqa: PLC0415
 
-	b = _my_bill(phone, bill)
-	doc = frappe.get_doc("Utility Bill", b.name)
-	ref = frappe.db.get_value("Connection", doc.connection, "reference_no")
+	if frappe.db.exists("Combined Bill", bill):  # paid against the billing account's number and shared over its services (increment 22)
+		cb = _my_combined(phone, bill)
+		doc = frappe.get_doc("Combined Bill", cb.name)
+		ref = frappe.db.get_value("Billing Account", doc.billing_account, "account_no")
+	else:
+		b = _my_bill(phone, bill)
+		doc = frappe.get_doc("Utility Bill", b.name)
+		ref = frappe.db.get_value("Connection", doc.connection, "reference_no")
 	soc = frappe.get_cached_doc("Society", doc.society)
 	today = bill_print.payable_on(doc)
 	qr = ref
@@ -375,7 +455,7 @@ def pay_info(phone, bill=None):
 		qr = bill_print.qr_text(soc, frappe._dict(doc.as_dict(), payable_within_due=today), ref)
 	channels = [{"bank": a.bank_name, "title": a.account_title, "account": a.account_number or a.iban, "channel": a.biller_channel,
 	             "biller_code": a.biller_code} for a in (soc.get("bank_accounts") or []) if a.print_on_bill]
-	return {"bill": b.name, "reference_no": ref, "amount_today": today, "due_date": str(doc.due_date or ""), "qr": qr, "qr_kind": soc.get("qr_content") or "Reference number",
+	return {"bill": doc.name, "reference_no": ref, "amount_today": today, "due_date": str(doc.due_date or ""), "qr": qr, "qr_kind": soc.get("qr_content") or "Reference number",
 	        "channels": channels, "instructions": soc.get("payment_instructions")}
 
 
@@ -570,7 +650,16 @@ def new_request(phone, house=None, request_type=None, account=None, note=None, d
 	t = frappe.db.get_value("Service Request Type", request_type, ["name", "society", "enabled"], as_dict=True)
 	if not t or t.society != society or not cint(t.enabled):
 		frappe.throw(_("Choose a service your society offers."))
-	allowed = {"effective_date", "disconnection_reason", "new_mobile", "new_email", "new_address", "new_load_kw", "phase", "meter_reason"}
+	# the few details the office needs as data (user, 2026-12-04: "only mandatory details"); the rest of the form goes in the note
+	allowed = {"effective_date", "disconnection_reason", "new_mobile", "new_email", "new_address", "new_load_kw", "phase", "meter_reason",
+	           "new_holder_name", "new_holder_cnic", "solar_kw", "split_portion", "new_use", "expires_on"}
+	merge_ref = "".join(ch for ch in cstr(fields.pop("merge_reference", "")) if ch.isdigit())
+	if merge_ref:  # the other account to merge, by its reference number from its bill
+		other = frappe.db.get_value("Connection", {"reference_no": merge_ref, "society": frappe.db.get_value("Connection", account, "society")}, "name")
+		if not other:
+			frappe.throw(_("No account of your society has the reference number {0}.").format(merge_ref))
+		fields["merge_into"] = other
+		allowed.add("merge_into")
 	values = {"doctype": "Service Request", "request_type": t.name, "connection": account, "society": society, "resident": phone.resident,
 	          "app_request_id": app_id, "description": cstr(note).strip()[:2000] or None, **{k: v for k, v in fields.items() if k in allowed}}
 	sr = as_system(lambda: frappe.get_doc(values).insert())

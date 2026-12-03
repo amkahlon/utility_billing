@@ -184,7 +184,7 @@ class IntegrationTestComplaintDesk(ComplaintCase):
 	def test_the_starting_list_is_made_once_with_gas_off(self):
 		self.assertEqual(complaints.create_starting_list(SOC), {"departments": 0, "types": 0})
 		self.assertEqual(frappe.db.count("Complaint Department", {"society": SOC}), len(complaints.STARTING_LIST))
-		self.assertEqual(frappe.db.count("Complaint Type", {"society": SOC}), sum(len(t) for _u, t in complaints.STARTING_LIST.values()))
+		self.assertEqual(frappe.db.count("Complaint Type", {"society": SOC}), sum(len(t) + (0 if any(x[0] == complaints.OTHER for x in t) else 1) for _u, t in complaints.STARTING_LIST.values()))  # each with "Other" (2026-12-04)
 		self.assertEqual(frappe.db.get_value("Complaint Department", self.dep("Gas"), "enabled"), 0)
 		self.assertEqual(frappe.db.get_value("Complaint Department", self.electricity, ["enabled", "utility"]), (1, "Electricity"))
 		self.assertRaises(frappe.PermissionError, self.step, COMPLAINT_OFFICER, complaints.create_starting_list, SOC)  # setting up isn't the desk's

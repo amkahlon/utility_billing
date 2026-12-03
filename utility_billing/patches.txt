@@ -36,3 +36,5 @@ utility_billing.patches.v0_1.ai_add_on_one_bundle
 utility_billing.patches.v0_1.unusual_consumption_scores_report
 utility_billing.patches.v0_1.block_limits_stay_where_used
 utility_billing.patches.v0_1.meter_app_in_use_stays_licensed
+utility_billing.patches.v0_1.other_complaint_type
+utility_billing.patches.v0_1.load_details_optional
