@@ -292,7 +292,7 @@ def _apply_step(job_name, user, action, event_id, at, latitude, longitude, note,
 		if held.parent != job_name:
 			frappe.throw(_("This event ID was already used for another job."))
 		if not cint(held.applied):
-			raise Gone(held.refusal)
+			frappe.throw(held.refusal, Gone)
 		return {**payload(frappe.get_doc("Field Job", job_name)), "duplicate": True}
 	if not frappe.db.exists("Field Job", job_name):
 		frappe.throw(_("No job {0}.").format(job_name), frappe.DoesNotExistError)
@@ -306,7 +306,7 @@ def _apply_step(job_name, user, action, event_id, at, latitude, longitude, note,
 		save(job)
 		if not frappe.flags.in_test:  # a test keeps its own transaction, rolled back at its end
 			frappe.db.commit()  # the refusal is answered with an error, which would otherwise roll back the record of it
-		raise Gone(refusal)
+		frappe.throw(refusal, Gone)
 	target = STEPS[action]
 	if action != "cant_complete" and ORDER[target] < ORDER.get(job.status, 0):
 		return {**payload(job), "duplicate": True}  # an earlier step arriving late: already past it
@@ -402,7 +402,7 @@ def attach_photo(job_name, user, kind, content, digest) -> dict:
 	"""A before or after photo (JOB-04). The same photo twice is kept once."""
 	job = frappe.get_doc("Field Job", job_name)
 	if not mine(job, user):
-		raise Gone(_("This job is no longer on your list ({0}).").format(gone_reason(job, user)))
+		frappe.throw(_("This job is no longer on your list ({0}).").format(gone_reason(job, user)), Gone)
 	kind = kind if kind in PHOTO_KINDS else "After"
 	field = "before_photo" if kind == "Before" else "after_photo"
 	if job.get(f"{field}_sha256") == digest:
