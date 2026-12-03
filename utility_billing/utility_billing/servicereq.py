@@ -52,7 +52,7 @@ DEFAULT_TYPES = (
 	("CLOSE", "Permanent disconnection", CLOSE,
 	 (("Approval", "Approval", BM, 2), ("Final reading", "Field", BO, 3), ("Deposit settled", "Office", AO, 5)), (("Written request", 1),)),
 	("CAT", "Change of category", CAT, (("Documents checked", "Document check", BO, 2), ("Approval", "Approval", BM, 3)), (("Proof of new use", 1),)),
-	("LOAD", "Load extension or reduction", LOAD, (("Approval", "Approval", BM, 3), ("Demand paid", "Payment", CASHIER, 7)), (("Load details", 1),)),
+	("LOAD", "Load extension or reduction", LOAD, (("Approval", "Approval", BM, 3), ("Demand paid", "Payment", CASHIER, 7)), (("Load details", 0),)),  # optional (user, 2026-12-04: only what is needed)
 	("OWNER", "Change of name or ownership", OWNER, (("Documents checked", "Document check", BO, 2), ("Approval", "Approval", BM, 3)),
 	 (("Transfer deed or succession papers", 1), ("New owner's CNIC copy", 1))),
 	("TENANT-IN", "Tenant registration", T_IN, (("Documents checked", "Document check", BO, 2), ("Registered", "Office", BO, 1)),

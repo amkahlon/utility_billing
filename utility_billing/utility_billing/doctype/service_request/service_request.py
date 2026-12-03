@@ -53,6 +53,8 @@ class ServiceRequest(Document):
 			if self.is_new():
 				self.check_status(conn.status)
 		for field in NEEDS.get(self.kind, ()):
+			if field == "new_consumer" and self.get("new_holder_name") and not self.get(field):
+				continue  # from the resident app: the name and CNIC came; the office picks or adds the consumer before the change is made
 			if not self.get(field):
 				frappe.throw(_("Enter {0} for a {1} request.").format(_(self.meta.get_label(field)), _(self.kind).lower()))
 		if self.kind == sr_mod.DISC and self.disconnection_reason != "Safety":  # the notice period, except for safety (FS-CFG-18, WF-22)

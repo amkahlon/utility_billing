@@ -61,6 +61,9 @@ class ResidentCase(BillingCase):
 		super().setUp()
 		frappe.db.set_value("Property", self.prop, "block", "N")
 		frappe.db.set_value("Consumer", frappe.db.get_value("Connection", self.conn, "consumer"), "mobile_no", "03001234567")
+		# no quiet hours, so messages go whatever the time the tests run (they failed in the evening, 2026-12-04)
+		frappe.db.set_value("Society", SOC, {"quiet_hours_start": "00:00:00", "quiet_hours_end": "00:00:00"})
+		frappe.clear_document_cache("Society", SOC)
 		licence_modules(licensing.RESIDENT_APP, licensing.COMPLAINTS)
 		self.addCleanup(frappe.clear_document_cache, "Licence Settings", "Licence Settings")
 		for kind, what in (("device", "PHONE-R1"), ("device", "PHONE-R2"), ("device", "PHONE-R3"), ("pin", "03001112233"), ("account", self.ref)):
@@ -361,3 +364,65 @@ class IntegrationTestDirectory(ResidentCase):
 		self.assertEqual(found, [{"society": "SNO", "society_name": "Sui Northern Officers Society", "address": None, "site_url": "https://soc.example.pk"}])
 		frappe.db.set_value("Licence Client", client.name, "status", "Suspended")
 		self.assertEqual(licensing.directory(q="northern")["societies"], [])
+
+
+class IntegrationTestAppRequestsOfDecember4(ResidentCase):
+	"""The server side of the resident app requests of 2026-12-04, decided by the user in the app's session."""
+
+	def test_a_house_billed_together_shows_one_monthly_bill(self):
+		"""User: "Most of the societies issue a single bill for all utilities ... it should be aligned with the society bill"."""
+		from utility_billing.utility_billing import billaccounts
+
+		token = self.sign_up()["token"]
+		self.assertIsNone(self.call(api.home, token, house=self.prop)["combined"])  # billed separately: no monthly bill card
+		consumer = frappe.db.get_value("Connection", self.conn, "consumer")
+		ba = frappe.get_doc({"doctype": "Billing Account", "society": SOC, "consumer": consumer, "bill_mode": "One combined bill",
+		                     "connections": [{"connection": self.conn}]}).insert()
+		cb = billaccounts.refresh(ba.name, "2026-09-01")
+		card = self.call(api.home, token, house=self.prop)["combined"]
+		bill = frappe.get_doc("Utility Bill", self.bill_name)
+		self.assertEqual((card["account"], card["reference_no"], card["bill"]["id"], card["bill"]["payable_by_due_date"], card["owed_now"]),
+		                 (ba.name, ba.account_no, cb, bill.payable_within_due, 1104))
+		self.assertEqual(card["lines"], [{"item": "Electricity", "amount": bill.payable_within_due}])
+		self.assertEqual([b["id"] for b in self.call(api.bills, token, account=ba.name)["bills"]], [cb])
+		self.assertTrue(base64.b64decode(self.call(api.bill_pdf, token, bill=cb)["content_b64"]).startswith(b"%PDF"))
+		pay = self.call(api.pay_info, token, bill=cb)
+		self.assertEqual((pay["bill"], pay["reference_no"]), (cb, ba.account_no))
+		other = self.sign_up(device="PHONE-R2", mobile="03008880000", pin="6085")  # the same house: allowed
+		self.assertEqual(self.call(api.home, other["token"], house=self.prop)["combined"]["account"], ba.name)
+		frappe.db.set_value("Resident House", {"resident": other["resident"]["id"]}, "status", "Ended")
+		self.assertRaises(frappe.PermissionError, self.call, api.bill_pdf, other["token"], bill=cb)
+		self.assertRaises(frappe.PermissionError, self.call, api.bills, other["token"], account=ba.name)
+
+	def test_other_is_in_every_department_and_a_patch_adds_it(self):
+		"""User: "Report a problem should have last option as 'Other' if there is no listed category relates to a problem"."""
+		from utility_billing.patches.v0_1 import other_complaint_type
+
+		complaints.create_starting_list(SOC)
+		deps = frappe.get_all("Complaint Department", filters={"society": SOC}, pluck="name")
+		for dep in deps:
+			self.assertTrue(frappe.db.exists("Complaint Type", {"department": dep, "type_name": complaints.OTHER}), dep)
+		t = frappe.db.get_value("Complaint Type", {"department": deps[0], "type_name": complaints.OTHER}, ["priority", "common_area", "enabled"], as_dict=True)
+		self.assertEqual((t.priority, t.common_area, t.enabled), ("Normal", 1, 1))
+		frappe.db.delete("Complaint Type", {"department": deps[0], "type_name": complaints.OTHER})  # a list made before 2026-12-04
+		other_complaint_type.execute()
+		self.assertTrue(frappe.db.exists("Complaint Type", {"department": deps[0], "type_name": complaints.OTHER}))
+
+	def test_service_requests_keep_the_few_details_as_data_and_load_paperwork_is_optional(self):
+		"""User: "Keep all asking details for such service requests simple and to the point ... only mandatory details"."""
+		from utility_billing.patches.v0_1 import load_details_optional
+
+		servicereq.ensure_types(SOC)
+		token = self.sign_up()["token"]
+		kinds = {s["kind"]: s for s in self.call(api.services, token, house=self.prop)["services"]}
+		self.assertEqual(kinds["Load change"]["documents"], [{"name": "Load details", "required": 0}])
+		owner = self.call(api.new_request, token, house=self.prop, request_type=kinds["Change of name or ownership"]["id"], app_id="APP-SR-OWN-01",
+		                  new_holder_name="Bilal Ahmed", new_holder_cnic="35202-1234567-1", note="New owner's phone: 0300")
+		doc = frappe.get_doc("Service Request", owner["id"])
+		self.assertEqual((doc.new_holder_name, doc.new_holder_cnic, doc.new_consumer), ("Bilal Ahmed", "35202-1234567-1", None))  # the office adds the consumer
+		self.assertRaises(frappe.ValidationError, servicereq.change_holder, frappe.get_doc("Connection", self.conn), doc.new_consumer, "2026-12-04", "Owner")
+		self.assertRaises(frappe.ValidationError, self.call, api.new_request, token, house=self.prop, request_type=kinds["Merge accounts"]["id"],
+		                  app_id="APP-SR-MRG-01", merge_reference="1999999990")
+		frappe.db.sql("""update `tabService Document Template` set mandatory = 1 where document_name = 'Load details' and parenttype = 'Service Request Type'""")
+		load_details_optional.execute()
+		self.assertEqual(frappe.db.get_value("Service Document Template", {"document_name": "Load details", "parent": kinds["Load change"]["id"]}, "mandatory"), 0)

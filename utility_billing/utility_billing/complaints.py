@@ -64,6 +64,9 @@ COMMON_FIXES = {
 	"Maintenance": "Repaired",
 }
 METER_TYPES = ("Meter burnt, stopped or display off",)
+# user, 2026-12-04: "Report a problem should have last option as 'Other' if there is no listed category relates to a problem"
+OTHER = "Other"
+OTHER_TYPE = (OTHER, "Normal", 72, 1, 0)
 # supply faults: linked to a recorded outage and resolved with it
 OUTAGE_TYPES = ("No supply at the house", "No supply in the street or block", "No water, or dirty water", "Low pressure or no gas")
 
@@ -685,6 +688,8 @@ def create_starting_list(society: str):
 	frappe.has_permission("Society", "read", society, throw=True)
 	made = {"departments": 0, "types": 0}
 	for dep, (utility, types) in STARTING_LIST.items():
+		if not any(t[0] == OTHER for t in types):  # "Other" in every department (user, 2026-12-04, through the resident app's session)
+			types = [*types, OTHER_TYPE]
 		utility = utility if utility and frappe.db.exists("Utility Type", utility) else None
 		name = frappe.db.get_value("Complaint Department", {"society": society, "department_name": dep}, "name")
 		if not name:
