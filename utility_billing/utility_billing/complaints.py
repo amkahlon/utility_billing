@@ -335,14 +335,16 @@ def escalation_targets(c, level) -> list[str]:
 LEVEL_NAMES = {1: "the supervisor", 2: "the manager", 3: "the General Manager"}
 
 
-def check_time_limits(now=None) -> dict:
+def check_time_limits(now=None, society=None) -> dict:
 	"""Every few minutes: a complaint past its time limit goes up a level and that person is told; a hold whose review date has come
-	is brought to the supervisor. Nothing moves the complaint itself: escalation tells people, it doesn't take the work away."""
+	is brought to the supervisor. Nothing moves the complaint itself: escalation tells people, it doesn't take the work away.
+	The scheduler runs it for every society; `society` keeps it to one."""
 	out = {"escalated": 0, "reviews": 0}
 	if not licensing.module_on(licensing.COMPLAINTS):
 		return out
 	now = get_datetime(now) if now else now_datetime()
-	for name in frappe.get_all("Complaint", filters={"status": ["in", HOLDABLE], "due_by": ["<=", now], "escalation_level": ["<", 3]}, pluck="name"):
+	only = {"society": society} if society else {}
+	for name in frappe.get_all("Complaint", filters={"status": ["in", HOLDABLE], "due_by": ["<=", now], "escalation_level": ["<", 3], **only}, pluck="name"):
 		c = frappe.get_doc("Complaint", name)
 		if not licensing.module_on(licensing.COMPLAINTS, c.society):
 			continue
@@ -360,7 +362,7 @@ def check_time_limits(now=None) -> dict:
 		c.save(ignore_permissions=True)
 		alert(c, [c.assigned_to, *team_members(c.team)], _("Overdue by {0}: complaint {1}, {2}, {3}").format(late, c.name, c.type_name, where_text(c)))
 		out["escalated"] += 1
-	for name in frappe.get_all("Complaint", filters={"status": ON_HOLD, "hold_review_on": ["<=", now], "hold_review_told": 0}, pluck="name"):
+	for name in frappe.get_all("Complaint", filters={"status": ON_HOLD, "hold_review_on": ["<=", now], "hold_review_told": 0, **only}, pluck="name"):
 		c = frappe.get_doc("Complaint", name)
 		heads = department_heads(c)
 		alert(c, [heads.supervisor or heads.manager], _("Review the hold on complaint {0}: {1}").format(c.name, c.hold_reason or ""))
@@ -571,13 +573,15 @@ def public_timeline(name) -> list[dict]:
 
 
 # ---------------------------------------------------------------- the nightly job
-def daily(now=None):
-	"""A resolved complaint the resident didn't answer closes by itself after the society's days (CMP-12)."""
+def daily(now=None, society=None):
+	"""A resolved complaint the resident didn't answer closes by itself after the society's days (CMP-12). The scheduler runs it for
+	every society; `society` keeps it to one."""
 	now = get_datetime(now) if now else now_datetime()
 	if not licensing.module_on(licensing.COMPLAINTS):
 		return 0
 	closed = 0
-	for name in frappe.get_all("Complaint", filters={"status": RESOLVED, "close_after": ["<=", now]}, pluck="name"):
+	for name in frappe.get_all("Complaint", filters={"status": RESOLVED, "close_after": ["<=", now], **({"society": society} if society else {})},
+	                           pluck="name"):
 		c = frappe.get_doc("Complaint", name)
 		if not licensing.module_on(licensing.COMPLAINTS, c.society):
 			continue

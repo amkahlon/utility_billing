@@ -242,13 +242,13 @@ def preview(society: str, scope: str, feeder: str | None = None, transformer: st
 	return {"houses": len(affected(o))}
 
 
-def tick(now=None):
-	"""Every few minutes: a planned shutdown whose time has come starts."""
+def tick(now=None, society=None):
+	"""Every few minutes: a planned shutdown whose time has come starts. The scheduler runs it for every society."""
 	if not licensing.module_on(licensing.COMPLAINTS):
 		return 0
 	now = get_datetime(now) if now else now_datetime()
 	started = 0
-	for name in frappe.get_all("Outage", filters={"status": PLANNED, "starts_on": ["<=", now]}, pluck="name"):
+	for name in frappe.get_all("Outage", filters={"status": PLANNED, "starts_on": ["<=", now], **({"society": society} if society else {})}, pluck="name"):
 		o = frappe.get_doc("Outage", name)
 		if licensing.module_on(licensing.COMPLAINTS, o.society):
 			start(o)

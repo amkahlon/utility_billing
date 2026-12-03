@@ -47,7 +47,7 @@ if [ -n "$SECOND" ] && [ -z "${TEST_SITES:-}" ]; then
     echo "half $half: ${line:-NO RESULT, see ~/tests-half$half.log}"
     grep -qE "^Tests: [0-9]+, Failing: 0, Errors: 0" <<< "$line" || status=1
     total=$(( total + $(sed -E "s/^Tests: ([0-9]+).*/\1/" <<< "${line:-Tests: 0}") ))
-    sed "s/\x1b\[[0-9;]*m//g" "$HOME/tests-half$half.log" | grep -E "^(ERROR|FAIL): " | head -20
+    sed "s/\x1b\[[0-9;]*m//g" "$HOME/tests-half$half.log" | grep -E "^ *(ERROR|FAIL) +test_" | cut -c1-200 | head -20  # the failing tests' names
   done
   echo "unit + integration: $total tests in $(( $(date +%s) - started )) s"
   TEST_SITES_RUN=""

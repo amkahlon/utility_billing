@@ -124,27 +124,27 @@ class IntegrationTestHoldsAndEscalation(ClockCase):
 		crew = self.team("Electricity", "Line crew", [FIELD_STAFF])
 		c = self.register()  # High, 4 hours
 		due = get_datetime(c.due_by)
-		self.assertEqual(complaints.check_time_limits(now=add_to_date(due, minutes=-1)), {"escalated": 0, "reviews": 0})
+		self.assertEqual(complaints.check_time_limits(society=SOC, now=add_to_date(due, minutes=-1)), {"escalated": 0, "reviews": 0})
 		self.assertEqual(self.told(COMPLAINT_SUPERVISOR, c), [])
 		# at the limit: the supervisor, and the team that has it
-		self.assertEqual(complaints.check_time_limits(now=add_to_date(due, minutes=1))["escalated"], 1)
+		self.assertEqual(complaints.check_time_limits(society=SOC, now=add_to_date(due, minutes=1))["escalated"], 1)
 		c.reload()
 		self.assertEqual((c.escalation_level, c.priority_rank, c.team, c.status), (1, 0, crew, "Assigned"))  # told, not taken away
 		self.assertEqual(len(self.told(COMPLAINT_SUPERVISOR, c)), 1)
 		self.assertIn(f"Overdue by 1 min: complaint {c.name}", self.told(COMPLAINT_SUPERVISOR, c)[0])
 		self.assertTrue(any("Overdue" in s for s in self.told(FIELD_STAFF, c)))
 		self.assertEqual((self.told(MANAGEMENT, c), self.told(GENERAL_MANAGER, c)), ([], []))
-		self.assertEqual(complaints.check_time_limits(now=add_to_date(due, minutes=30))["escalated"], 0)  # not again at the same level
+		self.assertEqual(complaints.check_time_limits(society=SOC, now=add_to_date(due, minutes=30))["escalated"], 0)  # not again at the same level
 		# at 150% of the four hours: the manager; at 200%: the General Manager
-		complaints.check_time_limits(now=add_to_date(due, hours=2, minutes=1))
+		complaints.check_time_limits(society=SOC, now=add_to_date(due, hours=2, minutes=1))
 		self.assertEqual((len(self.told(MANAGEMENT, c)), self.told(GENERAL_MANAGER, c)), (1, []))
-		complaints.check_time_limits(now=add_to_date(due, hours=4, minutes=1))
+		complaints.check_time_limits(society=SOC, now=add_to_date(due, hours=4, minutes=1))
 		c.reload()
 		self.assertEqual((c.escalation_level, len(self.told(GENERAL_MANAGER, c))), (3, 1))
 		self.assertEqual([e.action for e in c.events if e.action == "Escalated"], ["Escalated"] * 3)
 		self.assertTrue(all(e.internal for e in c.events if e.action == "Escalated"))
 		self.assertNotIn("Escalated", [e["action"] for e in complaints.public_timeline(c.name)])  # the resident isn't shown it
-		self.assertEqual(complaints.check_time_limits(now=add_to_date(due, days=3))["escalated"], 0)
+		self.assertEqual(complaints.check_time_limits(society=SOC, now=add_to_date(due, days=3))["escalated"], 0)
 		# "Not fixed" starts the levels again
 		self.step(FIELD_STAFF, complaints.resolve, c.name, "Reset.")
 		self.step(COMPLAINT_OFFICER, complaints.reopen, c.name, "Off again.")
@@ -156,7 +156,7 @@ class IntegrationTestHoldsAndEscalation(ClockCase):
 		c = self.register()
 		due = get_datetime(c.due_by)
 		self.assertEqual(complaints.escalation_times(c), [due, add_to_date(due, hours=1), add_to_date(due, hours=8)])
-		complaints.check_time_limits(now=add_to_date(due, hours=9))
+		complaints.check_time_limits(society=SOC, now=add_to_date(due, hours=9))
 		self.assertEqual(frappe.db.get_value("Complaint", c.name, "escalation_level"), 3)
 		self.assertEqual([len(self.told(u, c)) for u in (COMPLAINT_SUPERVISOR, MANAGEMENT, GENERAL_MANAGER)], [1, 1, 1])
 
@@ -164,16 +164,16 @@ class IntegrationTestHoldsAndEscalation(ClockCase):
 		c = self.register()
 		review = add_to_date(now_datetime(), days=1)
 		self.step(COMPLAINT_SUPERVISOR, complaints.hold, c.name, "Transformer on order.", str(review))
-		out = complaints.check_time_limits(now=add_to_date(get_datetime(c.due_by), hours=20))
+		out = complaints.check_time_limits(society=SOC, now=add_to_date(get_datetime(c.due_by), hours=20))
 		self.assertEqual((out, frappe.db.get_value("Complaint", c.name, "escalation_level")), ({"escalated": 0, "reviews": 0}, 0))
-		self.assertEqual(complaints.check_time_limits(now=add_to_date(review, minutes=1))["reviews"], 1)
+		self.assertEqual(complaints.check_time_limits(society=SOC, now=add_to_date(review, minutes=1))["reviews"], 1)
 		self.assertIn("Review the hold", self.told(COMPLAINT_SUPERVISOR, c)[-1])
-		self.assertEqual(complaints.check_time_limits(now=add_to_date(review, hours=5))["reviews"], 0)
+		self.assertEqual(complaints.check_time_limits(society=SOC, now=add_to_date(review, hours=5))["reviews"], 0)
 
 	def test_a_department_with_nobody_set_still_records_the_escalation(self):
 		frappe.db.set_value("Complaint Department", self.electricity, {"supervisor": None, "manager": None})
 		c = self.register()
-		complaints.check_time_limits(now=add_to_date(get_datetime(c.due_by), minutes=5))
+		complaints.check_time_limits(society=SOC, now=add_to_date(get_datetime(c.due_by), minutes=5))
 		c.reload()
 		self.assertEqual(c.escalation_level, 1)
 		self.assertIn("nobody is set", c.events[-1].note)
@@ -206,7 +206,7 @@ class IntegrationTestEmergenciesAndStaffAlerts(ClockCase):
 		emergency = self.register(self.type("Electricity", "Sparking, live wire or fire"))
 		order = lambda: frappe.get_all("Complaint", filters={"society": SOC}, pluck="name", order_by="priority_rank asc, due_by asc")  # noqa: E731
 		self.assertEqual(order(), [emergency.name, high.name, low.name])
-		complaints.check_time_limits(now=add_to_date(get_datetime(low.due_by), minutes=1))  # everything is overdue by then
+		complaints.check_time_limits(society=SOC, now=add_to_date(get_datetime(low.due_by), minutes=1))  # everything is overdue by then
 		self.step(COMPLAINT_OFFICER, complaints.resolve, emergency.name, "Made safe.")
 		self.assertEqual(order()[-1], emergency.name)  # what is done goes last
 		self.assertEqual(frappe.get_meta("Complaint").sort_field, "priority_rank")
@@ -303,8 +303,8 @@ class IntegrationTestOutages(ClockCase):
 		self.assertIsNone(outages.known(self.prop))  # nothing is off yet
 		c = self.register()
 		self.assertIsNone(c.outage)
-		self.assertEqual(outages.tick(now=add_to_date(at, minutes=-5)), 0)
-		self.assertEqual(outages.tick(now=add_to_date(at, minutes=1)), 1)
+		self.assertEqual(outages.tick(society=SOC, now=add_to_date(at, minutes=-5)), 0)
+		self.assertEqual(outages.tick(society=SOC, now=add_to_date(at, minutes=1)), 1)
 		o.reload()
 		self.assertEqual((o.status, o.complaints_linked, frappe.db.get_value("Complaint", c.name, "outage")), ("Active", 1, o.name))
 		self.assertRaises(frappe.ValidationError, self.step, COMPLAINT_SUPERVISOR, outages.cancel, o.name, "")
