@@ -44,6 +44,7 @@ app_include_js = [f"/assets/utility_billing/js/approval.js?v={_V}", f"/assets/ut
                   f"/assets/utility_billing/js/ub_alerts.js?v={_V}"]
 boot_session = "utility_billing.boot.boot_session"
 # our own browser-tab icon and loading screen in place of the platform's (user, 2026-11-21; increment 42)
+app_logo_url = "/assets/utility_billing/images/utility-billing-logo.svg"  # new sites: the product logo on the sign-in page (found on staging, 2026-12-04)
 website_context = {"favicon": "/assets/utility_billing/images/utility-billing-logo.svg",
                    "splash_image": "/assets/utility_billing/images/utility-billing-logo.svg"}
 

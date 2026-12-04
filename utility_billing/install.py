@@ -332,6 +332,9 @@ def _reg(register_id, label, label_ur, obis, digits, decimals, feeds=None, requi
 # value (OBIS code or label), never by a model; limits are wide (the meter's dial digits come from its record, decimals up to 3);
 # which registers a reading needs comes from the meter's type. Phones learn each meter's decimals from its own readings.
 UNIVERSAL = "UNIVERSAL"
+# MDI is asked of every meter but required only where the meter shows it: not on single-phase house meters (user, 2026-12-04, after
+# the field app's first test on staging: "Yes, optional"; until then every meter required it, user 2026-12-01)
+MDI_REQUIRED_FOR = "Three Phase, TOU, Net Metering, Bulk / Check Meter"
 # increment 72 (user, 2026-12-01): "MDI will be recorded for every meter"; "Net metering connections have import/export peak and off
 # peak readings separately". Billing still takes the totals (import, export) and MDI; peak and off-peak are kept with the session.
 UNIVERSAL_TOU_ROWS = [
@@ -358,7 +361,7 @@ METER_PROFILES = [
 		*UNIVERSAL_TOU_ROWS[2:],
 		_reg("KVARH_TOTAL", "kVArh", "kVArh", "3.8.0", 8, 0, required=0, unit="kVArh", max_decimals=3),
 		_reg("MDI_KW", "MDI (kW)", "ایم ڈی آئی", "1.6.0", 4, 0, "Maximum Demand (kW)", unit="kW", kind="Demand", display_ids="MD", max_decimals=3,
-		     required_for="All")]},
+		     required_for=MDI_REQUIRED_FOR)]},
 	{"profile_id": "GENERIC-1P", "manufacturer": "Generic", "model": "Single-phase static meter, one kWh register", "category": "Single Phase",
 	 "registers": [_reg("KWH_TOTAL", "Total kWh", "کل یونٹ", "1.8.0", 5, 1, "Present Reading", direction="Import")]},
 	{"profile_id": "GENERIC-3P-TOU", "manufacturer": "Generic", "model": "Three-phase LT TOU meter with OBIS identifiers", "category": "LT TOU", "cycling": 1,

@@ -259,7 +259,7 @@ utility_billing.can = (action) => frappe.user.has_role("System Manager") || (fra
 		$(d.body).html(`<div class="ub-about">
 			<img src="/assets/utility_billing/images/utility-billing-logo.svg" alt="" style="width:48px;height:48px;margin-bottom:12px">
 			<h4 style="margin:0 0 4px">${frappe.utils.escape_html(__(p.name))}</h4>
-			<p class="text-muted" style="margin:0 0 12px">${__("Version {0}", [frappe.utils.escape_html(p.version || "")])}</p>
+			<p class="text-muted" style="margin:0 0 12px">${__("Version {0}", [frappe.utils.escape_html(p.label ? `${p.label} (${p.version})` : (p.version || ""))])}</p>
 			<p class="text-muted" style="margin:0">© ${new Date().getFullYear()} ${frappe.utils.escape_html(p.publisher)}. ${__("All rights reserved.")}</p>
 		</div>`);
 		d.show();
@@ -270,6 +270,23 @@ utility_billing.can = (action) => frappe.user.has_role("System Manager") || (fra
 	}
 	patch_about();
 	$(document).on("startup", patch_about);
+
+	// ---------------------------------------------------------------- 7. the version under the sidebar (2026-12-04)
+	// User: "version nos should also be mentioned at some suitable place on the UMS ... v1.1, v1.2". Clicking it opens About.
+	function version_footer() {
+		const p = frappe.boot.ub_product || {};
+		const bar = document.querySelector(".body-sidebar");
+		if (!p.label || !bar || bar.querySelector(".ub-version")) return;
+		const el = document.createElement("div");
+		el.className = "ub-version";
+		el.style.cssText = "margin-top:auto;padding:8px 12px;font-size:11px;color:var(--text-muted);cursor:pointer";
+		el.textContent = `UMS ${p.label} · ${__("Powered by SoftVerx")}`;
+		el.title = __("About");
+		el.addEventListener("click", about);
+		bar.appendChild(el);
+	}
+	$(document).on("startup", () => setTimeout(version_footer, 500));
+	frappe.router && frappe.router.on && frappe.router.on("change", () => setTimeout(version_footer, 300));
 
 	// ---------------------------------------------------------------- 7. one banner per message (increment 43)
 	// User, 2026-11-21: the Court Hold form showed its "On approval ..." banner twice. Frappe's set_headline_alert adds a banner each

@@ -150,6 +150,8 @@ class IntegrationTestComplaintJobs(JobCase):
 		self.photo(job, "Before", content=_jpeg("black"))
 		self.assertEqual(self.photo(job)["duplicate"], False)
 		self.assertEqual(self.photo(job)["duplicate"], True)  # the same photo twice is kept once
+		# v1.1 (found on staging, 2026-12-04): each photo is one file, not a copy made when the job is saved
+		self.assertEqual(frappe.db.count("File", {"attached_to_doctype": "Field Job", "attached_to_name": job}), 2)
 		self.assertRaises(frappe.ValidationError, self.step, job, "done")
 		out = self.step(job, "done", fix="Fuse replaced", note="Cut-out at the pole.")
 		self.assertEqual(out["status"], "Done")
@@ -253,6 +255,12 @@ class IntegrationTestComplaintJobs(JobCase):
 		self.step_office(complaints.reject, c.name, "The house's own wiring.")
 		self.assertEqual(frappe.db.get_value("Field Job", again, ["status", "ended_reason"]), ("Cancelled", "Complaint rejected"))
 		# a job assigned through the job screen goes through its complaint
+		# v1.1: a job whose complaint the office resolved reads as closed by the office, not cancelled (field app test on staging)
+		fourth_c = self.register(self.type("Electricity", "Meter burnt, stopped or display off"))  # another problem at the same house
+		fourth = self.job_of(fourth_c)
+		self.step(fourth, "accept")
+		self.step_office(complaints.resolve, fourth_c.name, "Fixed from the substation.")
+		self.assertEqual(self.jobs(held=[fourth])["gone"], [{"id": fourth, "reason": "Closed by the office: Resolved at the office"}])
 		third = self.job_of(self.register(self.voltage))
 		self.step_office(fieldjobs.assign, third, user=FIELD_STAFF_2)
 		self.assertEqual(frappe.db.get_value("Field Job", third, "assigned_to"), FIELD_STAFF_2)

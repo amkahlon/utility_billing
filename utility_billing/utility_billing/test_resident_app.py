@@ -292,6 +292,10 @@ class IntegrationTestComplaintsAndServices(ResidentCase):
 		complaints.create_starting_list(SOC)
 		token = self.sign_up()["token"]
 		deps = {d["name"]: d for d in self.call(api.complaint_types, token, house=self.prop)["departments"]}
+		# v1.1 (found on staging): the starting list's order, "Other" last in every department
+		self.assertEqual(deps["Electricity"]["types"][0]["name"], "Sparking, live wire or fire")
+		for d in deps.values():
+			self.assertEqual(d["types"][-1]["name"], complaints.OTHER, d["name"])
 		voltage = next(t["id"] for t in deps["Electricity"]["types"] if t["name"] == "Low or high voltage")
 		c = self.call(api.new_complaint, token, house=self.prop, complaint_type=voltage, note="Lights dim", photo_b64=jpeg_b64(), app_id="APP-CMP-0001")
 		again = self.call(api.new_complaint, token, house=self.prop, complaint_type=voltage, app_id="APP-CMP-0001")
@@ -309,6 +313,10 @@ class IntegrationTestComplaintsAndServices(ResidentCase):
 		frappe.set_user("Administrator")
 		done = self.call(api.confirm, token, name=c["id"], rating=5)
 		self.assertEqual((done["status"], done["rating"]), ("Closed", 5))
+		# v1.1 (user, 2026-12-04: "No, not after rating"): no "Not fixed" once the resident confirmed it; the office still can
+		self.assertFalse(done["can_reopen"])
+		self.assertRaises(api.R.Refused, self.call, api.not_fixed, token, name=c["id"], reason="Again")
+		self.assertEqual(frappe.db.get_value("Complaint", c["id"], "status"), "Closed")
 		# CMP-14: only the notes meant for the resident; no staff names (found in the app's emulator run)
 		self.assertEqual({h["action"] for h in done["history"] if h["note"]} - complaints.PUBLIC_NOTES, set())
 		self.assertIn("Loose connection fixed.", [h["note"] for h in done["history"]])
@@ -397,6 +405,13 @@ class IntegrationTestAppRequestsOfDecember4(ResidentCase):
 		frappe.db.set_value("Resident House", {"resident": other["resident"]["id"]}, "status", "Ended")
 		self.assertRaises(frappe.PermissionError, self.call, api.bill_pdf, other["token"], bill=cb)
 		self.assertRaises(frappe.PermissionError, self.call, api.bills, other["token"], account=ba.name)
+
+	def test_a_renumbered_house_shows_its_new_number(self):
+		"""v1.1 (found on staging, 2026-12-04): the app shows the house's number and block as they are now, not as at linking."""
+		token = self.sign_up()["token"]
+		frappe.db.set_value("Property", self.prop, {"property_no": "12", "block": "C"})
+		h = next(x for x in self.call(api.houses, token)["houses"] if x["house"] == self.prop)
+		self.assertEqual((h["house_no"], h["block"]), ("12", "C"))
 
 	def test_other_is_in_every_department_and_a_patch_adds_it(self):
 		"""User: "Report a problem should have last option as 'Other' if there is no listed category relates to a problem"."""

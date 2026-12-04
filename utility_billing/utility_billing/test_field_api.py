@@ -430,11 +430,15 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		by_ref = {a["reference_no"]: a for a in out["assignments"]}
 		self.assertEqual({by_ref[c]["profile_id"] for c in (self.plain, self.solar, self.tou)}, {"UNIVERSAL"})
 		# increment 76: by default the total, MDI, and a net meter's total export; nothing else is on the phone
-		self.assertEqual(by_ref[self.plain]["required_registers"], ["KWH_TOTAL", "MDI_KW"])
+		# v1.1 (user, 2026-12-04: "Yes, optional"): a single-phase meter is offered MDI but not made to give it
+		self.assertEqual(frappe.db.get_value("Meter", frappe.db.get_value("Connection", self.plain, "current_meter"), "meter_type") or "Single Phase",
+		                 "Single Phase")
+		self.assertEqual((by_ref[self.plain]["required_registers"], by_ref[self.plain]["offered_registers"]), (["KWH_TOTAL"], ["KWH_TOTAL", "MDI_KW"]))
 		self.assertEqual(by_ref[self.solar]["required_registers"], ["KWH_TOTAL", "KWH_EXPORT", "MDI_KW"])
 		self.assertEqual(by_ref[self.tou]["required_registers"], ["KWH_TOTAL", "MDI_KW"])
-		for c in (self.plain, self.solar, self.tou):
+		for c in (self.solar, self.tou):
 			self.assertEqual(by_ref[c]["offered_registers"], by_ref[c]["required_registers"])
+		for c in (self.plain, self.solar, self.tou):
 			self.assertEqual(by_ref[c]["kind"], "consumer")
 		# increment 72's readings, where the society switches them on: peak and off-peak, a net meter's in both directions
 		self.settings(read_tou=1, read_kvarh=1)
@@ -531,6 +535,26 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		patch.execute()  # a second run changes nothing
 		p.reload()
 		self.assertEqual((len(p.registers), p.version), (8, version + 1))
+
+	def test_mdi_becomes_optional_on_single_phase_meters_on_an_existing_site(self):
+		"""v1.1: a site whose profile still requires MDI of every meter gets the new rule; a rule an administrator chose stays."""
+		from utility_billing.install import MDI_REQUIRED_FOR, UNIVERSAL  # noqa: PLC0415
+		from utility_billing.patches.v0_1 import mdi_optional_single_phase as patch  # noqa: PLC0415
+
+		p = frappe.get_doc("Meter Profile", UNIVERSAL)
+		mdi = next(r for r in p.registers if r.register_id == "MDI_KW")
+		self.assertEqual(mdi.required_for, MDI_REQUIRED_FOR)  # a new site has it already
+		mdi.required_for = "All"
+		p.save()
+		version = p.version
+		patch.execute()
+		p.reload()
+		self.assertEqual((next(r for r in p.registers if r.register_id == "MDI_KW").required_for, p.version), (MDI_REQUIRED_FOR, version + 1))
+		next(r for r in p.registers if r.register_id == "MDI_KW").required_for = "TOU"
+		p.save()
+		patch.execute()
+		p.reload()
+		self.assertEqual(next(r for r in p.registers if r.register_id == "MDI_KW").required_for, "TOU")
 
 	# ---- increment 73: the bill's snaps
 	def jpeg(self, colour):
