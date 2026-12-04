@@ -13,6 +13,10 @@ def home_page(roles=None) -> str:
 	"""Where the app opens for this user: the dashboard for those who may see it, else the screen their role works in. Meter readers
 	and cashiers used to land on the dashboard and get "No permission for Page" (bug report 2026-11-16)."""
 	roles = set(roles if roles is not None else frappe.get_roles())
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	if licensing.is_control():
+		return "ub-control"  # the SoftVerx control site opens on its own overview (v1.2)
 	if rights.can("dashboard.view", roles=roles):
 		return "ub-dashboard"
 	if "Cashier" in roles:

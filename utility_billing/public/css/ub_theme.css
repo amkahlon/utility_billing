@@ -603,3 +603,6 @@ body[data-path="login"] .web-footer, body[data-path="login"] footer { color: #94
 .ub-svc-table tr[data-open] { cursor: pointer; }
 .ub-svc-table tr[data-open]:hover td, .ub-svc-table tr[data-open]:focus-visible td { background: var(--subtle-fg, var(--control-bg)); }
 .ub-svc-table td.num, .ub-svc-table th.num { text-align: right; font-variant-numeric: tabular-nums; }
+
+/* "Flow", the platform's own AI chat (Frappe 16.63+), hidden everywhere (user, 2026-12-04); its launcher too */
+.sidebar-flow, .flow-launcher, [data-flow-launcher], #flow-root { display: none !important; }

@@ -8,6 +8,12 @@
 
 // Action rights (increment 25): what the user may do, from frappe.boot.ub_rights (utility_billing.rights.mine).
 frappe.provide("utility_billing");
+// "Flow", the platform's own AI chat (Frappe 16.63 and later): never offered (user, 2026-12-04: "hide the 'flow' menu for every UMS
+// and control site users"). UMS has its own AI add-on; Flow names the platform and asks for an AI account of its own.
+frappe.provide("frappe.flow");
+frappe.flow.can_offer = () => false;
+frappe.flow.is_enabled = () => false;
+if (frappe.boot) frappe.boot.flow_enabled = false;
 utility_billing.can = (action) => frappe.user.has_role("System Manager") || (frappe.boot.ub_rights || []).includes(action);
 
 (function () {

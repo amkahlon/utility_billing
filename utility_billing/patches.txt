@@ -39,3 +39,4 @@ utility_billing.patches.v0_1.meter_app_in_use_stays_licensed
 utility_billing.patches.v0_1.other_complaint_type
 utility_billing.patches.v0_1.load_details_optional
 utility_billing.patches.v0_1.mdi_optional_single_phase
+utility_billing.patches.v0_1.no_email_link_sign_in

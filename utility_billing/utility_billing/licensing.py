@@ -582,3 +582,27 @@ def receivables(as_of=None) -> list[dict]:
 
 def due_date_for(invoice_date, client) -> object:
 	return add_days(invoice_date, cint(frappe.db.get_value("Licence Client", client, "payment_days")) or 15)
+
+
+# ---------------------------------------------------------------- the control site's overview (v1.2; user, 2026-12-04)
+@frappe.whitelist()
+def control_overview() -> dict:
+	"""Clients, their modules, what is owed to SoftVerx, usage received and the society directory, for the control site's Overview."""
+	if not is_control():
+		frappe.throw(_("This is the SoftVerx control site's overview."))
+	require_manager()
+	status = {s: frappe.db.count("Licence Client", {"status": s}) for s in ("Active", "Suspended", "Ended")}
+	rows = frappe.get_all("Licence AI Module", filters={"parenttype": "Licence Client"}, fields=["module", "society", "plan"])
+	modules = []
+	for m in MODULES:
+		mine = [r for r in rows if r.module == m]
+		modules.append({"module": m, "societies": len({r.society for r in mine if r.plan in (SUBSCRIBED, TRIAL)}),
+		                "trial": len([r for r in mine if r.plan == TRIAL]), "suspended": len([r for r in mine if r.plan == SUSPENDED])})
+	open_inv = frappe.get_all("Licence Invoice", filters={"status": ["in", ["Unpaid", "Part Paid", "Overdue"]]}, fields=["status", "outstanding"])
+	latest = frappe.get_all("Licence Usage", fields=["month"], order_by="month desc", limit=1)
+	return {"clients": {"active": status["Active"], "suspended": status["Suspended"], "ended": status["Ended"]},
+	        "societies": len({r.society for r in rows if r.society and r.plan in (SUBSCRIBED, TRIAL)}), "modules": modules,
+	        "invoices": {"unpaid": len(open_inv), "overdue": len([i for i in open_inv if i.status == "Overdue"]),
+	                     "outstanding": sum(flt(i.outstanding) for i in open_inv)},
+	        "usage": {"months": frappe.db.count("Licence Usage"), "latest": str(latest[0].month)[:7] if latest else None},
+	        "directory": frappe.db.count("Society Directory Entry"), "currency": "PKR"}
