@@ -194,7 +194,8 @@ def no_email_link_sign_in():
 	frappe.db.set_single_value("System Settings", "login_with_email_link", 0)
 
 
-PRODUCT_NAME = "Utility Management System"
+# The product is "Smart UMS" (user, 2026-12-04: "Yes, Smart UMS"); it was "Utility Management System" from 2026-11-15.
+PRODUCT_NAME = "Smart UMS"
 
 
 def apply_product_identity():

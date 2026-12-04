@@ -224,7 +224,7 @@ def openapi():
 			op["parameters"] = params
 			paths[f"/api/method/{spec['path']}"] = {"get": op}
 	return {"openapi": "3.0.3",
-	        "info": {"title": "Utility Management System billing API", "version": VERSION,
+	        "info": {"title": "Smart UMS billing API", "version": VERSION,
 	                 "description": "For payment channels, the customer portal and other systems. Sign in with the integration user's API key and "
 	                                "secret. Each client has scopes and societies; writes need an Idempotency-Key header. Test against the QA site."},
 	        "components": {"securitySchemes": {"token": {"type": "apiKey", "in": "header", "name": "Authorization",

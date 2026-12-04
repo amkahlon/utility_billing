@@ -260,10 +260,10 @@ utility_billing.can = (action) => frappe.user.has_role("System Manager") || (fra
 	// User, 2026-11-21: "user should not know what platform or open source tool we have used to build this application". The
 	// platform's About dialog (opened from the search bar or a keyboard shortcut) names it and its versions; ours names the product.
 	function about() {
-		const p = frappe.boot.ub_product || { name: "Utility Management System", publisher: "SoftVerx", version: "" };
+		const p = frappe.boot.ub_product || { name: "Smart UMS", publisher: "SoftVerx", version: "" };
 		const d = new frappe.ui.Dialog({ title: __("About") });
 		$(d.body).html(`<div class="ub-about">
-			<img src="/assets/utility_billing/images/utility-billing-logo.svg" alt="" style="width:48px;height:48px;margin-bottom:12px">
+			<img src="/assets/utility_billing/images/smart-ums-emblem.png" alt="" style="width:88px;height:auto;margin-bottom:12px">
 			<h4 style="margin:0 0 4px">${frappe.utils.escape_html(__(p.name))}</h4>
 			<p class="text-muted" style="margin:0 0 12px">${__("Version {0}", [frappe.utils.escape_html(p.label ? `${p.label} (${p.version})` : (p.version || ""))])}</p>
 			<p class="text-muted" style="margin:0">© ${new Date().getFullYear()} ${frappe.utils.escape_html(p.publisher)}. ${__("All rights reserved.")}</p>
@@ -286,7 +286,7 @@ utility_billing.can = (action) => frappe.user.has_role("System Manager") || (fra
 		const el = document.createElement("div");
 		el.className = "ub-version";
 		el.style.cssText = "margin-top:auto;padding:8px 12px;font-size:11px;color:var(--text-muted);cursor:pointer";
-		el.textContent = `UMS ${p.label} · ${__("Powered by SoftVerx")}`;
+		el.textContent = `Smart UMS ${p.label} · ${__("Powered by SoftVerx")}`;
 		el.title = __("About");
 		el.addEventListener("click", about);
 		bar.appendChild(el);

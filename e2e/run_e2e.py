@@ -3451,7 +3451,7 @@ def t_landing_and_identity(d: Desk):
 	   "after login the app opens (the dashboard sends a cashier to the cash counter)")
 	html = cashier.s.get(f"{URL}/desk").text
 	eq(bool(_re.search(r'"home_page":\s*"ub-cash"', html)), True, "/desk opens the cashier's own screen, not the apps screen")
-	eq(("<title>Utility Management System</title>" in html, "utility-billing-logo.svg" in html, "frappe-favicon" in html),
+	eq(("<title>Smart UMS</title>" in html, "smart-ums-" in html, "frappe-favicon" in html),
 	   (True, True, False), "the product's name and icon, not the platform's")
 	# increment 44: the cashier's sidebar lists the counter's screens, not every list the role may read
 	# read only the app's own sidebar from the boot data: the page also carries the platform's other sidebars
@@ -3468,7 +3468,7 @@ def t_landing_and_identity(d: Desk):
 	eq(apps, ["utility_billing"], "the apps a cashier is offered")
 	for page in (f"{URL}/login", f"{URL}/no-such-page"):
 		text = requests.get(page, timeout=30).text
-		eq(("frappe-favicon" in text, "utility-billing-logo.svg" in text), (False, True), f"{page.replace(URL, '')} carries the product's icon")
+		eq(("frappe-favicon" in text, "smart-ums-favicon.png" in text), (False, True), f"{page.replace(URL, '')} carries the product's icon")
 
 
 @case("QA-102", "Increment 45: a dispute taken to court closes when its court hold is approved; Held Amount is reached from the hold, not the menu")

@@ -33,12 +33,12 @@ class IntegrationTestBugReport(BillingCase):
 
 		install.apply_product_identity()
 		self.assertEqual([frappe.db.get_single_value("System Settings", f) for f in ("default_app", "app_name", "disable_standard_email_footer")],
-		                 ["utility_billing", "Utility Management System", 1])
-		self.assertEqual(frappe.db.get_single_value("Website Settings", "app_name"), "Utility Management System")
+		                 ["utility_billing", "Smart UMS", 1])
+		self.assertEqual(frappe.db.get_single_value("Website Settings", "app_name"), "Smart UMS")
 		self.assertEqual(get_route("utility_billing"), "/desk/ub-dashboard")  # login goes here; the dashboard sends others on
 		ctx = frappe.get_hooks("website_context")
 		last = lambda v: v[-1] if isinstance(v, list) else v  # noqa: E731  (hooks come as lists; the website context takes the last)
-		self.assertTrue(all("utility-billing-logo" in last(ctx[k]) for k in ("favicon", "splash_image")))
+		self.assertTrue(all("smart-ums-" in last(ctx[k]) for k in ("favicon", "splash_image")))
 		# /desk opens the user's own screen, never the apps screen; the app switcher lists only this app
 		self.assertEqual((boot.desk_home("ub-cash"), boot.desk_home("List/Connection")), ("ub-cash", "ub-dashboard"))
 
@@ -53,8 +53,8 @@ class IntegrationTestBugReport(BillingCase):
 				frappe.set_user("Administrator")
 			return info.home_page, [a["app_name"] for a in info.app_data if a["on_apps_screen"]], info.ub_product["name"]
 
-		self.assertEqual(booted(CASHIER), ("ub-cash", ["utility_billing"], "Utility Management System"))
-		self.assertEqual(booted("Administrator"), ("ub-dashboard", ["erpnext", "frappe", "utility_billing"], "Utility Management System"))
+		self.assertEqual(booted(CASHIER), ("ub-cash", ["utility_billing"], "Smart UMS"))
+		self.assertEqual(booted("Administrator"), ("ub-dashboard", ["erpnext", "frappe", "utility_billing"], "Smart UMS"))
 
 	def test_a_workflow_action_on_ticked_records_says_what_it_did(self):
 		if not approval.workflow_active("Security Deposit"):

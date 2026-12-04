@@ -1,4 +1,4 @@
-### Utility Management System
+### Smart UMS (Utility Management System)
 
 Utility management and billing for housing societies and estates (Frappe app `utility_billing`).
 
