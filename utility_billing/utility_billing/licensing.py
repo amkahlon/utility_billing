@@ -465,14 +465,23 @@ def fetch_ai_modules() -> bool:
 	if not (s.control_url and key):
 		return False
 	url = s.control_url.rstrip("/") + "/api/method/utility_billing.utility_billing.licensing.licence_status"
+	sent = directory_entries()
 	try:
-		r = requests.post(url, json={"directory": directory_entries()}, headers={KEY_HEADER: key}, timeout=30)
+		r = requests.post(url, json={"directory": sent}, headers={KEY_HEADER: key}, timeout=30)
 		reply = (r.json() or {}).get("message") or {} if r.status_code == 200 else {}
 	except Exception:  # noqa: BLE001
 		return False
 	if "ai_modules" not in reply:
 		return False
 	store_ai_modules(reply["ai_modules"], key=reply.get("ai_key"))
+	# the entries depend on the modules just received: a site's first check (or a module switched on) sent the old list, so send the
+	# new one now rather than leave the resident app's society search out of date until tomorrow (found on staging, 2026-12-04)
+	now = directory_entries()
+	if now != sent:
+		try:
+			requests.post(url, json={"directory": now}, headers={KEY_HEADER: key}, timeout=30)
+		except Exception:  # noqa: BLE001
+			pass  # the next daily check sends it
 	return True
 
 

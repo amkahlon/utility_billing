@@ -139,6 +139,8 @@ def _houses_out(resident):
 	for h in rows:
 		if h.status == R.LINKED and h.valid_until and getdate(h.valid_until) < today:
 			continue
+		if h.property:
+			h.house_no, h.block = frappe.db.get_value("Property", h.property, ["property_no", "block"]) or (h.house_no, h.block)
 		out.append({"id": h.name, "house": h.property or h.connection, "house_no": h.house_no, "block": h.block, "society": h.society,
 		            "society_name": frappe.db.get_value("Society", h.society, "society_name"), "status": h.status, "role": h.role,
 		            "reason": h.refuse_reason if h.status == R.REFUSED else None})
@@ -483,7 +485,10 @@ def outages(phone, house=None):
 # ---------------------------------------------------------------- complaints (APP-09, 10)
 @endpoint
 def complaint_types(phone, house=None):
-	"""The departments and complaint types of the house's society that are switched on (any utility or society service)."""
+	"""The departments and complaint types of the house's society that are switched on (any utility or society service), in the
+	order they were set up, "Other" last."""
+	from utility_billing.utility_billing import complaints  # noqa: PLC0415
+
 	conns = _house_conns(phone, house)
 	society = frappe.db.get_value("Connection", conns[0], "society")
 	deps = frappe.get_all("Complaint Department", filters={"society": society, "enabled": 1}, fields=["name", "department_name", "department_name_ur"],
@@ -491,7 +496,8 @@ def complaint_types(phone, house=None):
 	out = []
 	for d in deps:
 		types = frappe.get_all("Complaint Type", filters={"department": d.name, "enabled": 1},
-		                       fields=["name", "type_name", "type_name_ur", "common_area", "safety_advice", "priority"], order_by="type_name")
+		                       fields=["name", "type_name", "type_name_ur", "common_area", "safety_advice", "priority"], order_by="creation asc")
+		types.sort(key=lambda t: t.type_name == complaints.OTHER)  # "Other" last in every department (user, 2026-12-04)
 		if types:
 			out.append({"id": d.name, "name": d.department_name, "name_ur": d.department_name_ur,
 			            "types": [{"id": t.name, "name": t.type_name, "name_ur": t.type_name_ur, "common_area": cint(t.common_area),
@@ -551,11 +557,19 @@ def _complaint_out(name):
 	from utility_billing.utility_billing import complaints  # noqa: PLC0415
 
 	c = frappe.db.get_value("Complaint", name, ["name", "status", "type_name", "department_name", "due_by", "registered_on", "rating", "house_no",
-	                                             "location_note", "outage"], as_dict=True)
+	                                             "location_note", "outage", "closed_reason"], as_dict=True)
 	return {"id": c.name, "status": c.status, "type": c.type_name, "department": c.department_name, "expected_by": str(c.due_by or ""),
 	        "registered_on": str(c.registered_on or ""), "rating": cint(c.rating) or None, "where": c.house_no or c.location_note,
 	        "outage": c.outage, "history": complaints.public_timeline(c.name),
-	        "can_confirm": c.status == complaints.RESOLVED, "can_reopen": c.status in (complaints.RESOLVED, complaints.CLOSED)}
+	        "can_confirm": c.status == complaints.RESOLVED, "can_reopen": _may_reopen(c)}
+
+
+def _may_reopen(c) -> bool:
+	"""From the app: while resolved, and after an automatic close, but not once the resident confirmed and rated the fix (user,
+	2026-12-04: "No, not after rating"). The office can still reopen it."""
+	from utility_billing.utility_billing import complaints  # noqa: PLC0415
+
+	return c.status == complaints.RESOLVED or (c.status == complaints.CLOSED and c.closed_reason != complaints.CONFIRMED_BY_RESIDENT)
 
 
 def _my_complaint(phone, name):
@@ -598,6 +612,8 @@ def not_fixed(phone, name=None, reason=None):
 	from utility_billing.utility_billing import complaints  # noqa: PLC0415
 
 	_my_complaint(phone, name)
+	if not _may_reopen(frappe.db.get_value("Complaint", name, ["status", "closed_reason"], as_dict=True)):
+		frappe.throw(_("You confirmed this complaint was fixed. If there is a new problem, report it as a new complaint."), R.Refused)
 	as_system(complaints.reopen, name, reason=cstr(reason).strip() or _("The resident says it isn't fixed."))
 	return _complaint_out(name)
 

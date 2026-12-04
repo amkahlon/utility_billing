@@ -48,7 +48,7 @@ class IntegrationTestLicensing(BillingCase):
 			self.control_mode()
 			frappe.flags.licence_key = headers[licensing.KEY_HEADER]
 			try:
-				reply = licensing.licence_status() if url.endswith("licence_status") else licensing.receive_usage(**json)
+				reply = licensing.licence_status(**(json or {})) if url.endswith("licence_status") else licensing.receive_usage(**json)
 				status = 200
 			except frappe.AuthenticationError as e:
 				reply, status = {"error": str(e)}, 401
@@ -169,6 +169,16 @@ class IntegrationTestAIAddOn(IntegrationTestLicensing):
 		with patch("requests.post", side_effect=OSError("no route")):  # the control site can't be reached: what the site has stays
 			self.assertFalse(licensing.fetch_ai_modules())
 		self.assertEqual(len(frappe.get_doc("Licence Settings").ai_modules), 2)
+
+	def test_a_sites_first_check_lists_its_society_in_the_directory(self):
+		"""v1.1 (found on staging, 2026-12-04): the directory lists a society once its Resident App module arrives, on the first
+		check, not a day later. The entries depend on the module, which the site only learns from the same check."""
+		client, key = self.client(ai_modules=[{"module": licensing.RESIDENT_APP, "society": SOC, "plan": "Subscribed", "from_date": "2026-01-01"}])
+		licensing.store_ai_modules([], source="test")  # a new site: no modules yet, so nothing to list
+		self.assertEqual(licensing.directory_entries(), [])
+		with self.fake_control(key):
+			self.assertTrue(licensing.fetch_ai_modules())
+		self.assertEqual(frappe.get_all("Society Directory Entry", filters={"client": client}, pluck="society"), [SOC])
 
 	def test_monthly_rows_are_charged_each_month_annual_ones_once_a_year_and_trials_never(self):
 		self.prices()

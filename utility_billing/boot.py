@@ -4,6 +4,7 @@
 import frappe
 
 import utility_billing
+from utility_billing import version
 from utility_billing.ui_version import ui_version
 from utility_billing.utility_billing import rights
 
@@ -66,6 +67,6 @@ def boot_session(bootinfo):
 	from utility_billing.install import PRODUCT_NAME  # noqa: PLC0415
 
 	bootinfo.ub_product = {"name": PRODUCT_NAME, "publisher": "SoftVerx",
-	                       "version": utility_billing.__version__}
+	                       "version": utility_billing.__version__, "label": version.label()}
 	bootinfo.ub_rights = rights.mine()
 	bootinfo.ub_link_parents = link_parents()

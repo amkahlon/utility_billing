@@ -1,0 +1,41 @@
+# Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
+"""v1.1 (user, 2026-12-04): the version shown as v1.1, and the sign-in page's welcome, title, logo and "Powered by SoftVerx"."""
+
+import frappe
+from frappe.tests import UnitTestCase
+
+import utility_billing
+from utility_billing import version
+from utility_billing.utility_billing import licensing
+
+
+class UnitTestVersion(UnitTestCase):
+	def test_the_label_is_major_and_minor(self):
+		self.assertEqual(version.label(), "v" + ".".join(utility_billing.__version__.split(".")[:2]))
+		self.assertEqual(version.label(), "v1.1")
+
+
+class IntegrationTestSignInPage(UnitTestCase):
+	def context(self):
+		from utility_billing.www import login  # noqa: PLC0415
+
+		return login.ums_context(frappe._dict())  # the platform's own part needs a web request; ours is what is tested here
+
+	def test_a_society_site_welcomes_to_the_product_and_shows_the_version(self):
+		c = self.context()
+		self.assertEqual((c.title, c.ums_welcome, c.ums_version, c.logo),
+		                 ("AI-enabled Utility Management System", "Welcome to the AI-enabled Utility Management System.", "v1.1",
+		                  "/assets/utility_billing/images/utility-billing-logo.svg"))
+		self.assertIn("utility-billing-logo", frappe.get_hooks("app_logo_url")[-1])  # a new site's logo too
+
+	def test_the_control_site_says_what_it_is(self):
+		mode = frappe.db.get_single_value("Licence Settings", "mode")
+		frappe.db.set_single_value("Licence Settings", "mode", licensing.CONTROL)
+		frappe.clear_document_cache("Licence Settings", "Licence Settings")
+		try:
+			c = self.context()
+			self.assertEqual(c.title, "SoftVerx Control Site")
+			self.assertIn("Control Site", c.ums_welcome)
+		finally:
+			frappe.db.set_single_value("Licence Settings", "mode", mode or licensing.SITE)
+			frappe.clear_document_cache("Licence Settings", "Licence Settings")

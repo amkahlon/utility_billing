@@ -268,6 +268,8 @@ def gone_reason(job, user) -> str:
 	if job.status == DONE:
 		return _("Done")
 	if job.status == CANCELLED:
+		if job.ended_reason in (_("Resolved at the office"), _("Closed")):
+			return _("Closed by the office: {0}").format(job.ended_reason)  # not the field staff's doing (staging test, 2026-12-04)
 		return _("Cancelled: {0}").format(job.ended_reason or "")
 	if job.status == RETURNED:
 		return _("Returned: {0}").format(job.ended_reason or "")
@@ -414,7 +416,8 @@ def attach_photo(job_name, user, kind, content, digest) -> dict:
 		return {"job": job.name, "kind": kind, "file_url": job.get(field), "duplicate": True}
 	png = content[:8] == b"\x89PNG\r\n\x1a\n"
 	file = frappe.get_doc({"doctype": "File", "file_name": f"{job.name}-{kind.lower()}-{digest[:8]}.{'png' if png else 'jpg'}",
-	                       "attached_to_doctype": "Field Job", "attached_to_name": job.name, "is_private": 1, "content": content})
+	                       "attached_to_doctype": "Field Job", "attached_to_name": job.name, "attached_to_field": field, "is_private": 1,
+	                       "content": content})
 	file.insert(ignore_permissions=True)
 	job.set(field, file.file_url)
 	job.set(f"{field}_sha256", digest)

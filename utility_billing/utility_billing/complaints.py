@@ -66,6 +66,7 @@ COMMON_FIXES = {
 METER_TYPES = ("Meter burnt, stopped or display off",)
 # user, 2026-12-04: "Report a problem should have last option as 'Other' if there is no listed category relates to a problem"
 OTHER = "Other"
+CONFIRMED_BY_RESIDENT = "Confirmed by the resident"  # a complaint's closed_reason when the resident confirmed the fix
 OTHER_TYPE = (OTHER, "Normal", 72, 1, 0)
 # supply faults: linked to a recorded outage and resolved with it
 OUTAGE_TYPES = ("No supply at the house", "No supply in the street or block", "No water, or dirty water", "Low pressure or no gas")
@@ -550,7 +551,7 @@ def confirm(name: str, rating: int | str | None = None, note: str | None = None)
 	rating = cint(rating)
 	if rating and not 1 <= rating <= 5:
 		frappe.throw(_("The rating is from 1 to 5."))
-	c.status, c.closed_on, c.closed_reason = CLOSED, now_datetime(), "Confirmed by the resident"
+	c.status, c.closed_on, c.closed_reason = CLOSED, now_datetime(), CONFIRMED_BY_RESIDENT
 	c.rating, c.rating_note = rating or None, cstr(note).strip() or None
 	return _save(c, "Closed", _("Confirmed by the resident.") + (" " + _("Rating {0} of 5.").format(rating) if rating else ""), old=RESOLVED)
 

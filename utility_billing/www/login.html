@@ -1,0 +1,32 @@
+{% extends "frappe/www/login.html" %}
+{#- The platform's sign-in page with the product's welcome and "Powered by SoftVerx" and the version under the card (2026-12-04). -#}
+
+{% block head_include %}
+{{ super() }}
+<style>
+	.ums-powered { display: flex; flex-direction: column; align-items: center; gap: 6px; margin: 20px auto 0; color: rgba(255,255,255,.85); font-size: 12px; }
+	.ums-powered .ums-mark { display: inline-flex; align-items: center; gap: 8px; background: #fff; border-radius: 8px; padding: 6px 12px; }
+	.ums-powered .ums-mark span { color: #0f172a; font-size: 12px; }
+	.ums-powered img { height: 18px; width: auto; }
+</style>
+{% endblock %}
+
+{% block script %}
+{{ super() }}
+<script>
+(() => {
+	const welcome = {{ ums_welcome | tojson }};
+	document.querySelectorAll(".page-card-subtitle").forEach((p) => {
+		if (p.closest(".for-login, .for-email-login")) p.textContent = welcome;
+	});
+	if (!document.querySelector(".ums-powered")) {
+		const box = document.createElement("div");
+		box.className = "ums-powered";
+		box.innerHTML = `<div class="ums-mark"><span>{{ _("Powered by") }}</span><img src="/assets/utility_billing/images/softverx-logo.png" alt="SoftVerx"></div>`
+			+ `<div>{{ _("Utility Management System") }} {{ ums_version }}</div>`;
+		const host = document.querySelector(".page-content-wrapper") || document.querySelector("main") || document.body;
+		host.appendChild(box);
+	}
+})();
+</script>
+{% endblock %}
