@@ -6,7 +6,7 @@ from collections import OrderedDict, defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import add_months, cint, flt, getdate, nowdate
+from frappe.utils import add_months, cint, date_diff, flt, getdate, nowdate
 
 from utility_billing.utility_billing.mis import (
 	BILLING, BLOCK, EXEC, FINANCE, RECOVERY, col, month_start, pct, report, society_of, sql, total_row,
@@ -432,7 +432,10 @@ def revenue_assurance(f):
 	if view == "By Age":  # increment 83 (AI-RA-07): how long the open findings have waited
 		from utility_billing.utility_billing.mis import BANDS, band_of  # noqa: PLC0415
 
-		rows = sql(f"""select status, amount_at_risk, datediff(curdate(), date(creation)) age from `tabRA Finding` where {where} and status != 'Closed'""", values)
+		# the age counts from the site's today, not the database clock's (which can be on another date near midnight)
+		rows = sql(f"""select status, amount_at_risk, creation from `tabRA Finding` where {where} and status != 'Closed'""", values)
+		for r in rows:
+			r.age = date_diff(nowdate(), getdate(r.creation))
 		by = OrderedDict((b, {"band": _("{0} days").format(b), "findings": 0, "not_acknowledged": 0, "in_hand": 0, "escalated": 0, "at_risk": 0.0}) for b in BANDS)
 		for r in rows:
 			d = by[band_of(r.age)]

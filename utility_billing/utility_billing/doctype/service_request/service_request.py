@@ -21,6 +21,14 @@ NEEDS = {  # what each kind needs before it can be saved
 	sr_mod.DISC: ("disconnection_reason",),
 	sr_mod.MERGE: ("merge_into",),
 }
+# what only the office can fill in (the tariff category, the consumer record, the utility, the date it takes effect): a request from the
+# resident app is accepted without them, and the office fills them in before approving (found in the app's retest, 2026-12-04)
+OFFICE_FILLS = ("new_category", "new_consumer", "consumer", "utility", "effective_date")
+
+
+def missing(sr, at_approval=False) -> list[str]:
+	"""The kind's required fields still empty. From the app, those the office fills in count only at the approval."""
+	return [f for f in NEEDS.get(sr.kind, ()) if not sr.get(f) and (at_approval or not (sr.get("resident") and f in OFFICE_FILLS))]
 
 
 class ServiceRequest(Document):
@@ -52,11 +60,8 @@ class ServiceRequest(Document):
 			self.property = self.property or conn.property
 			if self.is_new():
 				self.check_status(conn.status)
-		for field in NEEDS.get(self.kind, ()):
-			if field == "new_consumer" and self.get("new_holder_name") and not self.get(field):
-				continue  # from the resident app: the name and CNIC came; the office picks or adds the consumer before the change is made
-			if not self.get(field):
-				frappe.throw(_("Enter {0} for a {1} request.").format(_(self.meta.get_label(field)), _(self.kind).lower()))
+		for field in missing(self):
+			frappe.throw(_("Enter {0} for a {1} request.").format(_(self.meta.get_label(field)), _(self.kind).lower()))
 		if self.kind == sr_mod.DISC and self.disconnection_reason != "Safety":  # the notice period, except for safety (FS-CFG-18, WF-22)
 			notice = frappe.utils.cint(frappe.db.get_value("Society", self.society, "disconnection_notice_days"))
 			earliest = frappe.utils.add_days(self.requested_on or frappe.utils.nowdate(), notice)
