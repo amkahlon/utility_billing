@@ -53,7 +53,7 @@ def where(o) -> str:
 	if o.scope == "Feeder":
 		return _("feeder {0}").format(frappe.db.get_value("Feeder", o.feeder, "feeder_name") or o.feeder)
 	if o.scope == "Transformer":
-		return _("transformer {0}").format(frappe.db.get_value("Transformer", o.transformer, "transformer_name") or o.transformer)
+		return _("transformer {0}").format(frappe.db.get_value("Transformer", o.transformer, "transformer_code") or o.transformer)
 	if o.scope == "Block":
 		return _("block {0}").format(o.block)
 	return _("the whole society")

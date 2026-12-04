@@ -10,7 +10,7 @@ from collections import Counter, defaultdict
 
 import frappe
 from frappe import _
-from frappe.utils import flt, get_datetime, get_first_day, getdate, now_datetime, time_diff_in_hours
+from frappe.utils import cint, flt, get_datetime, get_first_day, getdate, now_datetime, time_diff_in_hours
 
 from utility_billing.utility_billing import access, complaints, dashboard, licensing, rights
 
@@ -99,7 +99,7 @@ def complaints_tab(society, now):
 		tile("escalated", _("Escalated, still open"), len(escalated), None,
 		     drill("Complaint", society=society, status=workable, escalation_level=[">", 0]), "amber" if escalated else None),
 		tile("reopened", _("Reopened this month"), len(reopened), _("The resident said it wasn't fixed"), drill("Complaint", society=society, reopened_on=in_month)),
-		tile("outages", _("Current outages"), len(outages), _("{0} houses affected").format(sum(flt(o.houses_count) for o in outages)),
+		tile("outages", _("Current outages"), len(outages), _("{0} houses affected").format(sum(cint(o.houses_count) for o in outages)),
 		     drill("Outage", society=society, status="Active"), "red" if outages else None),
 	]
 
