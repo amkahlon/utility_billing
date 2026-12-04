@@ -343,6 +343,26 @@ def t_reading_entry(s: Session):
 	p.evaluate("() => frappe.pages['ub-reading-entry'].ub_reading_entry.dirty.clear()")
 
 
+def t_no_platform_menus(s: Session):
+	"""User, 2026-12-04: the sidebar header's Apps menu led to the platform with no way back; the user menu's Manage Dock and Reload
+	aren't needed. The header now goes home, and the user menu offers My Settings and Logout."""
+	p = s.page
+	s.go("contact")  # a platform screen reached by its address
+	s.idle()
+	p.locator(".body-sidebar .sidebar-header:visible").first.click()
+	p.wait_for_timeout(1500)
+	s.idle()
+	assert not p.locator(".dropdown-menu:visible, [role=menu]:visible").count(), "the header still opens a menu"
+	route, home = p.evaluate("[frappe.get_route_str(), frappe.boot.ub_home]")
+	assert route == home, f"the header went to {route}, not the user's home {home}"
+	p.locator(".sidebar-user-button").first.click()
+	p.wait_for_timeout(800)
+	menu = p.locator("[role=menu]:visible").last.inner_text()
+	assert "Logout" in menu and "Settings" in menu, f"the user menu lost Settings or Logout: {menu!r}"
+	assert "Manage" not in menu and "Reload" not in menu, f"the user menu still offers {menu!r}"
+	p.keyboard.press("Escape")
+
+
 CASES = (
 	("BR-01", "Sign in through the login form", t_sign_in),
 	("BR-02", "Sidebar lists the main screens, Migration and the Net Metering Register", t_sidebar),
@@ -360,6 +380,7 @@ CASES = (
 	("BR-14", "A form shows each banner once, however often it refreshes", t_one_banner_per_message),
 	("BR-15", "A dispute's Taken to Court button opens a court hold filled in from it", t_dispute_taken_to_court),
 	("BR-16", "Reading Entry: a smart meter is locked unless Mute is ticked; a bad reading isn't sent", t_reading_entry),
+	("BR-17", "The sidebar header goes home instead of opening the platform's menu; the user menu has no Manage Dock or Reload", t_no_platform_menus),
 )
 
 
