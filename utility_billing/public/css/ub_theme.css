@@ -201,7 +201,8 @@ body { background: var(--ub-page); color: var(--ub-ink); font-feature-settings: 
 
 /* ---------------------------------------------------------------- 4. Sign-in page */
 body[data-path="login"], body[data-path="update-password"], body[data-path="forgot-password"] {
-	background: radial-gradient(1200px 600px at 15% -10%, #1E3A8A 0%, transparent 60%), radial-gradient(900px 500px at 100% 110%, #2563EB 0%, transparent 55%), #0F172A;
+	/* dusk over a housing society: the grid, water, solar on the roofs, and a faint network in the sky (user, 2026-12-04) */
+	background: #0b1530 url("/assets/utility_billing/images/login-bg.svg") center bottom / cover no-repeat fixed;
 	min-height: 100vh; font-family: var(--font-stack);
 }
 body[data-path="login"] .page-card, body[data-path="forgot-password"] .page-card, body[data-path="update-password"] .page-card {
