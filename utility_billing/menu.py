@@ -113,9 +113,45 @@ def trim(items: list[dict], roles: set[str]) -> list[dict]:
 	return out
 
 
+# The SoftVerx control site shows only its own work (user, 2026-12-04: "control site should have only its relevant menu options";
+# "go with the proposed control site menu"): (section, [(label, link_type, link_to)]); None as section = no heading.
+CONTROL_MENU = [
+	(None, [("Overview", "Page", "ub-control")]),
+	("Clients", [("Clients", "DocType", "Licence Client")]),
+	("Invoices and Payments", [("Invoices", "DocType", "Licence Invoice"), ("Payments", "DocType", "Licence Payment"),
+	                           ("Licence Receivables", "Report", "Licence Receivables"), ("Licence Revenue", "Report", "Licence Revenue")]),
+	("Usage", [("Usage Received", "DocType", "Licence Usage")]),
+	("Society Directory", [("Society Directory", "DocType", "Society Directory Entry")]),
+	("Settings", [("Licence Settings", "DocType", "Licence Settings")]),
+	("Users and Access", [("Users", "DocType", "User"), ("Roles", "DocType", "Role"),
+	                      ("Audit Log and User Activity", "Report", "Audit Log and User Activity")]),
+]
+
+
+def control_items(items: list[dict]) -> list[dict]:
+	"""The control site's sidebar, in the shape of the app's own items (copied from its first section and link)."""
+	section = next((i for i in items if i.get("type") == "Section Break"), {"type": "Section Break"})
+	link = next((i for i in items if i.get("type") == "Link"), {"type": "Link"})
+	own = {(i.get("link_type"), i.get("link_to")): i for i in items if i.get("type") == "Link"}  # a report link carries more than a plain one
+	out = []
+	for heading, links in CONTROL_MENU:
+		if heading:
+			out.append({**section, "label": heading, "key": f"ctl-{heading}", "child": 0})
+		for label, link_type, link_to in links:
+			base = own.get((link_type, link_to)) or {**link, "filters": None, "route_options": None, "url": None}
+			out.append({**base, "label": label, "link_type": link_type, "link_to": link_to, "key": f"ctl-{link_to}",
+			            "child": 1 if heading else 0})
+	return out
+
+
 def apply(bootinfo, roles=None):
-	"""Trim the app's sidebar in the boot information (boot.boot_session)."""
+	"""Trim the app's sidebar in the boot information (boot.boot_session); on the control site, its own menu instead."""
 	roles = set(roles if roles is not None else frappe.get_roles())
 	entry = (bootinfo.get("module_sidebars") or {}).get(SIDEBAR)
 	if entry and entry.get("items"):
+		from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+		if licensing.is_control():
+			entry["items"] = control_items(entry["items"])
+			return
 		entry["items"] = trim(without_modules(entry["items"], modules_off()), roles)

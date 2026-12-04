@@ -165,6 +165,33 @@ def after_install():
 	create_default_flags()
 	allow_superseded_bill_print()
 	apply_product_identity()
+	complete_platform_setup()
+	no_email_link_sign_in()
+
+
+# The platform's own first-time setup screens are never shown: they name the platform (user, 2026-11-21: "user should not know what
+# platform ... we have used") and a fresh site opened on them (control.softverx.com, 2026-12-04). A new site is set up here with
+# Pakistan's defaults; the society's own settings are made in UMS.
+SITE_DEFAULTS = {"country": "Pakistan", "time_zone": "Asia/Karachi", "currency": "PKR", "language": "en", "date_format": "dd-mm-yyyy",
+                 "time_format": "HH:mm", "number_format": "#,###.##", "first_day_of_the_week": "Monday"}
+
+
+def complete_platform_setup():
+	"""Mark the platform's setup done, with the site defaults where none is set yet."""
+	if frappe.is_setup_complete():
+		return
+	for field, value in SITE_DEFAULTS.items():
+		if not frappe.db.get_single_value("System Settings", field):
+			frappe.db.set_single_value("System Settings", field, value)
+	frappe.db.sql("update `tabInstalled Application` set is_setup_complete = 1")
+	frappe.db.set_default("desktop:home_page", "")
+	frappe.clear_cache()
+
+
+def no_email_link_sign_in():
+	"""No "Login with Email Link" (user, 2026-12-04: "we should remove the option of login with email link"): it needs outgoing
+	e-mail, which a society's server may not have."""
+	frappe.db.set_single_value("System Settings", "login_with_email_link", 0)
 
 
 PRODUCT_NAME = "Utility Management System"
