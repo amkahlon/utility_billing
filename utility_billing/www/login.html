@@ -8,7 +8,8 @@
 	.ums-powered .ums-mark { display: inline-flex; align-items: center; gap: 8px; background: #fff; border-radius: 8px; padding: 6px 12px; }
 	.ums-powered .ums-mark span { color: #0f172a; font-size: 12px; }
 	.ums-powered img { height: 18px; width: auto; }
-</style>
+{% if ums_full_logo %}	body[data-path="login"] .page-card-head img.app-logo { width: 100%; max-width: 280px; max-height: none; height: auto; border-radius: 0; align-self: center; margin: 0 auto 4px; }
+{% endif %}</style>
 {% endblock %}
 
 {% block script %}
@@ -16,6 +17,8 @@
 <script>
 (() => {
 	const welcome = {{ ums_welcome | tojson }};
+	const cardTitle = {{ ums_card_title | tojson }};
+	if (cardTitle) document.querySelectorAll(".for-login .page-card-head h4").forEach((h) => { h.textContent = cardTitle; });
 	document.querySelectorAll(".page-card-subtitle").forEach((p) => {
 		if (p.closest(".for-login, .for-email-login")) p.textContent = welcome;
 	});
@@ -23,7 +26,7 @@
 		const box = document.createElement("div");
 		box.className = "ums-powered";
 		box.innerHTML = `<div class="ums-mark"><span>{{ _("Powered by") }}</span><img src="/assets/utility_billing/images/softverx-logo.png" alt="SoftVerx"></div>`
-			+ `<div>{{ _("Utility Management System") }} {{ ums_version }}</div>`;
+			+ `<div>Smart UMS {{ ums_version }}</div>`;
 		const host = document.querySelector(".page-content-wrapper") || document.querySelector("main") || document.body;
 		host.appendChild(box);
 	}

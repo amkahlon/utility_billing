@@ -159,7 +159,7 @@ def build(cycle: str) -> dict:
 def _readme(c, n, problems) -> str:
 	return "\n".join([
 		f"Meter photographs of reading cycle {c.name} ({c.society}, {getdate(c.billing_month).strftime('%B %Y')}).",
-		f"Archived {now_datetime().strftime('%Y-%m-%d %H:%M')} from the Utility Management System: {n} photographs, {problems} missing or changed.",
+		f"Archived {now_datetime().strftime('%Y-%m-%d %H:%M')} from Smart UMS: {n} photographs, {problems} missing or changed.",
 		"",
 		"Folders: route, then one file per photograph: <meter>_<reading date>_<kind>[_<register>]_<first 8 of its SHA-256>.",
 		"index.csv lists every photograph with its account, meter, reading, reader and time, and its SHA-256 fingerprint:",

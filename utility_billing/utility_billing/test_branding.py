@@ -24,9 +24,10 @@ class IntegrationTestSignInPage(UnitTestCase):
 	def test_a_society_site_welcomes_to_the_product_and_shows_the_version(self):
 		c = self.context()
 		self.assertEqual((c.title, c.ums_welcome, c.ums_version, c.logo),
-		                 ("AI-enabled Utility Management System", "Welcome to the AI-enabled Utility Management System.", "v1.2",
-		                  "/assets/utility_billing/images/utility-billing-logo.svg"))
-		self.assertIn("utility-billing-logo", frappe.get_hooks("app_logo_url")[-1])  # a new site's logo too
+		                 ("Smart UMS · AI-enabled Utility Management System", "Welcome to Smart UMS, the AI-enabled Utility Management System.",
+		                  "v1.2", "/assets/utility_billing/images/smart-ums-logo.png"))
+		self.assertEqual((c.ums_card_title, c.ums_full_logo), ("Sign in", True))  # the full logo carries the name
+		self.assertIn("smart-ums-emblem", frappe.get_hooks("app_logo_url")[-1])  # a new site's logo too
 
 	def test_the_control_site_says_what_it_is(self):
 		mode = frappe.db.get_single_value("Licence Settings", "mode")
@@ -36,6 +37,17 @@ class IntegrationTestSignInPage(UnitTestCase):
 			c = self.context()
 			self.assertEqual(c.title, "SoftVerx Control Site")
 			self.assertIn("Control Site", c.ums_welcome)
+			self.assertEqual((c.logo, c.ums_full_logo, c.ums_card_title), ("/assets/utility_billing/images/smart-ums-emblem.png", False, ""))
 		finally:
 			frappe.db.set_single_value("Licence Settings", "mode", mode or licensing.SITE)
 			frappe.clear_document_cache("Licence Settings", "Licence Settings")
+
+
+class IntegrationTestSidebarLabel(UnitTestCase):
+	def test_the_sidebar_header_says_smart_ums(self):
+		from utility_billing import boot, menu  # noqa: PLC0415
+
+		info = frappe._dict(module_sidebars={menu.SIDEBAR: {"name": menu.SIDEBAR, "label": menu.SIDEBAR},
+		                                     "Other": {"name": "Other", "label": "Other"}})
+		boot.label_sidebar(info)
+		self.assertEqual((info.module_sidebars[menu.SIDEBAR]["label"], info.module_sidebars["Other"]["label"]), ("Smart UMS", "Other"))

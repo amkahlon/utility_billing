@@ -1,5 +1,5 @@
 app_name = "utility_billing"
-app_title = "Utility Management System"
+app_title = "Smart UMS"
 app_publisher = "SoftVerx"
 app_description = "Utility management and billing for housing societies and estates"
 app_email = "dev@softverx.example"
@@ -14,8 +14,8 @@ app_license = "Proprietary"
 add_to_apps_screen = [
 	{
 		"name": "utility_billing",
-		"logo": "/assets/utility_billing/images/utility-billing-logo.svg",
-		"title": "Utility Management System",
+		"logo": "/assets/utility_billing/images/smart-ums-emblem.png",
+		"title": "Smart UMS",
 		"route": "/desk/ub-dashboard",
 	}
 ]
@@ -44,9 +44,9 @@ app_include_js = [f"/assets/utility_billing/js/approval.js?v={_V}", f"/assets/ut
                   f"/assets/utility_billing/js/ub_alerts.js?v={_V}"]
 boot_session = "utility_billing.boot.boot_session"
 # our own browser-tab icon and loading screen in place of the platform's (user, 2026-11-21; increment 42)
-app_logo_url = "/assets/utility_billing/images/utility-billing-logo.svg"  # new sites: the product logo on the sign-in page (found on staging, 2026-12-04)
-website_context = {"favicon": "/assets/utility_billing/images/utility-billing-logo.svg",
-                   "splash_image": "/assets/utility_billing/images/utility-billing-logo.svg"}
+app_logo_url = "/assets/utility_billing/images/smart-ums-emblem.png"  # new sites: the product logo (found on staging, 2026-12-04); Smart UMS from 2026-12-04
+website_context = {"favicon": "/assets/utility_billing/images/smart-ums-favicon.png",
+                   "splash_image": "/assets/utility_billing/images/smart-ums-emblem.png"}
 
 # include js, css files in header of web template
 # web_include_js = "/assets/utility_billing/js/utility_billing.js"

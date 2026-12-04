@@ -19,7 +19,7 @@
 	<table><tr>
 		<td style="border:0;padding:0;width:55%"><div class="box"><div class="muted">Bill to</div><b>{{ client.client_name }}</b>
 			<div>{{ (client.address or "") | replace("\n", "<br>") }}</div>{% if client.contact_name %}<div class="muted">Attn: {{ client.contact_name }}</div>{% endif %}</div></td>
-		<td style="border:0;padding:0 0 0 12px"><div class="box"><div class="muted">For</div>Utility Management System licence<br><b>{{ month }}</b></div></td>
+		<td style="border:0;padding:0 0 0 12px"><div class="box"><div class="muted">For</div>Smart UMS licence<br><b>{{ month }}</b></div></td>
 	</tr></table>
 	<table>
 		<thead><tr><th>Description</th><th class="num">Accounts</th><th class="num">Rate ({{ inv.currency }})</th><th class="num">Amount ({{ inv.currency }})</th></tr></thead>

@@ -63,6 +63,7 @@ def boot_session(bootinfo):
 	from utility_billing import menu  # noqa: PLC0415
 
 	menu.apply(bootinfo)  # each role's sidebar lists the screens it works in (increment 44)
+	label_sidebar(bootinfo)
 	if "System Manager" not in frappe.get_roles():
 		# the sidebar's app switcher lists only this app: not the platform ("Framework") or another app installed beside it
 		for app in bootinfo.get("app_data") or []:
@@ -74,3 +75,17 @@ def boot_session(bootinfo):
 	                       "version": utility_billing.__version__, "label": version.label()}
 	bootinfo.ub_rights = rights.mine()
 	bootinfo.ub_link_parents = link_parents()
+
+
+def label_sidebar(bootinfo):
+	"""The sidebar's header says "Smart UMS" (user, 2026-12-04: "Yes, Smart UMS"), or "SoftVerx Control" on the control site. The
+	sidebar record keeps its name, "Utility Management System", because the name is part of every desk address; only the label
+	the desk shows changes."""
+	from utility_billing import menu  # noqa: PLC0415
+	from utility_billing.install import PRODUCT_NAME  # noqa: PLC0415
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	label = "SoftVerx Control" if licensing.is_control() else PRODUCT_NAME
+	for entry in (bootinfo.get("module_sidebars") or {}).values():
+		if isinstance(entry, dict) and entry.get("name") == menu.SIDEBAR:
+			entry["label"] = label

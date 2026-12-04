@@ -64,6 +64,10 @@ body { background: var(--ub-page); color: var(--ub-ink); font-feature-settings: 
 .body-sidebar .divider { border-color: #1E293B; }
 .body-sidebar .notification-count { background: #2563EB; color: #FFFFFF; }
 .body-sidebar .header-logo, .body-sidebar .header-logo .app-logo { border-radius: 8px; }
+/* the header and the signed-in user stay readable on the navy sidebar: the platform turned the header white when hovered or open,
+   under white text, and drew the user's name in near-black (seen on the control site, 2026-12-04) */
+.body-sidebar .sidebar-header.hover, .body-sidebar .sidebar-header:hover, .body-sidebar .sidebar-header.active-sidebar { background: var(--ub-navy-hover) !important; }
+.body-sidebar .avatar-name-email, .body-sidebar .avatar-name-email span, .body-sidebar .avatar-name-email div { color: #E2E8F0 !important; }
 
 /* Buttons, inputs, pills */
 .btn { border-radius: 8px; font-weight: 500; transition: background .12s ease, box-shadow .12s ease; }
@@ -607,3 +611,8 @@ body[data-path="login"] .web-footer, body[data-path="login"] footer { color: #94
 
 /* "Flow", the platform's own AI chat (Frappe 16.63+), hidden everywhere (user, 2026-12-04); its launcher too */
 .sidebar-flow, .flow-launcher, [data-flow-launcher], #flow-root { display: none !important; }
+
+/* The record screen's right-hand panel keeps only what UMS uses (user, 2026-12-04: "Right side bar showing assignment, attachment etc
+   appears on most of the screens, do we really need it anywhere?", then "Hide all but Attachments"). Attachments stay: meter and job
+   photos, resident complaint photos and bill PDFs are kept there. Assign, Tags, Share and the heart are never used. */
+.form-sidebar .form-assignments, .form-sidebar .form-tags, .form-sidebar .form-shared, .form-sidebar .form-stats-likes { display: none !important; }
