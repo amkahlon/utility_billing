@@ -277,6 +277,41 @@ utility_billing.can = (action) => frappe.user.has_role("System Manager") || (fra
 	patch_about();
 	$(document).on("startup", patch_about);
 
+	// ---------------------------------------------------------------- 7a. no platform menus (2026-12-04)
+	// User: "by clicking on utility management system and then selecting frappe from Apps, there is no option to back to the UMS
+	// menu. i think these options should not be displayed". The sidebar header's menu (Apps, Edit Sidebar, Help) is not offered to
+	// anyone; a click on the header goes to the user's own home screen instead, so a platform screen reached by its address is one
+	// click from UMS. The rail's header uses the same method.
+	if (frappe.ui.SidebarHeader && !frappe.ui.SidebarHeader.prototype.ub_home_header) {
+		frappe.ui.SidebarHeader.prototype.ub_home_header = true;
+		frappe.ui.SidebarHeader.prototype.attach_menu = function (wrapper) {
+			$(wrapper).off("click.ub_home").on("click.ub_home", (e) => {
+				e.preventDefault();
+				e.stopPropagation();
+				frappe.set_route(frappe.boot.ub_home || "ub-dashboard");  // the user's own UMS home (boot.home_page)
+			});
+			return { ub_home: true };  // setup_menu keeps it, so the header is bound once
+		};
+	}
+	// User: "logout button also has some more neighbors, remove if they are not required". The user menu keeps My Settings (where a
+	// user changes their own password) and Logout; Manage Dock (the platform's icon rail) and Reload (a page refresh does the same)
+	// go. Only the menu that holds Logout is touched.
+	const UB_USER_MENU_DROP = new Set(["workspace-selector", "reload"]);
+	const has_logout = (opts) => opts.some((o) => o && (o.name === "logout" || (Array.isArray(o.options) && has_logout(o.options))));
+	const drop_rows = (opts) => opts
+		.filter((o) => !(o && UB_USER_MENU_DROP.has(o.name)))
+		.map((o) => (o && Array.isArray(o.options) ? Object.assign({}, o, { options: drop_rows(o.options) }) : o));
+	if (frappe.ui.Dropdown && !frappe.ui.Dropdown.ub_user_menu) {
+		const Base = frappe.ui.Dropdown;
+		frappe.ui.Dropdown = class extends Base {
+			constructor(opts) {
+				if (opts && Array.isArray(opts.options) && has_logout(opts.options)) opts = Object.assign({}, opts, { options: drop_rows(opts.options) });
+				super(opts);
+			}
+		};
+		frappe.ui.Dropdown.ub_user_menu = true;
+	}
+
 	// ---------------------------------------------------------------- 7. the version under the sidebar (2026-12-04)
 	// User: "version nos should also be mentioned at some suitable place on the UMS ... v1.1, v1.2". Clicking it opens About.
 	function version_footer() {

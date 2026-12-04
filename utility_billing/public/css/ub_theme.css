@@ -616,3 +616,8 @@ body[data-path="login"] .web-footer, body[data-path="login"] footer { color: #94
    appears on most of the screens, do we really need it anywhere?", then "Hide all but Attachments"). Attachments stay: meter and job
    photos, resident complaint photos and bill PDFs are kept there. Assign, Tags, Share and the heart are never used. */
 .form-sidebar .form-assignments, .form-sidebar .form-tags, .form-sidebar .form-shared, .form-sidebar .form-stats-likes { display: none !important; }
+
+/* the sidebar header is a way home, not a menu (user, 2026-12-04): no chevron */
+.body-sidebar .sidebar-header .drop-icon { display: none !important; }
+/* the user button stays navy while its menu is open or hovered, under the light name */
+.body-sidebar .sidebar-user-button:hover, .body-sidebar .sidebar-user-button.user-menu-active { background: var(--ub-navy-hover) !important; }
