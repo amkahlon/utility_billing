@@ -2,7 +2,7 @@
 # install the app on a new site, run the unit and integration tests, then the HTTP end-to-end suite against a running server.
 # It is the regression gate's test part on a clean machine; the ERPNext clash check and the visual check stay with the local gate.
 # Faster (user, 2026-12-04: "cut short these 25 minutes"): the unit and integration tests are split into four parts by Frappe's
-# run-parallel-tests and run on four machines at once, and the end-to-end and browser suites run on a fifth beside them. Each
+# run-parallel-tests and run on six machines at once, and the end-to-end and browser suites run on a seventh beside them. Each
 # machine builds its own fresh bench and site. One run used to take 25 minutes, 20 of them the tests one after another.
 name: CI
 
@@ -21,16 +21,19 @@ permissions:
 
 jobs:
   tests:
-    name: ${{ matrix.part == 'e2e' && 'End to end and browser' || format('Tests, part {0} of 4', matrix.part) }}
+    name: ${{ matrix.part == 'e2e' && 'End to end and browser' || format('Tests, part {0} of 6', matrix.part) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false  # a failure in one part still lets the others report theirs
       matrix:
-        part: ["1", "2", "3", "4", "e2e"]
+        part: ["1", "2", "3", "4", "5", "6", "e2e"]
     env:
       SITE: qa.localhost
       DB_ROOT_PASSWORD: ci-root  # a throwaway database inside this job
+      # the machine's clock in the site's time zone: the end-to-end suite takes "today" from it, and from 19:00 to 24:00 UTC the
+      # date in Pakistan is already tomorrow (QA-68 and QA-100 failed at 00:03 PKT on 2026-12-05)
+      TZ: Asia/Karachi
 
     services:
       mariadb:
@@ -122,9 +125,9 @@ jobs:
         if: matrix.part != 'e2e'
         working-directory: /home/runner/frappe-bench
         run: |
-          # The test files are split into four by their number of tests. This part prints "Tests: N, Failing: 0, Errors: 0" and
+          # The test files are split into six by their number of tests (Frappe keeps them in order, so the slow ones cluster). This part prints "Tests: N, Failing: 0, Errors: 0" and
           # exits 0 only when all of its tests passed (the same check as e2e/regression.sh).
-          bench --site "$SITE" run-parallel-tests --app utility_billing --build-number "${{ matrix.part }}" --total-builds 4 > "$HOME/tests.log" 2>&1 || status=$?
+          bench --site "$SITE" run-parallel-tests --app utility_billing --build-number "${{ matrix.part }}" --total-builds 6 > "$HOME/tests.log" 2>&1 || status=$?
           sed -i "s/\x1b\[[0-9;]*m//g" "$HOME/tests.log"
           line=$(grep -E "^Tests: [0-9]+, Failing: [0-9]+, Errors: [0-9]+" "$HOME/tests.log" | tail -1 || true)
           echo "part ${{ matrix.part }}: ${line:-NO RESULT}"
