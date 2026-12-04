@@ -292,6 +292,12 @@ class IntegrationTestOutages(ClockCase):
 		self.assertRaises(frappe.ValidationError, self.outage, block="ZZ")  # nobody behind it
 		self.assertRaises(frappe.ValidationError, self.outage, block=None)
 		self.assertRaises(frappe.ValidationError, self.outage, scope="Feeder")
+		# a transformer's outage names it by its code (Transformer has no name field; found making the deck's sample data, 2026-12-04)
+		feeder = frappe.get_doc({"doctype": "Feeder", "society": SOC, "feeder_code": "F-CLK", "feeder_name": "Clock feeder"}).insert().name
+		tx = frappe.get_doc({"doctype": "Transformer", "society": SOC, "transformer_code": "TX-CLK", "feeder": feeder, "kva_rating": 200}).insert().name
+		frappe.db.set_value("Connection", self.conn, {"feeder": feeder, "transformer": tx})
+		o = self.outage(scope="Transformer", transformer=tx, block=None)
+		self.assertEqual((o.houses_count, o.outage_title), (1, "transformer TX-CLK, transformer fault"))
 		self.assertEqual(self.step(COMPLAINT_OFFICER, outages.preview, SOC, "Block", block="n")["houses"], 1)
 		self.assertEqual(outages.affected(frappe._dict(society=SOC, scope="Block", block="N", utility="Water")), [])  # another utility's accounts
 
