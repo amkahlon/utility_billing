@@ -1,9 +1,11 @@
 # CI (review of 2026-11-18, step 3): on every push to main and every pull request, build a fresh bench (Frappe 16, no ERPNext),
 # install the app on a new site, run the unit and integration tests, then the HTTP end-to-end suite against a running server.
 # It is the regression gate's test part on a clean machine; the ERPNext clash check and the visual check stay with the local gate.
-# Faster (user, 2026-12-04: "cut short these 25 minutes"): the unit and integration tests are split into four parts by Frappe's
+# Faster (user, 2026-12-04: "cut short these 25 minutes"): the unit and integration tests are split into six parts by Frappe's
 # run-parallel-tests and run on six machines at once, and the end-to-end and browser suites run on a seventh beside them. Each
 # machine builds its own fresh bench and site. One run used to take 25 minutes, 20 of them the tests one after another.
+# A push or pull request always runs every job. A run started by hand can run only some (user, 2026-12-05: "should run for only
+# 2 fixes", then "Yes, add it"), e.g. only the end to end:  gh workflow run CI -R amkahlon/utility_billing -f parts=e2e
 name: CI
 
 on:
@@ -11,23 +13,48 @@ on:
     branches: [main]
   pull_request:
   workflow_dispatch:
+    inputs:
+      parts:
+        description: "Which jobs: all, or some of 1-6 (test parts) and e2e, e.g. e2e or 1,3,e2e"
+        required: false
+        default: all
+        type: string
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # a run started by hand doesn't cancel the push's run on the same branch, nor the other way round
+  group: ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 permissions:
   contents: read
 
 jobs:
+  plan:
+    name: Which jobs run
+    runs-on: ubuntu-24.04
+    outputs:
+      parts: ${{ steps.pick.outputs.parts }}
+    steps:
+      - id: pick
+        env:
+          WANTED: ${{ github.event.inputs.parts || 'all' }}
+        run: |
+          if [ -z "$WANTED" ] || [ "$WANTED" = "all" ]; then
+            echo 'parts=["1","2","3","4","5","6","e2e"]' >> "$GITHUB_OUTPUT"; echo "every job"; exit 0
+          fi
+          json=$(tr ', ' '\n\n' <<< "$WANTED" | grep -E '^([1-6]|e2e)$' | sort -u | jq -R . | jq -sc .)
+          if [ "$json" = "[]" ]; then echo "::error::parts must be all, or some of 1-6 and e2e (got: $WANTED)"; exit 1; fi
+          echo "parts=$json" >> "$GITHUB_OUTPUT"; echo "only: $json"
+
   tests:
     name: ${{ matrix.part == 'e2e' && 'End to end and browser' || format('Tests, part {0} of 6', matrix.part) }}
+    needs: plan
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     strategy:
       fail-fast: false  # a failure in one part still lets the others report theirs
       matrix:
-        part: ["1", "2", "3", "4", "5", "6", "e2e"]
+        part: ${{ fromJSON(needs.plan.outputs.parts) }}
     env:
       SITE: qa.localhost
       DB_ROOT_PASSWORD: ci-root  # a throwaway database inside this job
