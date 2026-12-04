@@ -229,6 +229,10 @@ class IntegrationTestDashboard(DashboardChecks, ComplaintCase):
 		self.assertEqual(tiles["in_time"]["value"], "100%")
 		self.check_adds_up(d)
 		self.assertEqual(sum(r["cells"][1] for r in d["tables"][0]["rows"]), 3)  # by department: the open ones once each
+		# a current outage's houses are a whole number ("1 houses affected", not "1.0"; found making the deck, 2026-12-04)
+		self.step(COMPLAINT_SUPERVISOR, lambda: frappe.get_doc({"doctype": "Outage", "society": SOC, "scope": "Block", "block": "N",
+		                                                         "department": self.electricity, "cause": "transformer fault"}).insert())
+		self.assertEqual({t["key"]: t for t in self.figures("complaints")["tiles"]}["outages"]["note"], "1 houses affected")
 
 	def test_the_other_tabs_and_who_may_see_them(self):
 		servicereq.ensure_types(SOC)
