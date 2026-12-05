@@ -96,6 +96,68 @@ class IntegrationTestSettlement(BillingCase):
 		with self.assertRaises(frappe.ValidationError):
 			settlement.import_rows(f)  # nothing attached
 
+	# ---- Excel files (v1.4.8; user, 2026-12-05: "Add Excel (.xlsx) upload for settlement files")
+	def xlsx(self, rows):
+		import io
+		import datetime as dt
+		from openpyxl import Workbook
+
+		wb = Workbook()
+		ws = wb.active
+		for row in rows:
+			ws.append(row)
+		buf = io.BytesIO()
+		wb.save(buf)
+		return buf.getvalue()
+
+	def bank_sheet(self):
+		"""A bank's export: a title line and a blank line above the header, its own column names, the reference and the
+		transaction ID typed as numbers, the date as an Excel date and the amount as a number."""
+		import datetime as dt
+		return self.xlsx([["MBL Bank: collections settlement 13-11-2026"], [],
+		                  ["Transaction ID", "Consumer Reference", "Amount", "Transaction Date", "Commission"],
+		                  [9000000001, int(self.ref) if self.ref.isdigit() else self.ref, 1000, dt.datetime(2026, 11, 10), 12.5],
+		                  ["T2", self.ref, 600.0, "11-11-2026", None],
+		                  [None, None, None, None, None]])
+
+	def test_an_excel_file_is_matched_like_a_csv(self):
+		self.pay(1000, "2026-11-10", txn="9000000001")
+		self.pay(500, "2026-11-11", txn="T2")
+		f = self.import_(self.bank_sheet())
+		rows = self.rows(f)
+		self.assertEqual(set(rows), {"9000000001", "T2"})  # the number 9000000001 is not read as "9000000001.0"
+		self.assertEqual((rows["9000000001"].result, str(rows["9000000001"].paid_on), rows["9000000001"].fee), ("Matched", "2026-11-10", 12.5))
+		self.assertEqual(rows["9000000001"].reference_no, self.ref)
+		self.assertEqual((rows["T2"].result, rows["T2"].amount, rows["T2"].recorded_amount), ("Amount differs", 600, 500))
+		self.assertEqual((f.rows_in_file, f.total_amount, f.total_fees), (2, 1600, 12.5))
+
+	def test_an_attached_excel_file_is_read_from_the_form(self):
+		self.pay(1000, "2026-11-10", txn="9000000001")
+		f = self.file()
+		file_doc = frappe.get_doc({"doctype": "File", "file_name": "mbl-13-11.xlsx", "attached_to_doctype": "Settlement File",
+		                           "attached_to_name": f.name, "content": self.bank_sheet(), "is_private": 1}).insert()
+		f.settlement_file = file_doc.file_url
+		settlement.import_rows(f)
+		f.save()
+		self.assertEqual({r.txn_id: r.result for r in f.rows}, {"9000000001": "Matched", "T2": "Not recorded"})
+
+	def test_an_excel_file_that_cannot_be_read_is_refused_with_the_reason(self):
+		f = self.file()
+		for content, reason in ((b"PK\x03\x04 not really a workbook", "can't be opened"),
+		                        (self.xlsx([["Date", "Amount"], ["2026-11-10", 5]]), "Missing column(s): transaction_id"),
+		                        (self.xlsx([["transaction_id", "amount", "date"], ["X1", 5, "not a date"]]), "Line 2: Unreadable date")):
+			with self.assertRaises(frappe.ValidationError) as cm:
+				settlement.import_rows(f, content)
+			self.assertIn(reason, str(cm.exception))
+		with self.assertRaises(ValueError) as cm:
+			settlement.parse_content(b"\xd0\xcf\x11\xe0", "old.xls")
+		self.assertIn(".xlsx", str(cm.exception))
+
+	def test_a_csv_with_a_title_line_above_the_header_is_read(self):
+		self.pay(1000, "2026-11-10", txn="T1")
+		f = self.import_("Settlement for 13-11-2026,,,\n" + HEADER + f"T1,{self.ref},1000,2026-11-10\n")
+		self.assertEqual([(r.txn_id, r.result) for r in f.rows], [("T1", "Matched")])
+
 	# ---- posting and suspense (PAY-10, 11)
 	def test_unrecorded_money_is_posted_or_held_never_dropped(self):
 		f = self.sample()

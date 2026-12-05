@@ -1,8 +1,8 @@
 # Copyright (c) 2026, SoftVerx. All rights reserved. See license.txt.
 """Bank and channel settlement files, and the suspense list (increment 12; FS-PAY-10, 11, and the fee column of FS-PAY-14).
 
-A **Settlement File** holds one day's file from a bank or channel (CSV: transaction_id, reference_no, amount, date, and
-optionally fee). Importing it matches each row to the payment receipts recorded with the same channel transaction ID:
+A **Settlement File** holds one day's file from a bank or channel (CSV or Excel .xlsx: transaction_id, reference_no, amount,
+date, and optionally fee; title rows above the header are skipped). Importing it matches each row to the payment receipts recorded with the same channel transaction ID:
 - Matched: recorded for the same amount;
 - Amount differs: recorded, but for another amount;
 - Not recorded: the money reached the bank but no receipt exists;
@@ -15,6 +15,7 @@ Rows "Not recorded" are then posted as payments when their reference number is a
 can be closed only when every flagged row has an action or a remark."""
 
 import csv
+import datetime
 import io
 import re
 
@@ -28,6 +29,7 @@ from utility_billing.utility_billing import rights
 POSTERS = ["Accounts Officer"]
 HANDLERS = ["Accounts Officer", "Billing Manager"]
 TOLERANCE = 0.005
+HEADER_SEARCH = 10  # rows a bank's title, date or account lines may take above the header
 ALIASES = {
 	"txn_id": ("transaction_id", "txn_id", "transaction id", "trx_id", "transaction_no", "rrn", "stan", "tran_id"),
 	"reference_no": ("reference_no", "reference", "consumer_no", "consumer_reference", "consumer reference", "customer_ref", "reference no"),
@@ -67,14 +69,19 @@ def _norm(name: str) -> str:
 	return re.sub(r"\s+", "_", (name or "").strip().lower())
 
 
-def parse_csv(content: str) -> list[dict]:
-	"""Rows of a settlement CSV as dicts with txn_id, reference_no, amount, paid_on (date), fee. Raises ValueError with a line
-	number and reason when the file is unusable."""
-	reader = csv.reader(io.StringIO(content.lstrip("﻿")))
-	try:
-		header = [_norm(h) for h in next(reader)]
-	except StopIteration:
-		raise ValueError("The file is empty.") from None
+def _cell(value) -> str:
+	"""A cell as the text a CSV would hold. Excel gives dates as dates and numbers as numbers: a transaction ID or reference
+	typed as a number (4000001810) comes back as 4000001810.0, and a date as a datetime."""
+	if value is None:
+		return ""
+	if isinstance(value, datetime.datetime | datetime.date):
+		return value.strftime("%Y-%m-%d")
+	if isinstance(value, float) and value.is_integer():
+		return str(int(value))
+	return str(value).strip()
+
+
+def _columns(header: list[str]) -> dict:
 	index = {}
 	for key, names in ALIASES.items():
 		wanted = {_norm(n) for n in names}
@@ -82,11 +89,28 @@ def parse_csv(content: str) -> list[dict]:
 			if h in wanted:
 				index[key] = i
 				break
+	return index
+
+
+def parse_table(table) -> list[dict]:
+	"""Rows of a settlement file, given as a list of rows of cells, as dicts with txn_id, reference_no, amount, paid_on (date),
+	fee. The header is the first row naming the transaction ID, amount and date columns; rows above it (a bank's title) are
+	skipped. Raises ValueError with a line number and reason when the file is unusable."""
+	table = [[_cell(c) for c in row] for row in table]
+	first = next((n for n, row in enumerate(table) if any(row)), None)
+	if first is None:
+		raise ValueError("The file is empty.")
+	head = first
+	for n in range(first, min(len(table), first + HEADER_SEARCH)):
+		if all(k in _columns([_norm(h) for h in table[n]]) for k in ("txn_id", "amount", "paid_on")):
+			head = n
+			break
+	index = _columns([_norm(h) for h in table[head]])
 	missing = [k for k in ("txn_id", "amount", "paid_on") if k not in index]
 	if missing:
 		raise ValueError("Missing column(s): " + ", ".join({"txn_id": "transaction_id", "amount": "amount", "paid_on": "date"}[k] for k in missing))
 	rows = []
-	for n, line in enumerate(reader, start=2):
+	for n, line in enumerate(table[head + 1:], start=head + 2):
 		if not any(c.strip() for c in line):
 			continue
 		get = lambda k: line[index[k]].strip() if k in index and index[k] < len(line) else ""  # noqa: E731
@@ -100,6 +124,36 @@ def parse_csv(content: str) -> list[dict]:
 	if not rows:
 		raise ValueError("The file has no rows.")
 	return rows
+
+
+def parse_csv(content: str) -> list[dict]:
+	return parse_table(csv.reader(io.StringIO(content.lstrip("﻿"))))
+
+
+def parse_xlsx(content: bytes) -> list[dict]:
+	"""The first sheet of an Excel (.xlsx) file."""
+	from frappe.utils.xlsxutils import read_xlsx_file_from_attached_file  # noqa: PLC0415
+
+	try:
+		table = read_xlsx_file_from_attached_file(fcontent=content, read_only=True)
+	except Exception:
+		raise ValueError("The Excel file can't be opened. Save it as .xlsx (Excel Workbook) or CSV.") from None
+	return parse_table(table or [])
+
+
+def parse_content(content, name: str = "") -> list[dict]:
+	"""A settlement file's rows from its content: Excel when it is an .xlsx (a ZIP, starting "PK"), else CSV text."""
+	name = (name or "").lower()
+	if name.endswith(".xls"):
+		raise ValueError("Old Excel files (.xls) can't be read. Save the file as .xlsx (Excel Workbook) or CSV.")
+	if isinstance(content, bytes):
+		if name.endswith(".xlsx") or content[:2] == b"PK":
+			return parse_xlsx(content)
+		try:
+			content = content.decode("utf-8-sig")
+		except UnicodeDecodeError:
+			content = content.decode("latin-1")
+	return parse_csv(content)
 
 
 def classify(rows, recorded) -> list[str]:
@@ -147,17 +201,11 @@ def recorded_receipts(society, mode):
 	                          and docstatus in (1, 2)""", (society, mode), as_dict=True)
 
 
-def read_file(doc) -> str:
+def read_file(doc) -> list[dict]:
 	if not doc.settlement_file:
-		frappe.throw(_("Attach the settlement file (CSV) first."))
+		frappe.throw(_("Attach the settlement file (CSV or Excel) first."))
 	file_doc = frappe.get_doc("File", {"file_url": doc.settlement_file})
-	raw = file_doc.get_content()
-	if isinstance(raw, bytes):
-		try:
-			return raw.decode("utf-8-sig")
-		except UnicodeDecodeError:
-			return raw.decode("latin-1")
-	return raw
+	return parse_content(file_doc.get_content(), file_doc.file_name or doc.settlement_file)
 
 
 def import_rows(doc, content: str | None = None):
@@ -165,7 +213,7 @@ def import_rows(doc, content: str | None = None):
 	if doc.status == "Closed":
 		frappe.throw(_("This settlement file is closed."))
 	try:
-		rows = parse_csv(content if content is not None else read_file(doc))
+		rows = parse_content(content) if content is not None else read_file(doc)
 	except ValueError as e:
 		frappe.throw(_("The settlement file can't be read: {0}").format(str(e)))
 	receipts = recorded_receipts(doc.society, doc.mode)

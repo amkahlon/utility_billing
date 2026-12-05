@@ -94,8 +94,8 @@
   {
    "fieldname": "settlement_file",
    "fieldtype": "Attach",
-   "label": "File (CSV)",
-   "description": "Columns: transaction_id, reference_no, amount, date (YYYY-MM-DD or DD-MM-YYYY); optional: fee."
+   "label": "File (CSV or Excel)",
+   "description": "CSV or Excel (.xlsx). Columns: transaction_id, reference_no, amount, date (YYYY-MM-DD or DD-MM-YYYY, or an Excel date); optional: fee. Title rows above the header are skipped."
   },
   {
    "fieldname": "summary_section",
@@ -181,7 +181,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-14 14:00:00.000000",
+ "modified": "2026-12-06 01:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Settlement File",
