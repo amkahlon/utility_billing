@@ -264,12 +264,13 @@ def expected_text(c) -> str:
 def alert(c, users, subject, sms=False):
 	"""Tell staff about a complaint in the app (the bell), once per person and wording; for an emergency also by SMS to the mobile
 	number on their user record, through the society's message queue and at once (specification 6.3, staff notifications)."""
-	from utility_billing.utility_billing import access, notify  # noqa: PLC0415
+	from utility_billing.utility_billing import access, notify, staff_push  # noqa: PLC0415
 
 	users = [u for u in dict.fromkeys(users) if u and u not in ("Administrator", "Guest") and cint(frappe.db.get_value("User", u, "enabled"))]
 	if not users:
 		return []
 	access._notify(users, c, subject[:140])
+	staff_push.queue(users, c, subject)  # Smart Field phones (JOB-09)
 	if sms:
 		queued = []
 		for u in users:
