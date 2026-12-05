@@ -45,3 +45,21 @@ frappe.ui.form.on("Outage", {
 		}
 	},
 });
+
+// v1.5 (FS-AST-08): a corrective job on an asset, raised from this outage.
+frappe.ui.form.on("Outage", {
+	refresh(frm) {
+		const can = (frappe.boot.ub_rights || []).includes("complaints.desk") || frappe.user.has_role("System Manager");
+		if (frm.is_new() || !can || frm.doc.status === "Cancelled") return;
+		frm.add_custom_button(__("Corrective Job on an Asset"), () => frappe.prompt([
+			{ fieldname: "asset", fieldtype: "Link", label: __("Asset"), options: "Network Asset", reqd: 1,
+			  get_query: () => ({ filters: { society: frm.doc.society, status: ["!=", "Retired"] } }) },
+			{ fieldname: "what", fieldtype: "Small Text", label: __("What is wrong (empty: as recorded here)") },
+			{ fieldname: "team", fieldtype: "Link", label: __("Team"), options: "Complaint Team",
+			  get_query: () => ({ filters: { society: frm.doc.society, enabled: 1 } }) },
+			{ fieldname: "user", fieldtype: "Link", label: __("Person (optional)"), options: "User" },
+		], (v) => frappe.call({ method: "utility_billing.utility_billing.maintenance.corrective_job", freeze: true,
+			args: { ...v, source_doctype: frm.doc.doctype, source_name: frm.doc.name } })
+			.then((r) => r.message && frappe.set_route("Form", "Field Job", r.message.name)), __("Corrective job on an asset"), __("Make the Job")), __("More"));
+	},
+});

@@ -205,9 +205,28 @@ def field_tab(society, now):
 		tile("returned", _("Returned"), len(all_back), _("Couldn't be completed"), drill("Field Job", society=society, creation=in_month, status="Returned"),
 		     "amber" if all_back else None),
 	]
-	return {"tiles": tiles, "tables": [{
+	tables = [{
 		"title": _("Jobs per field staff member"), "sub": _("Jobs given this month; overdue counts every open job"),
-		"columns": [_("Field staff"), _("Assigned"), _("Done"), _("Overdue"), _("Returned"), _("To arrive"), _("To complete")], "rows": rows}]}
+		"columns": [_("Field staff"), _("Assigned"), _("Done"), _("Overdue"), _("Returned"), _("To arrive"), _("To complete")], "rows": rows}]
+	# asset maintenance (v1.5, FS-AST-07): planned work overdue and coming up, and assets that keep failing
+	from utility_billing.utility_billing import maintenance  # noqa: PLC0415
+
+	m = maintenance.dashboard(society, now)
+	faulty = [a.name for a in m.repeats]
+	tiles += [
+		tile("maintenance_overdue", _("Maintenance overdue"), len(m.overdue), _("Planned work past its date"),
+		     drill("Field Job", society=society, name=["in", m.overdue or ["-"]]), "red" if m.overdue else None),
+		tile("maintenance_soon", _("Maintenance due in 7 days"), len(m.soon), None, drill("Field Job", society=society, name=["in", m.soon or ["-"]])),
+		tile("repeated_faults", _("Assets with repeated faults"), len(faulty), _("3 or more corrective jobs in 90 days"),
+		     drill("Network Asset", society=society, name=["in", faulty or ["-"]]), "amber" if faulty else None),
+	]
+	if m.repeats:
+		tables.append({
+			"title": _("Assets with repeated faults"), "sub": _("Corrective jobs raised in the last 90 days"),
+			"columns": [_("Asset"), _("Kind"), _("Criticality"), _("Faults"), _("Maintenance cost")],
+			"rows": [{"cells": [a.asset_name, _(a.asset_type or ""), _(a.criticality or ""), a.faults, frappe.format(a.maintenance_cost, "Currency")],
+			          "drill": drill("Field Job", society=society, asset=a.name, job_kind="Corrective")} for a in m.repeats]})
+	return {"tiles": tiles, "tables": tables}
 
 
 # ---------------------------------------------------------------- the page

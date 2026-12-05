@@ -10,6 +10,10 @@
   "source_doctype",
   "source_name",
   "source_step",
+  "asset",
+  "maintenance_plan",
+  "origin_doctype",
+  "origin_name",
   "instructions",
   "safety_advice",
   "cb1",
@@ -49,11 +53,18 @@
   "meter_no",
   "meter_reading",
   "meter_mismatch",
+  "minutes_spent",
+  "running_hours",
   "cb4",
   "before_photo",
   "after_photo",
   "before_photo_sha256",
   "after_photo_sha256",
+  "sec_checks",
+  "checks",
+  "sec_parts",
+  "parts",
+  "parts_cost",
   "history_section",
   "events",
   "job_title"
@@ -74,7 +85,7 @@
    "fieldname": "job_kind",
    "fieldtype": "Select",
    "label": "From",
-   "options": "Complaint\nService request",
+   "options": "Complaint\nService request\nMaintenance\nCorrective",
    "read_only": 1,
    "in_standard_filter": 1
   },
@@ -100,6 +111,35 @@
    "label": "Request Step",
    "read_only": 1,
    "depends_on": "eval:doc.job_kind === 'Service request'"
+  },
+  {
+   "fieldname": "asset",
+   "fieldtype": "Link",
+   "label": "Asset",
+   "options": "Network Asset",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "maintenance_plan",
+   "fieldtype": "Link",
+   "label": "Maintenance Plan",
+   "options": "Maintenance Plan",
+   "read_only": 1
+  },
+  {
+   "fieldname": "origin_doctype",
+   "fieldtype": "Link",
+   "label": "Raised From (type)",
+   "options": "DocType",
+   "read_only": 1
+  },
+  {
+   "fieldname": "origin_name",
+   "fieldtype": "Dynamic Link",
+   "label": "Raised From",
+   "options": "origin_doctype",
+   "read_only": 1
   },
   {
    "fieldname": "instructions",
@@ -366,6 +406,18 @@
    "no_copy": 1
   },
   {
+   "fieldname": "minutes_spent",
+   "fieldtype": "Int",
+   "label": "Minutes Spent",
+   "read_only": 1
+  },
+  {
+   "fieldname": "running_hours",
+   "fieldtype": "Float",
+   "label": "Running Hours Read",
+   "read_only": 1
+  },
+  {
    "fieldname": "cb4",
    "fieldtype": "Column Break"
   },
@@ -400,6 +452,38 @@
    "no_copy": 1
   },
   {
+   "fieldname": "sec_checks",
+   "fieldtype": "Section Break",
+   "label": "Checklist",
+   "depends_on": "eval:doc.asset"
+  },
+  {
+   "fieldname": "checks",
+   "fieldtype": "Table",
+   "label": "Tasks",
+   "options": "Field Job Check",
+   "read_only": 1
+  },
+  {
+   "fieldname": "sec_parts",
+   "fieldtype": "Section Break",
+   "label": "Parts Used",
+   "depends_on": "eval:doc.asset"
+  },
+  {
+   "fieldname": "parts",
+   "fieldtype": "Table",
+   "label": "Parts",
+   "options": "Field Job Part",
+   "read_only": 1
+  },
+  {
+   "fieldname": "parts_cost",
+   "fieldtype": "Currency",
+   "label": "Parts Cost",
+   "read_only": 1
+  },
+  {
    "fieldname": "history_section",
    "fieldtype": "Section Break",
    "label": "History"
@@ -422,7 +506,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-03 20:00:00.000000",
+ "modified": "2026-12-05 22:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Field Job",

@@ -189,6 +189,8 @@ scheduler_events = {
 		"utility_billing.utility_billing.ai.daily",
 		# A resolved complaint the resident didn't answer closes after the society's days (increment 87, CMP-12)
 		"utility_billing.utility_billing.complaints.daily",
+		# Jobs for asset maintenance that falls due (v1.5, FS-AST-03)
+		"utility_billing.utility_billing.maintenance.daily",
 	],
 }
 
