@@ -37,7 +37,8 @@ class IntegrationTestSignInPage(UnitTestCase):
 			c = self.context()
 			self.assertEqual(c.title, "SoftVerx Control Site")
 			self.assertIn("Control Site", c.ums_welcome)
-			self.assertEqual((c.logo, c.ums_full_logo, c.ums_card_title), ("/assets/utility_billing/images/smart-ums-emblem.png", False, ""))
+			# the same full logo as a society site (user, 2026-12-05)
+			self.assertEqual((c.logo, c.ums_full_logo, c.ums_card_title), ("/assets/utility_billing/images/smart-ums-logo.png", True, "Sign in"))
 		finally:
 			frappe.db.set_single_value("Licence Settings", "mode", mode or licensing.SITE)
 			frappe.clear_document_cache("Licence Settings", "Licence Settings")
