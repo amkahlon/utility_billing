@@ -1,9 +1,26 @@
-{% extends "templates/web.html" %}
-{% block title %}Utility Smart{% endblock %}
-{% block page_content %}
-<div style="max-width: 420px; margin: 48px auto; text-align: center; font-family: inherit;">
-	<h2 style="margin-bottom: 12px;">Utility Smart</h2>
-	<p>{{ _("This code is for signing in to the Utility Smart app.") }}</p>
-	<p>{{ _("Open Utility Smart on your phone and scan the same code from the bill there.") }}</p>
-</div>
-{% endblock %}
+<!DOCTYPE html>
+{#- v1.4.6: a page of its own, not the site's web frame, whose menu and footer name the platform (no platform names in front of users). -#}
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex">
+	<title>Utility Smart</title>
+	<link rel="icon" href="/assets/utility_billing/images/smart-ums-favicon.png">
+	<style>
+		body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #1e293b; background: #f8fafc; }
+		main { max-width: 420px; margin: 0 auto; padding: 56px 24px; text-align: center; }
+		img { width: 112px; height: auto; }
+		h1 { font-size: 22px; margin: 16px 0 12px; }
+		p { font-size: 16px; line-height: 1.5; margin: 0 0 10px; }
+	</style>
+</head>
+<body>
+	<main>
+		<img src="/assets/utility_billing/images/smart-ums-emblem.png" alt="Smart UMS">
+		<h1>Utility Smart</h1>
+		<p>{{ _("This code is for signing in to the Utility Smart app.") }}</p>
+		<p>{{ _("Open Utility Smart on your phone and scan the same code from the bill there.") }}</p>
+	</main>
+</body>
+</html>

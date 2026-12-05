@@ -277,10 +277,10 @@ def month_name(v, short=False):
 	return getdate(v).strftime("%b %Y" if short else "%B %Y") if v else ""
 
 
-def qr_data_uri(text: str) -> str:
+def qr_data_uri(text: str, error: str = "M") -> str:
 	import pyqrcode
 
-	return "data:image/png;base64," + pyqrcode.create(text, error="M").png_as_base64_str(scale=4, quiet_zone=2)
+	return "data:image/png;base64," + pyqrcode.create(text, error=error).png_as_base64_str(scale=4, quiet_zone=2)
 
 
 def logo_data_uri(file_url):
@@ -494,7 +494,8 @@ def bill_context(bill, duplicate=0) -> dict:
 		"signatory": soc.get("signatory"), "signature": logo_data_uri((soc.get("signatory") or {}).get("signature")),
 		"qr": qr_data_uri(qr_text(soc, bill, ref)) if soc.get("show_qr") and ref else None,
 		"house_code": (code := app_code_of(bill, soc)),
-		"app_qr": qr_data_uri(app_signin_link(ref, code)) if code and ref else None,  # v1.4.6: one scan signs in
+		"app_qr": qr_data_uri(app_signin_link(ref, code), error="L") if code and ref else None,  # v1.4.6: one scan signs in; level L
+		# keeps the long link to fewer, larger dots at 17 mm
 		"barcode": barcode.png_data_uri(ref) if soc.get("show_barcode") and ref else None,
 		"meter_photo": meter_photo_of(bill, snap) if soc.get("show_meter_photo", True) else None,
 		"export_photo": meter_photo_of(bill, snap, "export_photo") if soc.get("show_meter_photo", True) else None,

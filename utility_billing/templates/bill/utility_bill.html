@@ -105,15 +105,15 @@
 						{%- if walk %}<div class="small strong">{{ walk | e }}</div>{% endif %}
 						{%- if barcode %}<img class="barcode" src="{{ barcode }}" alt="{{ (con.reference_no or "") | e }}">{% endif %}
 						<table class="kv" style="margin-top: 1mm;">
-							<tr><td class="k">{{ t("Bill month") }}</td><td>{{ month | e }}</td></tr>
-							<tr><td class="k">{{ t("Issue date") }}</td><td>{{ issue_date }}</td></tr>
-							<tr><td class="k">{{ t("Due date") }}</td><td class="strong">{{ due_date }}</td></tr>
+							<tr><td class="k">{{ t("Bill month") }}</td><td style="white-space: nowrap;">{{ month | e }}</td></tr>
+							<tr><td class="k">{{ t("Issue date") }}</td><td style="white-space: nowrap;">{{ issue_date }}</td></tr>
+							<tr><td class="k">{{ t("Due date") }}</td><td class="strong" style="white-space: nowrap;">{{ due_date }}</td></tr>
 						</table>
 					</td>
-					{%- if qr %}<td style="width: 25mm; padding: 2mm 2mm 0 0; text-align: center;"><img src="{{ qr }}" style="width: 23mm; height: 23mm;"></td>{% endif %}
+					{%- if qr %}{% set qmm = 21 if house_code else 23 %}<td style="width: {{ qmm + 2 }}mm; padding: 2mm 2mm 0 0; text-align: center;"><img src="{{ qr }}" style="width: {{ qmm }}mm; height: {{ qmm }}mm;"></td>{% endif %}
 					{%- if house_code %}<td style="width: 21mm; padding: 2mm 2mm 0 0; text-align: center; font-size: 6.5pt; line-height: 1.2;">
 						{%- if app_qr %}<img src="{{ app_qr }}" style="width: 17mm; height: 17mm;"><br>{{ t("Scan in Utility Smart") }}<br>{% endif %}
-						{{- t("App code") }}<br><b style="font-size: 8pt; letter-spacing: 0.5px;">{{ house_code }}</b></td>{% endif %}
+						{{- t("App code") }}<br><b style="font-size: 8pt; letter-spacing: 0.5px; white-space: nowrap;">{{ house_code }}</b></td>{% endif %}
 				</tr>
 			</table>
 		</div>
