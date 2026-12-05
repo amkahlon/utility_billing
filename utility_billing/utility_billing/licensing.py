@@ -25,6 +25,11 @@ COUNTED_STATUSES = ("Active", "Disconnected", "Closed")
 
 
 def settings():
+	# A test writes the licence's rows without committing them, and the shared cache isn't rolled back: another process on the same
+	# site (a background job queued by migrate, rendering the site's pages) can fill it with the saved rows meanwhile, and the test
+	# then reads a licence without its modules. So a test reads the document in its own transaction (v1.4.7 regression, 2026-12-05).
+	if frappe.flags.in_test:
+		return frappe.get_doc("Licence Settings")
 	return frappe.get_cached_doc("Licence Settings")
 
 
@@ -321,7 +326,8 @@ MODULES = (ADD_ON, METER_APP, COMPLAINTS, RESIDENT_APP)
 TRIAL, SUBSCRIBED, SUSPENDED = "Trial", "Subscribed", "Suspended"
 MONTHLY, ANNUAL = "Monthly", "Annual"
 NOT_SUBSCRIBED, NOT_STARTED, EXPIRED, ACTIVE = "Not subscribed", "Not started", "Expired", "Active"
-AI_FIELDS = ("module", "society", "plan", "billing", "from_date", "to_date", "fee", "key_source", "cost_cap_usd", "note")
+AI_FIELDS = ("module", "society", "plan", "billing", "from_date", "to_date", "pricing", "rate_per_account", "fee", "key_source", "cost_cap_usd", "note")
+FLAT_FEE, PER_ACCOUNT = "Flat fee", "Per account"  # v1.4.7 (user: "flat and per consumer both options should be available")
 OWN_KEY, SOFTVERX_KEY = "Society's own key", "SoftVerx key"  # (user, 2026-12-02: "offer both ... for clients ease"; increment 79)
 RANK = {ACTIVE: 5, TRIAL: 4, SUSPENDED: 3, NOT_STARTED: 2, EXPIRED: 1, NOT_SUBSCRIBED: 0}
 
@@ -545,13 +551,26 @@ def year_starting_in(from_date, to_date, month):
 	return getdate(begins)
 
 
-def ai_lines_for(client, month) -> list[dict]:
-	"""The add-on charges of a client for a month. Monthly: subscribed on any day of the month. Annual: the year's fee on the invoice of
-	the month a subscription year starts. Trials and suspended rows are free."""
+def accounts_of(usage, society=None, accounts=0) -> int | None:
+	"""The active accounts a per-account module is charged on: a society's from the month's usage report, or with no society the
+	invoice's accounts. None when a society's count isn't known (no usage report)."""
+	if not society:
+		return cint(accounts)
+	if not usage:
+		return None
+	lines = frappe.get_all("Licence Usage Line", filters={"parent": usage, "parenttype": "Licence Usage"}, fields=["society", "accounts"])
+	return sum(cint(x.accounts) for x in lines if x.society == society)
+
+
+def ai_lines_for(client, month, accounts=0, usage=None) -> list[dict]:
+	"""The module charges of a client for a month. Monthly: subscribed on any day of the month. Annual: the year's charge on the invoice
+	of the month a subscription year starts. Trials and suspended rows are free. v1.4.7: a row is a flat fee, or a rate per active
+	account (of its society, or of every society), 12 months of it on an annual row."""
 	start, end = month_start(month), get_last_day(month)
 	out = []
 	for r in frappe.get_doc("Licence Client", client).get("ai_modules") or []:
-		if r.plan != SUBSCRIBED or flt(r.fee) <= 0:
+		per_account = r.pricing == PER_ACCOUNT
+		if r.plan != SUBSCRIBED or flt(r.rate_per_account if per_account else r.fee) <= 0:
 			continue
 		who = _("for {0}").format(r.society) if r.society else _("for every society")
 		if r.billing == ANNUAL:
@@ -564,7 +583,17 @@ def ai_lines_for(client, month) -> list[dict]:
 			if getdate(r.from_date) > end or (r.to_date and getdate(r.to_date) < start):
 				continue
 			period = _("monthly, {0}").format(frappe.utils.formatdate(start, "MMMM yyyy"))
-		out.append({**{f: r.get(f) for f in AI_FIELDS}, "note": f"{who}, {period}"})
+		line = {**{f: r.get(f) for f in AI_FIELDS}, "pricing": r.pricing or FLAT_FEE, "note": f"{who}, {period}"}
+		if per_account:
+			n = accounts_of(usage, r.society, accounts)
+			if n is None:
+				line["note"] += ", " + _("no usage report for this society")
+				frappe.msgprint(_("{0} for {1} is priced per account, but there is no usage report for {2} to count its accounts: "
+				                  "it is charged on 0 accounts.").format(_(r.module or ADD_ON), r.society, frappe.utils.formatdate(start, "MMMM yyyy")),
+				                indicator="orange", alert=True)
+			line["accounts"] = cint(n)
+			line["fee"] = round(cint(n) * flt(r.rate_per_account) * (12 if r.billing == ANNUAL else 1), 2)
+		out.append(line)
 	return out
 
 

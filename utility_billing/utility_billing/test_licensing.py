@@ -288,6 +288,49 @@ class IntegrationTestAIAddOn(IntegrationTestLicensing):
 		self.assertNotIn("for D", html)
 		self.assertNotIn("for C", html)
 
+	def test_a_module_is_priced_flat_or_per_account_and_printed_under_its_own_name(self):
+		"""v1.4.7 (user: "Invoice should print module wise breakup of prices", then "flat and per consumer both options should be
+		available"): a per-account row is charged on its society's accounts from the usage report, or with no society on the invoice's
+		accounts; an annual one 12 months of the rate. Each module prints under its own name."""
+		self.prices()
+		start = LAST_MONTH.replace(day=10)
+		self.assertRaises(frappe.ValidationError, self.client, client_name="TST No Rate",  # per account needs its rate
+		                  ai_modules=[{"module": licensing.METER_APP, "plan": "Subscribed", "pricing": "Per account", "from_date": "2026-01-01"}])
+		client, key = self.client(ai_modules=[
+			{"module": licensing.METER_APP, "society": SOC, "plan": "Subscribed", "pricing": "Per account", "rate_per_account": 2, "from_date": "2026-01-01"},
+			{"module": licensing.RESIDENT_APP, "plan": "Subscribed", "pricing": "Per account", "rate_per_account": 1, "from_date": "2026-01-01"},
+			{"module": licensing.COMPLAINTS, "society": "B", "plan": "Subscribed", "billing": "Annual", "pricing": "Per account",
+			 "rate_per_account": 3, "from_date": str(start)},
+			{"society": SOC, "plan": "Subscribed", "from_date": "2026-01-01"}])  # the AI Add-on, a flat fee from the price list
+		self.assertEqual([(r.pricing, r.fee) for r in frappe.get_doc("Licence Client", client).ai_modules],
+		                 [("Per account", 0), ("Per account", 0), ("Per account", 0), ("Flat fee", 5000)])
+		self.control_mode()
+		frappe.flags.licence_key = key
+		reply = licensing.receive_usage(month=str(LAST_MONTH), site="tst", lines=[
+			{"society": SOC, "utility": "Electricity", "accounts": 120}, {"society": SOC, "utility": "Water", "accounts": 30},
+			{"society": "B", "utility": "Electricity", "accounts": 50}])
+		frappe.flags.licence_key = None
+		frappe.set_user("Administrator")
+		self.assertFalse({"fee", "rate_per_account", "pricing"} & set(reply["ai_modules"][0]))  # prices stay on the control site
+		(inv,) = licensing.raise_invoices(getdate(nowdate()).replace(day=6))
+		inv = frappe.get_doc("Licence Invoice", inv)
+		self.assertEqual([(x.module, x.pricing, x.accounts, x.fee) for x in inv.ai_lines],
+		                 [(licensing.METER_APP, "Per account", 150, 300), (licensing.RESIDENT_APP, "Per account", 200, 200),
+		                  (licensing.COMPLAINTS, "Per account", 50, 1800), (licensing.ADD_ON, "Flat fee", 0, 5000)])
+		# 200 accounts at 25 = 5,000, plus 300 + 200 + 1,800 + 5,000; 16% tax
+		self.assertEqual((inv.amount, inv.ai_amount, inv.net_amount, inv.total), (5000, 7300, 12300, 14268))
+		html = licensing.invoice_html(inv.name)
+		for part in ("Billing: active accounts in", f"Meter Reading App for {SOC}, monthly", "Resident App for every society, monthly",
+		             "Complaints and Field Jobs for B, annual", "3.00 × 12", "1,800.00", f"AI Add-on for {SOC}, monthly", "5,000.00", "14,268.00"):
+			self.assertIn(part, html, part)
+		# a hand-made invoice for a month without a usage report: a society's accounts aren't known, every society's are the invoice's
+		inv = frappe.get_doc({"doctype": "Licence Invoice", "client": client, "month": str(add_months(LAST_MONTH, -1)), "invoice_date": nowdate(),
+		                      "accounts": 10}).insert()
+		lines = {x.module: x for x in inv.ai_lines}
+		self.assertEqual((lines[licensing.METER_APP].accounts, lines[licensing.METER_APP].fee), (0, 0))
+		self.assertIn("no usage report", lines[licensing.METER_APP].note)
+		self.assertEqual((lines[licensing.RESIDENT_APP].accounts, lines[licensing.RESIDENT_APP].fee), (10, 10))
+
 	def test_a_row_cant_end_before_it_starts_or_overlap_another_for_the_same_society(self):
 		self.assertRaises(frappe.ValidationError, self.client,
 		                  ai_modules=[{"plan": "Trial", "from_date": "2026-12-10", "to_date": "2026-12-01"}])

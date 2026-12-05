@@ -26,7 +26,10 @@ PART="${PART:-all}"
 if [ "$PART" != e2e ]; then
 for site in ub.localhost test.localhost qa.localhost $SECOND; do
   echo "== migrate $site"
-  bench --site "$site" migrate > "$HOME/migrate-$site.log" 2>&1 || { echo "migrate failed, see ~/migrate-$site.log"; status=1; }
+  # the test sites skip the search index: migrate queues its rebuild as background jobs, which ran during the tests and filled
+  # the shared cache with saved settings a test had changed (v1.4.7, 2026-12-05). The dev site keeps its index.
+  skip=""; [ "$site" != ub.localhost ] && skip="--skip-search-index"
+  bench --site "$site" migrate $skip > "$HOME/migrate-$site.log" 2>&1 || { echo "migrate failed, see ~/migrate-$site.log"; status=1; }
 done
 
 echo "== DocType clash check on test.localhost (with ERPNext)"

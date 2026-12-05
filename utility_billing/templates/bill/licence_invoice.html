@@ -34,12 +34,15 @@
 			{#- v1.4.1 (user: "tax will be applied to grand amount"): the Amount column adds up to the subtotal, and the tax line says
 			    what it is taken on. Below the monthly minimum, the accounts' own amount is shown in the description, not charged. -#}
 			{% if inv.minimum_applied %}
-			<tr><td>Active accounts in {{ month }}<div class="muted">{{ money(inv.amount) }}, below the monthly minimum</div></td><td class="num">{{ "{:,}".format(inv.accounts) }}</td><td class="num">{{ money(inv.rate) }}</td><td class="num muted">not charged</td></tr>
-			<tr><td colspan="3">Monthly minimum</td><td class="num">{{ money(inv.net_amount - (inv.ai_amount or 0)) }}</td></tr>
+			<tr><td>Billing: active accounts in {{ month }}<div class="muted">{{ money(inv.amount) }}, below the monthly minimum</div></td><td class="num">{{ "{:,}".format(inv.accounts) }}</td><td class="num">{{ money(inv.rate) }}</td><td class="num muted">not charged</td></tr>
+			<tr><td colspan="3">Billing: monthly minimum</td><td class="num">{{ money(inv.net_amount - (inv.ai_amount or 0)) }}</td></tr>
 			{% else %}
-			<tr><td>Active accounts in {{ month }}</td><td class="num">{{ "{:,}".format(inv.accounts) }}</td><td class="num">{{ money(inv.rate) }}</td><td class="num">{{ money(inv.amount) }}</td></tr>
+			<tr><td>Billing: active accounts in {{ month }}</td><td class="num">{{ "{:,}".format(inv.accounts) }}</td><td class="num">{{ money(inv.rate) }}</td><td class="num">{{ money(inv.amount) }}</td></tr>
 			{% endif %}
-			{% for l in inv.ai_lines or [] %}<tr><td colspan="3">AI Add-on {{ l.note or "" }}</td><td class="num">{{ money(l.fee) }}</td></tr>{% endfor %}
+			{#- v1.4.7 (user: "Invoice should print module wise breakup of prices"): each module under its own name; a per-account one with
+			    its accounts and rate -#}
+			{% for l in inv.ai_lines or [] %}{% if l.pricing == "Per account" %}<tr><td>{{ l.module or "AI Add-on" }} {{ l.note or "" }}</td><td class="num">{{ "{:,}".format(l.accounts or 0) }}</td><td class="num">{{ money(l.rate_per_account) }}{% if l.billing == "Annual" %} × 12{% endif %}</td><td class="num">{{ money(l.fee) }}</td></tr>
+			{%- else %}<tr><td colspan="3">{{ l.module or "AI Add-on" }} {{ l.note or "" }}</td><td class="num">{{ money(l.fee) }}</td></tr>{% endif %}{% endfor %}
 			<tr><td colspan="3"><b>Subtotal</b></td><td class="num"><b>{{ money(inv.net_amount) }}</b></td></tr>
 			{% if inv.tax_amount %}<tr><td colspan="3">Tax {{ inv.tax_percent }}% on {{ money(inv.net_amount) }}</td><td class="num">{{ money(inv.tax_amount) }}</td></tr>{% endif %}
 			<tr class="total"><td colspan="3">Total due by {{ date(inv.due_date) }}</td><td class="num">{{ inv.currency }} {{ money(inv.total) }}</td></tr>
