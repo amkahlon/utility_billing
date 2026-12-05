@@ -115,9 +115,9 @@ def waiting(asset, plan, last=None) -> bool:
 	return bool(frappe.db.exists("Field Job", f))
 
 
-def make_due_jobs(society=None, today=None) -> list[str]:
+def make_due_jobs(society=None, today=None, plan=None) -> list[str]:
 	made = []
-	f = {"enabled": 1, **({"society": society} if society else {})}
+	f = {"enabled": 1, **({"society": society} if society else {}), **({"name": plan} if plan else {})}
 	for name in frappe.get_all("Maintenance Plan", filters=f, pluck="name", order_by="name"):
 		plan = frappe.get_doc("Maintenance Plan", name)
 		if not fieldjobs.module_on(plan.society):
@@ -130,6 +130,18 @@ def make_due_jobs(society=None, today=None) -> list[str]:
 				continue
 			made.append(plan_job(plan, a.name, d))
 	return made
+
+
+@frappe.whitelist(methods=["POST"])
+def make_jobs_now(plan: str):
+	"""The office makes a plan's due jobs now instead of waiting for the night's run (for example after setting the plan up)."""
+	p = frappe.get_doc("Maintenance Plan", plan)
+	licensing.require_module(licensing.COMPLAINTS, p.society)
+	rights.require("complaints.desk")
+	p.check_permission("read")
+	if not cint(p.enabled):
+		frappe.throw(_("This plan is switched off."))
+	return {"made": make_due_jobs(p.society, plan=p.name)}
 
 
 def daily():

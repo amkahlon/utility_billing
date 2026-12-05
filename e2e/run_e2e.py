@@ -3579,6 +3579,123 @@ def _notice_pdf(desk, run):
 	return reader, " ".join(" ".join(p.extract_text() for p in reader.pages).split())
 
 
+@case("QA-118", "v1.5 (FS-CFG-01, 20, 29, 31, 39): the reference format and operating model are checked; a tax is a draft until approved and gets a new version from a date; Configuration Changes lists it")
+def t_config_controls(d: Desk):
+	bm, cashier = USERS["bm"], USERS["cashier"]
+	soc = d.get("Society", S["society"])
+	expect_error(lambda: d.save_doc(dict(soc, reference_serial_digits="5")))  # 6 to 10 digits
+	expect_error(lambda: d.save_doc(dict(soc, operating_model="Resale", licence_no="", licence_valid_to="")), "licence")
+	eq((int(soc["enable_payment_channels"]), int(soc["enable_customer_api"]), int(soc["enable_sms"]), int(soc["reference_serial_digits"]), soc["reference_check_digit"]),
+	   (1, 1, 1, 8, "Luhn (mod 10)"), "a society starts with every module on and the format every number had")
+	tax = {"doctype": "Tax", "society": S["society"], "tax_name": "Version Duty", "tax_code": f"VD{RUN}", "rate": "5", "applies_to": "Charge groups",
+	       "charge_rows": [{"charge_group": "Society"}], "enabled": "0", "calculation_order": "30", "utilities": [{"utility": "Electricity"}],
+	       "effective_from": "2026-01-01"}
+	t = bm.save_doc(tax)
+	eq((t["approval_status"], int(t["version"]), t["approved_by"]), ("Draft", 1, None), "saved switched off: a draft, version 1")
+	try:
+		on = bm.save_doc(dict(bm.get("Tax", t["name"]), enabled="1"))
+		eq((on["approval_status"], on["approved_by"]), ("Approved", EMAIL["bm"]), "switching it on approves it, by the person who did")
+		expect_error(lambda: cashier.call("utility_billing.utility_billing.doctype.tax.tax.new_version", name=t["name"], effective_from="2027-01-01"))
+		expect_error(lambda: bm.call("utility_billing.utility_billing.doctype.tax.tax.new_version", name=t["name"], effective_from="2025-06-01"), "after")
+		v2 = bm.get("Tax", bm.call("utility_billing.utility_billing.doctype.tax.tax.new_version", name=t["name"], effective_from="2027-01-01"))
+		old = bm.get("Tax", t["name"])
+		eq((int(v2["version"]), v2["previous_version"], v2["tax_code"], v2["approval_status"], int(v2["enabled"]), v2["effective_from"], old["effective_to"]),
+		   (2, t["name"], t["tax_code"], "Draft", 0, "2027-01-01", "2026-12-31"), "version 2 is a draft from the date; version 1 ends the day before")
+		expect_error(lambda: bm.call("utility_billing.utility_billing.doctype.tax.tax.new_version", name=t["name"], effective_from="2028-01-01"), "newer version")
+		today = d.call("frappe.client.get_value", doctype="Tax", filters=json.dumps({"name": t["name"]}), fieldname="modified")["modified"][:10]
+		rep = d.call("frappe.desk.query_report.run", report_name="Configuration Changes",
+		             filters=json.dumps({"from_date": today, "to_date": today, "doctype": "Tax"}))
+		mine = [r for r in rep["result"] if isinstance(r, dict) and r.get("docname") == t["name"]]
+		eq(any(r.get("field") == "Effective To" and r.get("new_value") == "2026-12-31" for r in mine), True, f"the report lists the change of date: {mine[:3]}")
+		expect_error(lambda: cashier.call("frappe.desk.query_report.run", report_name="Configuration Changes", filters=json.dumps({"from_date": today, "to_date": today})))
+	finally:
+		for name in [x["name"] for x in d.s.get(f"{URL}/api/resource/Tax", params={"filters": json.dumps({"tax_code": f"VD{RUN}"})}).json()["data"]]:
+			d.save_doc(dict(d.get("Tax", name), enabled="0"))  # leave no tax in force on the test society
+
+
+@case("QA-119", "v1.5 (FS-AST-01 to 08): an asset, its maintenance plan and due job with the checklist; the office records the result with a part from the store; stock, cost and history follow; a corrective job")
+def t_asset_maintenance(d: Desk):
+	mt, fj, cm = "utility_billing.utility_billing.maintenance", "utility_billing.utility_billing.fieldjobs", "utility_billing.utility_billing.complaints"
+	soc, desk, fld = S["society"], USERS["cmp"], USERS["fld"]
+	module = "Complaints and Field Jobs"
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != module]
+	one = lambda doctype, **f: d.call("frappe.client.get_value", doctype=doctype, filters=json.dumps(f), fieldname="name")["name"]  # noqa: E731
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": module, "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		d.call(f"{cm}.create_starting_list", society=soc)
+		electricity = one("Complaint Department", society=soc, department_name="Electricity")
+		crew = d.save_doc({"doctype": "Complaint Team", "department": electricity, "team_name": f"Maintenance crew {RUN}", "members": [{"user": EMAIL["fld"]}]})["name"]
+		# the register (AST-01): a pump and its motor
+		pump = desk.save_doc({"doctype": "Network Asset", "society": soc, "asset_name": f"Booster pump {RUN}", "asset_type": "Pump", "status": "In service",
+		                      "criticality": "High", "block": "A", "location_note": "Pump house", "running_hours": "1200"})
+		motor = desk.save_doc({"doctype": "Network Asset", "society": soc, "asset_name": f"Booster pump motor {RUN}", "asset_type": "Other", "status": "In service",
+		                       "parent_asset": pump["name"]})
+		expect_error(lambda: desk.save_doc(dict(desk.get("Network Asset", pump["name"]), parent_asset=motor["name"])), "part of itself")
+		# the plan (AST-02) and its due job (AST-03)
+		plan_doc = {"doctype": "Maintenance Plan", "society": soc, "plan_name": f"Pump service {RUN}", "applies_to": "One asset", "asset": pump["name"],
+		            "interval_kind": "Months", "every": "3", "days_ahead": "7", "team": crew, "instructions": "Service the pump.",
+		            "checklist": [{"task": "Grease the bearings", "answer_kind": "Done", "required": "1"},
+		                          {"task": "Motor current", "answer_kind": "Number", "unit": "A", "required": "1", "min_value": "4", "max_value": "9"}]}
+		expect_error(lambda: desk.save_doc(dict(plan_doc, every="0")), "every")
+		plan = desk.save_doc(plan_doc)
+		expect_error(lambda: fld.call(f"{mt}.make_jobs_now", plan=plan["name"]))
+		made = desk.call(f"{mt}.make_jobs_now", plan=plan["name"])["made"]
+		eq(len(made), 1, "the plan's work is due: one job for the pump")
+		eq(desk.call(f"{mt}.make_jobs_now", plan=plan["name"])["made"], [], "one job at a time per asset and plan")
+		job = desk.get("Field Job", made[0])
+		eq((job["job_kind"], job["asset"], job["team"], job["status"], [c["task"] for c in job["checks"]]),
+		   ("Maintenance", pump["name"], crew, "Open", ["Grease the bearings", "Motor current"]), "a maintenance job with the plan's checklist")
+		# the store (AST-05): parts come in by a receipt; a movement is never changed
+		part = desk.save_doc({"doctype": "Store Part", "society": soc, "part_code": f"brg-{RUN}", "part_name": "Bearing 6204", "unit": "Nos"})
+		eq((part["part_code"], float(part["stock_qty"] or 0)), (f"BRG-{RUN}", 0.0), "a part starts with nothing in store")
+		got = desk.save_doc({"doctype": "Store Part Movement", "part": part["name"], "movement_type": "Received", "qty": "5", "unit_cost": "100"})
+		eq((float(got["balance_after"]), float(got["amount"])), (5.0, 500.0), "5 received at 100 each")
+		expect_error(lambda: desk.save_doc(dict(desk.get("Store Part Movement", got["name"]), qty="50")), "isn't changed")
+		expect_error(lambda: desk.save_doc({"doctype": "Store Part Movement", "part": part["name"], "movement_type": "Issued", "qty": "6"}), "in store")
+		# the result (AST-04), recorded at the office as its form sends it
+		checks = [{"idx": 1, "answer": "Done"}, {"idx": 2, "value": 11.5}]
+		expect_error(lambda: fld.call(f"{mt}.record_result", name=job["name"], checks=json.dumps(checks)))
+		expect_error(lambda: desk.call(f"{mt}.record_result", name=job["name"], checks=json.dumps(checks[:1])), "Motor current")
+		out = desk.call(f"{mt}.record_result", name=job["name"], checks=json.dumps(checks), parts=json.dumps([{"part": part["name"], "qty": 2}]),
+		                minutes=40, running_hours=1250, note="Serviced.")
+		done = desk.get("Field Job", job["name"])
+		eq((out["status"], [(c["answer"], int(c["out_of_range"])) for c in done["checks"]], float(done["parts_cost"]), int(done["minutes_spent"])),
+		   ("Done", [("Done", 0), ("11.5 A", 1)], 200.0, 40), "done, with the answers, the reading marked out of range, parts and time")
+		asset = desk.get("Network Asset", pump["name"])
+		eq((float(desk.get("Store Part", part["name"])["stock_qty"]), float(asset["maintenance_cost"]), float(asset["running_hours"]), len(asset["maintenance"]),
+		    bool(asset["next_maintenance"])), (3.0, 200.0, 1250.0, 1, True), "stock fell, the asset's cost rose, its hours and history are updated")
+		# a corrective job (AST-08) and the history (AST-06)
+		expect_error(lambda: desk.call(f"{mt}.corrective_job", asset=pump["name"]), "what is wrong")
+		fix = desk.call(f"{mt}.corrective_job", asset=pump["name"], what="Seal leaking", team=crew)["name"]
+		eq((desk.get("Field Job", fix)["job_kind"], desk.get("Field Job", fix)["priority"]), ("Corrective", "High"), "a corrective job on the pump")
+		h = desk.call(f"{mt}.history", asset=pump["name"])
+		eq((len(h["jobs"]), h["faults"], len(h["parts"]), [p["name"] for p in h["plans"]], [a["name"] for a in h["parts_of"]]),
+		   (2, 1, 1, [plan["name"]], [motor["name"]]), "the asset's history: its jobs, fault, part, plan and its own parts")
+		desk.call(f"{fj}.cancel", name=fix, reason="End of the test case.")  # leave nothing open on the test society
+	finally:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+
+
+@case("QA-120", "v1.5 (FS-AI-01, 04): complaint triage and the second look at meter photos are off until switched on; the rules' flags still come")
+def t_office_ai_off(d: Desk):
+	ao, cm = "utility_billing.utility_billing.ai_office", "utility_billing.utility_billing.complaints"
+	soc, desk = S["society"], USERS["cmp"]
+	module = "Complaints and Field Jobs"
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != module]
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": module, "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		d.call(f"{cm}.create_starting_list", society=soc)
+		out = desk.call(f"{ao}.suggest", society=soc, description="Bijli nahi aa rahi", connection=S["conn"]["name"])
+		eq((out["ai"], out["suggestion"], out["flags"]["duplicate_of"]), (False, None, None), "triage is off: no suggestion, and nothing sent")
+		expect_error(lambda: USERS["cashier"].call(f"{ao}.suggest", society=soc, description="x"))
+		meta = d.s.get(f"{URL}/api/method/frappe.desk.form.load.getdoctype", params={"doctype": "AI Settings"}).json()["docs"][0]
+		eq({"enable_triage", "enable_photo_check"} <= {f["fieldname"] for f in meta["fields"]}, True, "AI Settings has the two switches")
+	finally:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+
+
 # ---------------------------------------------------------------- runner
 def main():
 	global RUN

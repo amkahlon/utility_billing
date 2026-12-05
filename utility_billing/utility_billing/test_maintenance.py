@@ -78,6 +78,12 @@ class IntegrationTestDueJobs(MaintenanceCase):
 		self.assertEqual(getdate(job.due_by), getdate(add_days(nowdate(), 5)))
 		self.assertEqual([(c.task, c.answer_kind, c.unit) for c in job.checks][:2], [("Grease the bearings", "Done", None), ("Motor current", "Number", "A")])
 		self.assertEqual(maintenance.make_due_jobs(SOC), [])  # one job at a time per asset and plan
+		self.assertEqual(self.step_office(maintenance.make_jobs_now, plan.name), {"made": []})  # the office's button: the same rule
+		frappe.set_user(BILLING_OFFICER)
+		try:
+			self.assertRaises(frappe.PermissionError, maintenance.make_jobs_now, plan.name)
+		finally:
+			frappe.set_user("Administrator")
 		self.assertEqual(getdate(frappe.db.get_value("Network Asset", other.name, "next_maintenance")), getdate(add_days(nowdate(), 5)))
 
 	def test_a_plan_not_yet_due_or_switched_off_or_without_the_module_makes_none(self):
