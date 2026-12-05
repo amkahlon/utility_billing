@@ -319,8 +319,11 @@ def _push_ready() -> bool:
 @endpoint
 def register_push(device, push_token=None, platform=None):
 	"""The phone's push address for job and complaint alerts (JOB-09; it changes from time to time). Empty: no pushes."""
-	frappe.db.set_value("Reader Phone", device.name, {"push_token": cstr(push_token).strip()[:400] or None,
-	                                                  "platform": cstr(platform)[:40] or None}, update_modified=False)
+	token = cstr(push_token).strip()[:400] or None
+	if token:  # one address, one phone record: a phone signed in as someone else takes it along
+		for other in frappe.get_all("Reader Phone", filters={"push_token": token, "name": ["!=", device.name]}, pluck="name"):
+			frappe.db.set_value("Reader Phone", other, "push_token", None, update_modified=False)
+	frappe.db.set_value("Reader Phone", device.name, {"push_token": token, "platform": cstr(platform)[:40] or None}, update_modified=False)
 	return {"ok": True, "push": _push_ready()}
 
 

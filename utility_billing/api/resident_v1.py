@@ -260,8 +260,13 @@ def delete_account(phone, pin=None):
 
 @endpoint
 def register_push(phone, push_token=None, platform=None):
-	"""The phone's push address (it changes from time to time)."""
-	frappe.db.set_value("Resident Phone", phone.name, {"push_token": cstr(push_token).strip()[:400] or None, "platform": cstr(platform)[:40] or None})
+	"""The phone's push address (it changes from time to time). One address belongs to one phone record (v1.4.5): a phone that
+	signs in as another resident takes its address along, so it never gets the earlier resident's notices or two copies."""
+	token = cstr(push_token).strip()[:400] or None
+	if token:
+		for other in frappe.get_all("Resident Phone", filters={"push_token": token, "name": ["!=", phone.name]}, pluck="name"):
+			frappe.db.set_value("Resident Phone", other, "push_token", None, update_modified=False)
+	frappe.db.set_value("Resident Phone", phone.name, {"push_token": token, "platform": cstr(platform)[:40] or None})
 	return {"ok": True}
 
 

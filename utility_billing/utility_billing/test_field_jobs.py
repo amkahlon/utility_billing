@@ -376,6 +376,11 @@ class IntegrationTestStaffPush(JobCase):
 		self.assertIn("push", self.jobs()["policy"])  # the app learns whether the server can push
 		p = self.phone(self.token)
 		self.assertEqual((p.push_token, p.platform), ("fcm-staff-1", "android"))
+		# the same phone signed in as someone else takes its address along: one copy, never the earlier person's alerts
+		self.call(field_v1.register_push, self.token2, push_token="fcm-staff-1", platform="android")
+		self.assertIsNone(frappe.db.get_value("Reader Phone", p.name, "push_token"))
+		self.assertEqual(self.phone(self.token2).push_token, "fcm-staff-1")
+		self.call(field_v1.register_push, self.token, push_token="fcm-staff-1b", platform="android")
 		self.call(field_v1.logout, self.token)
 		self.assertIsNone(frappe.db.get_value("Reader Phone", p.name, "push_token"))
 

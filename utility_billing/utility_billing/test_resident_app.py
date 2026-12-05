@@ -243,6 +243,13 @@ class IntegrationTestNotices(ResidentCase):
 		out = self.sign_up()
 		resident = out["resident"]["id"]
 		self.call(api.register_push, out["token"], push_token="fcm-token-1", platform="android")
+		# v1.4.5: an address belongs to one phone record; an older record holding it (the phone signed in as someone else) loses it
+		older = frappe.copy_doc(frappe.get_doc("Resident Phone", {"push_token": "fcm-token-1"}))
+		older.update({"device_id": "OLDER-PHONE", "token_hash": None})
+		older.insert(ignore_permissions=True)
+		self.call(api.register_push, out["token"], push_token="fcm-token-1", platform="android")
+		self.assertIsNone(frappe.db.get_value("Resident Phone", older.name, "push_token"))
+		self.assertEqual(frappe.db.count("Resident Phone", {"push_token": "fcm-token-1"}), 1)
 		self.assertEqual(notify.consumer_of(self.conn).app_installed, 1)
 		(name,) = notify.notify("payment.received", self.conn, {"amount": "100", "receipt": "R-1", "balance": "0"})
 		log = frappe.get_doc("Message Log", name)
