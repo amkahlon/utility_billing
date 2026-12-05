@@ -162,6 +162,8 @@ scheduler_events = {
 		# Complaints past their time limit are escalated, hold reviews told, planned shutdowns started (increment 88)
 		"utility_billing.utility_billing.complaints.check_time_limits",
 		"utility_billing.utility_billing.outages.tick",
+		# v1.4: each society's dashboard figures worked out again after a change, so nobody waits for them
+		"utility_billing.utility_billing.dashboard.keep_warm",
 	],
 	"daily": [
 		"utility_billing.utility_billing.account.apply_surcharges",

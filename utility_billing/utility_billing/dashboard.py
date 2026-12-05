@@ -5,6 +5,8 @@ numbers already formatted, so the page only draws and the figures can be tested 
 Figures the system can't produce yet (line losses, service requests) are returned as "not recorded yet" cards, never
 as zeros: they need the DISCO bill and the service request workflow."""
 
+import functools
+
 import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, cint, cstr, flt, format_time, formatdate, get_last_day, getdate, now_datetime, nowdate
@@ -164,6 +166,11 @@ class Figures:
 		self.defaulters = defaulter_stats(society, as_of, self.aged)
 		self.before = mis.balance_totals(society, add_days(month, -1))
 
+	@functools.cached_property
+	def feeders(self):
+		"""Loss per feeder, read by a card, the attention list and the table (v1.4: once, not three times)."""
+		return losses.network_losses(self.society, self.month, "Feeder")
+
 	@property
 	def arrears(self):
 		return sum(flt(a.arrears_balance) + flt(a.surcharge_balance) + flt(a.fees_balance) for a in self.rows)
@@ -317,7 +324,7 @@ def kpis_of(society, month, series, as_of, fig=None, today=None):
 		service_card(society, as_of),
 		units_lost_card(society, month),
 		rate_card(society, month, cur),
-		feeders_card(society, month),
+		feeders_card(society, month, fig.feeders),
 	]
 
 
@@ -340,9 +347,9 @@ def rate_card(society, month, cur):
 	return kpi(_("Average billed rate"), f"Rs {rate:,.2f}/kWh", note, (BAD if rate < cost else GOOD) if cost else MUTED, round(rate, 2))
 
 
-def feeders_card(society, month):
+def feeders_card(society, month, feeder_rows=None):
 	"""Increment 74: feeders losing more than the society's high-loss level, of those with input units recorded."""
-	rows = [r for r in losses.network_losses(society, month, "Feeder") if r["item"] and flt(r["input_kwh"]) > 0]
+	rows = [r for r in (losses.network_losses(society, month, "Feeder") if feeder_rows is None else feeder_rows) if r["item"] and flt(r["input_kwh"]) > 0]
 	if not rows:
 		return kpi(_("Feeders above the loss limit"), "—", _("No feeder input recorded"), MUTED)
 	high = sum(1 for r in rows if r["status"] == losses.HIGH)
@@ -391,7 +398,7 @@ def attention_of(society, month, as_of, fig=None):
 		add("blue", _("{0} items waiting for approval").format(len(waiting)), _("The oldest has waited {0} days").format(oldest),
 		    ["query-report", "Pending Approvals"], {"society": society})
 
-	feeder_rows = losses.network_losses(society, month, "Feeder")
+	feeder_rows = fig.feeders if fig else losses.network_losses(society, month, "Feeder")
 	for r in feeder_rows:
 		if r["status"] == losses.HIGH:
 			add("red", _("{0} is losing {1}% of its energy").format(r["name"], f"{r['loss_pct']:.1f}"),
@@ -496,11 +503,11 @@ def steps_of(society, month, today):
 	return steps, footer
 
 
-def feeders_of(society, month):
+def feeders_of(society, month, feeder_rows=None):
 	"""Loss per feeder: input from the DISCO bill's feeder rows, billed from the bills; "—" where nothing is recorded."""
 	return [{"name": r["name"], "connections": r["connections"], "input_kwh": f"{r['input_kwh']:,.0f}" if r["input_kwh"] else "—",
 	         "billed_kwh": f"{r['billed_kwh']:,.0f}", "loss": f"{r['loss_pct']:.1f}%" if r["loss_pct"] is not None else "—",
-	         "status": _(r["status"]), "tone": r["tone"]} for r in losses.network_losses(society, month, "Feeder")]
+	         "status": _(r["status"]), "tone": r["tone"]} for r in (losses.network_losses(society, month, "Feeder") if feeder_rows is None else feeder_rows)]
 
 
 def channels_of(society, month):
@@ -541,6 +548,39 @@ def data_version() -> str:
 	return "|".join(cstr(frappe.db.sql(f"select max(`{f}`) from `tab{dt}`")[0][0]) for dt, f in WATCHED)
 
 
+def cache_key(society, month, today) -> str:
+	# FIGURES_VERSION: figures kept by an older release (other keys) are never handed to a newer page
+	return f"ub-dashboard:{FIGURES_VERSION}:{society}:{mis.month_start(month)}:{getdate(today)}"
+
+
+LAST_SECONDS = 7 * 86400
+
+
+def last_key(society, month) -> str:
+	"""The figures last worked out for the month, whatever the day: shown, marked stale, when none are kept for today."""
+	return f"ub-dashboard:{FIGURES_VERSION}:{society}:{mis.month_start(month)}:last"
+
+
+def keep_warm(societies=None) -> list[str]:
+	"""v1.4 (user, 2026-12-04: "even 19 seconds are too much"): every few minutes (the scheduler's frequent run), work out again the
+	figures of each society's dashboard month (the one the page opens on) that changed since they were kept or are not kept (a new
+	day, expired), so the first visit after a posting, a payment or midnight finds them ready. When nothing changed nothing is worked
+	out: the check reads one indexed date per watched table. Societies with no posted bill are skipped. Returns those worked out.
+	`societies`: only these (the tests)."""
+	done, version, today = [], None, getdate(nowdate())
+	for society in societies or frappe.get_all("Society", pluck="name"):
+		if not frappe.db.exists("Utility Bill", {"society": society, "docstatus": 1}):
+			continue
+		month = latest_billing_month(society)
+		kept = frappe.cache.get_value(cache_key(society, month, today))
+		version = version or data_version()
+		if kept and kept.get("version") == version:
+			continue
+		figures_for(society, month, refresh=True)
+		done.append(society)
+	return done
+
+
 def figures_for(society, month, refresh=False, allow_stale=False) -> dict:
 	"""Everything on the dashboard that is the society's, not the viewer's. Kept in the cache while none of the WATCHED records
 	changes, so a second visit opens at once (increment 61: 18.8 s every time before). `allow_stale` (the page): figures kept from
@@ -549,19 +589,22 @@ def figures_for(society, month, refresh=False, allow_stale=False) -> dict:
 	today = getdate(nowdate())
 	as_of = min(today, getdate(get_last_day(month)))
 	use_cache = not frappe.flags.in_test or frappe.flags.ub_dashboard_cache
-	# FIGURES_VERSION: figures kept by an older release (other keys) are never handed to a newer page
-	key, version = f"ub-dashboard:{FIGURES_VERSION}:{society}:{month}:{today}", data_version()
+	key, version = cache_key(society, month, today), data_version()
 	if use_cache and not refresh:
 		kept = frappe.cache.get_value(key)
 		if kept and kept.get("version") == version:
 			return {**kept["data"], "cached": True, "stale": False}
-		if kept and allow_stale:
-			return {**kept["data"], "cached": True, "stale": True}
+		if allow_stale:
+			# v1.4: none kept for today (after midnight, or the cache was emptied): the last kept for the month, shown while the
+			# page asks for fresh ones, instead of a blank page for the whole calculation
+			kept = kept or frappe.cache.get_value(last_key(society, month))
+			if kept:
+				return {**kept["data"], "cached": True, "stale": True}
 	series = mis.monthly_series(society, mis.last_months(month, 12))
 	fig = Figures(society, month, as_of)
 	cards = cards_of(society, month, series, as_of, fig, today)
 	steps, footer = steps_of(society, month, today)
-	feeders = feeders_of(society, month)
+	feeders = feeders_of(society, month, fig.feeders)
 	now = now_datetime()
 	data = {
 		"kpis": cards, "headline": headline_of(society, month, series, fig, cards, today), "ageing": ageing_of(fig),
@@ -572,6 +615,7 @@ def figures_for(society, month, refresh=False, allow_stale=False) -> dict:
 	}
 	if use_cache:
 		frappe.cache.set_value(key, {"version": version, "data": data}, expires_in_sec=CACHE_SECONDS)
+		frappe.cache.set_value(last_key(society, month), {"version": version, "data": data}, expires_in_sec=LAST_SECONDS)
 	return {**data, "cached": False, "stale": False}
 
 

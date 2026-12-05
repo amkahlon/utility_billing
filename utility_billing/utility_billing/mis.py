@@ -266,10 +266,13 @@ def account_rows(society, as_of=None):
 	)
 
 
-# each account's ledger entries, newest first numbered 1: `where rn = 1` keeps its latest balances as of %(as_of)s
-LATEST = """select connection, consumer_name, balance, current_balance, arrears_balance, surcharge_balance, fees_balance, credit_balance,
-	row_number() over (partition by connection order by seq desc) rn
-	from `tabCustomer Ledger Entry` where society = %(s)s and posting_date <= %(as_of)s"""
+# each account's latest ledger entry as of %(as_of)s (the highest seq), numbered 1 so callers keep `where rn = 1`. v1.4: the highest seq
+# per account is read from an index alone and its entry fetched by (connection, seq); numbering every entry took 2.3 s on 127,000.
+LATEST = """select e.connection, e.consumer_name, e.balance, e.current_balance, e.arrears_balance, e.surcharge_balance, e.fees_balance,
+	e.credit_balance, 1 rn
+	from (select connection, max(seq) seq from `tabCustomer Ledger Entry` where society = %(s)s and posting_date <= %(as_of)s
+	      group by connection) l
+	join `tabCustomer Ledger Entry` e on e.connection = l.connection and e.seq = l.seq"""
 
 
 def balance_totals(society, as_of) -> frappe._dict:
@@ -296,7 +299,10 @@ def aging_for(society, as_of, category=None, block=None, rows=None, detail=False
 	               where society = %(s)s and posting_date <= %(a)s and entry_type in ('Surcharge', 'Fee', 'Debit Note')
 	                 and amount > 0 and ifnull(reversed_by, '') = '' and ifnull(reverses, '') = ''""", {"s": society, "a": as_of}):
 		comps[e.connection].append((e.posting_date, e.amount))
-	for conn, charges in legacy_charges(society, [r.connection for r in rows]).items():
+	# the previous system's bills are older than every charge made here, and what an account owes is aged newest charge first: they
+	# are reached only where the balance is more than the charges made here (v1.4: read for those accounts alone)
+	older = [r.connection for r in rows if round(flt(r.balance), 2) > round(sum(flt(c[1]) for c in comps.get(r.connection, ())), 2)]
+	for conn, charges in legacy_charges(society, older).items():
 		comps[conn].extend(charges)
 	return [(r, allocate_age(comps.get(r.connection, []), r.balance, as_of, detail)) for r in rows]
 

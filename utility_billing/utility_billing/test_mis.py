@@ -326,6 +326,19 @@ class IntegrationTestMIS(BillingCase):
 		self.old_bill("2026-09-01", 2000)  # the same month as the first new bill: counted once, from the new bill
 		self.assertEqual(mis.legacy_charges(SOC)[self.conn], [(mis.legacy_due_date("2026-08-01"), 1000)])
 
+	def test_old_bills_are_read_only_where_the_charges_made_here_dont_cover_the_debt(self):
+		"""v1.4: what an account owes is aged newest charge first, and the old bills are older than every charge made here, so they
+		are read only for accounts owing more than those charges (on 21,446 accounts most of the old bills were read for nothing)."""
+		from unittest.mock import patch
+
+		self.october_posted()
+		self.old_bill("2026-08-01", 1000)  # before the first bill here: never reached, 23,364 owed of 81,730 charged
+		with patch.object(mis, "legacy_charges", wraps=mis.legacy_charges) as read:
+			parts = next(p for r, p in mis.aging_for(SOC, "2026-12-20") if r.connection == self.conn)
+		read.assert_called_once_with(SOC, [])
+		self.assertEqual(sum(a for _age, a in parts), 23364)
+		self.assertEqual(max(age for age, _a in parts), 66)  # as before (the defaulters report above): none of it from August
+
 	# ----- 18. credit balances -----
 	def test_credit_balances(self):
 		self.october_posted()
