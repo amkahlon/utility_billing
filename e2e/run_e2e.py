@@ -3604,9 +3604,9 @@ def t_config_controls(d: Desk):
 		expect_error(lambda: bm.call("utility_billing.utility_billing.doctype.tax.tax.new_version", name=t["name"], effective_from="2028-01-01"), "newer version")
 		today = d.call("frappe.client.get_value", doctype="Tax", filters=json.dumps({"name": t["name"]}), fieldname="modified")["modified"][:10]
 		rep = d.call("frappe.desk.query_report.run", report_name="Configuration Changes",
-		             filters=json.dumps({"from_date": today, "to_date": today, "doctype": "Tax"}))
+		             filters=json.dumps({"society": S["society"], "from_date": today, "to_date": today, "doctype": "Tax"}))
 		mine = [r for r in rep["result"] if isinstance(r, dict) and r.get("docname") == t["name"]]
-		eq(any(r.get("field") == "Effective To" and r.get("new_value") == "2026-12-31" for r in mine), True, f"the report lists the change of date: {mine[:3]}")
+		eq(any(r.get("field") == "Effective To" and r.get("new_value") in ("2026-12-31", "31-12-2026") for r in mine), True, f"the report lists the change of date: {mine[:3]}")
 		expect_error(lambda: cashier.call("frappe.desk.query_report.run", report_name="Configuration Changes", filters=json.dumps({"from_date": today, "to_date": today})))
 	finally:
 		for name in [x["name"] for x in d.s.get(f"{URL}/api/resource/Tax", params={"filters": json.dumps({"tax_code": f"VD{RUN}"})}).json()["data"]]:

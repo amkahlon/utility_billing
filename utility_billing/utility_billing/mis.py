@@ -2084,7 +2084,8 @@ SKIPPED_FIELDS = ("modified", "modified_by", "submitted_snapshot", "approval_log
 
 
 @report("config_changes", "Configuration Changes", AUDIT,
-        [dict(fieldname="from_date", label="From", fieldtype="Date", default="@month_start"),
+        [dict(fieldname="society", label="Society", fieldtype="Link", options="Society"),
+         dict(fieldname="from_date", label="From", fieldtype="Date", default="@month_start"),
          dict(fieldname="to_date", label="To", fieldtype="Date", default="@today"),
          dict(fieldname="user", label="User (email)", fieldtype="Data"),
          dict(fieldname="doctype", label="Setting", fieldtype="Select", options="\n" + "\n".join(CONFIG))],
@@ -2097,8 +2098,24 @@ def config_changes(f):
 	versions = sql("""select v.creation, v.owner user, v.ref_doctype, v.docname, v.data from `tabVersion` v
 	                 where v.creation >= %(a)s and v.creation < %(b)s and (%(u)s is null or v.owner = %(u)s)
 	                   and v.ref_doctype in %(all)s and (%(d)s is null or v.ref_doctype = %(d)s) order by v.creation desc limit 2000""", v)
+	# A society chosen, or a user limited to some societies: only those societies' own records. The settings every society shares
+	# (reason codes, meter profiles and the like) show only to a user who sees all societies and chose none.
+	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	mine = access.societies_of()
+	only = [f["society"]] if f.get("society") else mine
+	owner_of = {}
+
+	def society_of(doctype, name):
+		if (doctype, name) not in owner_of:
+			owner_of[(doctype, name)] = name if doctype == "Society" else (
+				frappe.db.get_value(doctype, name, "society") if frappe.get_meta(doctype).has_field("society") else None)
+		return owner_of[(doctype, name)]
+
 	data = []
 	for r in versions:
+		if only is not None and society_of(r.ref_doctype, r.docname) not in only:
+			continue
 		for field, old, new in version_changes(r.ref_doctype, r.data):
 			data.append({"creation": r.creation, "user": r.user, "ref_doctype": r.ref_doctype, "docname": r.docname, "field": field,
 			             "old_value": old, "new_value": new})

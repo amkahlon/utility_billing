@@ -192,6 +192,15 @@ class IntegrationTestConfigControls(BillingCase):
 		self.assertTrue(any(f.endswith("row 1: Up To (Rs)") and (o, n) == ("1000", "5000") for f, o, n in mine), mine)
 		self.assertTrue(any(f.endswith("row added") and "MBL" in n for f, o, n in mine), mine)
 		self.assertFalse(any(f == "modified" for f, o, n in mine))
+		other = frappe.get_doc({"doctype": "Society", "society_name": "Other Society", "short_name": "TST-OTH", "energy_charge_type": "TST Energy"}).insert()
+		frappe.get_doc({"doctype": "Version", "ref_doctype": "Society", "docname": other.name, "data": data}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Version", "ref_doctype": "Reason Code", "docname": frappe.db.get_value("Reason Code", {}, "name"),
+		                "data": json.dumps({"changed": [["description", "a", "b"]]})}).insert(ignore_permissions=True)
+		of_mine = mis.run("config_changes", {"from_date": today, "to_date": today, "society": SOC})[1]
+		self.assertEqual({r["docname"] for r in of_mine if r["ref_doctype"] == "Society"}, {SOC})  # a society chosen: its own records only
+		self.assertFalse(any(r["ref_doctype"] == "Reason Code" for r in of_mine))  # not the settings every society shares
 		everything = mis.run("config_changes", {"from_date": today, "to_date": today})[1]
+		self.assertTrue({"Reason Code", "Society"} <= {r["ref_doctype"] for r in everything})
+		self.assertTrue({SOC, other.name} <= {r["docname"] for r in everything})
 		self.assertTrue(all(r["ref_doctype"] in mis.CONFIG for r in everything))  # a bill isn't a setting
 		self.assertEqual(mis.run("config_changes", {"from_date": add_days(today, 5), "to_date": add_days(today, 6)})[1], [])

@@ -4,6 +4,12 @@
 frappe.query_reports["Configuration Changes"] = {
 	filters: [
  {
+  "fieldname": "society",
+  "label": "Society",
+  "fieldtype": "Link",
+  "options": "Society"
+ },
+ {
   "fieldname": "from_date",
   "label": "From",
   "fieldtype": "Date",

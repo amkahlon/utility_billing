@@ -870,7 +870,8 @@ class IntegrationTestReadingIntelligence(IntegrationTestFieldAPI):
 		self.assertEqual([x["flag"] for x in q["rows"]], ["Camera reading changed", "Camera unsure"])  # a few words; the sentence is beside it
 		self.assertEqual(reading_review.short_flag("Zero use\nLower than previous reading (120 entered): taken as the same reading, 0 units"),
 		                 "Lower than previous reading (120 entered): taken as the same reading, 0 units"[:60])  # the most serious line
-		self.assertEqual(first["camera"], [{"register": "KWH_TOTAL", "value": "3905", "source": "Manual", "sure": 93, "camera_read": "3985"}])
+		self.assertEqual(first["camera"], [{"register": "KWH_TOTAL", "value": "3905", "source": "Manual", "sure": 93, "camera_read": "3985",
+		                                    "wants_look": True, "second_look": None, "second_look_value": None, "second_look_note": None}])  # v1.5: the AI's second look
 		self.assertEqual(q["rows"][1]["camera"][0]["sure"], 60)
 		self.assertNotIn("Data error", q["outcomes"])
 		self.assertRaises(frappe.ValidationError, readings.approve_reading, r2.name, "Checked the photo", "Not an outcome")
