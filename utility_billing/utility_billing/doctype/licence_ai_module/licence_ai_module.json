@@ -27,7 +27,7 @@
    "default": "AI Add-on",
    "reqd": 1,
    "in_list_view": 1,
-   "columns": 1,
+   "columns": 2,
    "description": "AI Add-on: Insights, Ask Your Data and the written explanations. Meter Reading App: the readers' phones. Complaints and Field Jobs: the complaint desk and the field staff's jobs. Resident App: the residents' app."
   },
   {
@@ -105,7 +105,7 @@
    "fieldtype": "Currency",
    "label": "Fee",
    "in_list_view": 1,
-   "columns": 1,
+   "columns": 2,
    "description": "Flat fee: a month's fee (Monthly) or a year's (Annual). Empty: from the price list in Licence Settings (AI Add-on only). On an invoice: the amount charged. Kept on the control site.",
    "depends_on": "eval:doc.pricing != 'Per account' || doc.parenttype == 'Licence Invoice'"
   },
@@ -120,8 +120,6 @@
    "label": "AI Key",
    "options": "Society's own key\nSoftVerx key",
    "default": "Society's own key",
-   "in_list_view": 1,
-   "columns": 1,
    "description": "Society's own key: the society pays the AI provider itself. SoftVerx key: the AI cost is inside the fee, up to the cap."
   },
   {
@@ -143,5 +141,5 @@
  "istable": 1,
  "editable_grid": 1,
  "permissions": [],
- "modified": "2026-12-05 23:55:00.000000"
+ "modified": "2026-12-06 00:30:00.000000"
 }
