@@ -25,6 +25,11 @@ COUNTED_STATUSES = ("Active", "Disconnected", "Closed")
 
 
 def settings():
+	# A test writes the licence's rows without committing them, and the shared cache isn't rolled back: another process on the same
+	# site (a background job queued by migrate, rendering the site's pages) can fill it with the saved rows meanwhile, and the test
+	# then reads a licence without its modules. So a test reads the document in its own transaction (v1.4.7 regression, 2026-12-05).
+	if frappe.flags.in_test:
+		return frappe.get_doc("Licence Settings")
 	return frappe.get_cached_doc("Licence Settings")
 
 

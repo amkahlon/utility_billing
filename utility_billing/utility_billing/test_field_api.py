@@ -41,6 +41,8 @@ JPEG = _jpeg()
 
 class IntegrationTestFieldAPI(IntegrationTestCase):
 	def setUp(self):
+		# tearDown isn't run when setUp fails: roll back in a cleanup too, or the next test finds this one's meters (v1.4.7 regression)
+		self.addCleanup(frappe.db.rollback)
 		from utility_billing.utility_billing.testing import licence_modules  # noqa: PLC0415
 
 		licence_modules("Meter Reading App")  # the readers' app is a module of the licence (increment 87)
