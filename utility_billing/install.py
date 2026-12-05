@@ -167,6 +167,9 @@ def after_install():
 	apply_product_identity()
 	complete_platform_setup()
 	no_email_link_sign_in()
+	# a new site has the indexes from the start (found 2026-12-05: they were made only at the first migrate, so a fresh site, CI's
+	# among them, read every table in full until then)
+	ensure_indexes()
 
 
 # The platform's own first-time setup screens are never shown: they name the platform (user, 2026-11-21: "user should not know what
