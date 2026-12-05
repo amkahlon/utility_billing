@@ -11,6 +11,7 @@
   "cb1",
   "address",
   "site_url",
+  "address_set_here",
   "updated_on"
  ],
  "fields": [
@@ -51,8 +52,14 @@
    "fieldname": "site_url",
    "fieldtype": "Data",
    "label": "Server Address",
-   "description": "Where the resident app connects for this society.",
-   "read_only": 1
+   "description": "Where the resident app connects for this society. Sent by the society's site every day; an address changed here is kept."
+  },
+  {
+   "fieldname": "address_set_here",
+   "fieldtype": "Check",
+   "label": "Address Set by SoftVerx",
+   "read_only": 1,
+   "description": "Set when the address is changed here; clear the address to take the society's own again."
   },
   {
    "fieldname": "updated_on",
@@ -63,7 +70,7 @@
  ],
  "istable": 0,
  "links": [],
- "modified": "2026-12-03 21:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Society Directory Entry",
@@ -73,13 +80,15 @@
    "role": "System Manager",
    "read": 1,
    "report": 1,
-   "export": 1
+   "export": 1,
+   "write": 1
   },
   {
    "role": "Licence Manager",
    "read": 1,
    "report": 1,
-   "export": 1
+   "export": 1,
+   "write": 1
   }
  ],
  "row_format": "Dynamic",

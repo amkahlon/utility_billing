@@ -2203,10 +2203,13 @@ def t_licence_and_ai(d: Desk):
 		                  "invoice_date": datetime.date.today().isoformat()})
 		inv = d.save_doc(inv, action="Submit")
 		eq((float(inv["amount"]), int(inv["minimum_applied"]), float(inv["total"]), inv["status"]), (3000.0, 0, 3480.0, "Unpaid"), "invoice")
-		_reader, text = get_pdf_at(d, f"{lic}.download_invoice", name=inv["name"])
-		for part in ("SoftVerx", f"QA Client {RUN}", inv["name"], "3,480.00"):
+		reader, text = get_pdf_at(d, f"{lic}.download_invoice", name=inv["name"])
+		# v1.4.1: "SoftVerx" is now the logo (an image), beside the Smart UMS logo; the amounts add up to a subtotal
+		for part in ("Smart UMS licence", f"QA Client {RUN}", inv["name"], "Subtotal", "3,480.00"):
 			if part not in text:
 				raise AssertionError(f"{part!r} missing from the licence invoice PDF")
+		if len(list(reader.pages[0].images)) < 2:
+			raise AssertionError("the SoftVerx and Smart UMS logos are missing from the licence invoice PDF")
 		pay = d.save_doc(d.save_doc({"doctype": "Licence Payment", "client": client, "amount": "3480", "reference": f"QA85-{RUN}"}), action="Submit")
 		eq((d.get("Licence Invoice", inv["name"])["status"], float(pay["unallocated"])), ("Paid", 0.0), "invoice paid")
 		rows = rows_of(d.call("frappe.desk.query_report.run", report_name="Licence Receivables", filters={}))

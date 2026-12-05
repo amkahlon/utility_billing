@@ -167,6 +167,7 @@ def after_install():
 	apply_product_identity()
 	complete_platform_setup()
 	no_email_link_sign_in()
+	hide_unused_roles()
 	# a new site has the indexes from the start (found 2026-12-05: they were made only at the first migrate, so a fresh site, CI's
 	# among them, read every table in full until then)
 	ensure_indexes()
@@ -195,6 +196,40 @@ def no_email_link_sign_in():
 	"""No "Login with Email Link" (user, 2026-12-04: "we should remove the option of login with email link"): it needs outgoing
 	e-mail, which a society's server may not have."""
 	frappe.db.set_single_value("System Settings", "login_with_email_link", 0)
+
+
+# v1.4.1 (user: "There is long list of roles, irrelevant default roles needs to be removed"): the platform's sample business roles,
+# which nothing in Smart UMS uses. Where ERPNext is installed they are its own roles and stay.
+UNUSED_PLATFORM_ROLES = ("Accounts Manager", "Accounts User", "Sales Manager", "Sales Master Manager", "Sales User", "Purchase Manager",
+                         "Purchase Master Manager", "Purchase User", "Maintenance Manager", "Maintenance User", "Marketing Manager",
+                         "Newsletter Manager", "Knowledge Base Contributor", "Knowledge Base Editor", "Translator", "Blogger")
+# On the control site the society roles have nothing to do; these of ours do
+CONTROL_ROLES = ("Licence Manager", "Access Manager", "API Integration")
+
+
+def hide_unused_roles() -> list[str]:
+	"""Disable the roles above, so the Roles list and the user's role picker show only what is used. A role still given to a user
+	stays: disabling a role takes it away from everyone. Returns the roles disabled."""
+	import json  # noqa: PLC0415
+	import os  # noqa: PLC0415
+
+	names = [] if "erpnext" in frappe.get_installed_apps() else list(UNUSED_PLATFORM_ROLES)
+	from utility_billing.utility_billing import licensing  # noqa: PLC0415
+
+	if licensing.is_control():
+		ours = [r["name"] for r in json.load(open(os.path.join(os.path.dirname(__file__), "setup_data", "roles.json")))]
+		names += [r for r in ours if r not in CONTROL_ROLES]
+	held = set(frappe.db.sql_list("""select distinct hr.role from `tabHas Role` hr join `tabUser` u on u.name = hr.parent
+	                                 where hr.parenttype = 'User' and u.enabled = 1 and u.name not in ('Administrator', 'Guest')"""))
+	done = []
+	for name in names:
+		if name in held or not frappe.db.get_value("Role", name, "disabled") == 0:
+			continue
+		role = frappe.get_doc("Role", name)
+		role.disabled = 1
+		role.save(ignore_permissions=True)
+		done.append(name)
+	return done
 
 
 # The product is "Smart UMS" (user, 2026-12-04: "Yes, Smart UMS"); it was "Utility Management System" from 2026-11-15.

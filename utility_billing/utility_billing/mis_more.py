@@ -686,15 +686,28 @@ def licence_receivables(f):
 	from utility_billing.utility_billing import licensing  # noqa: PLC0415
 
 	data = licensing.receivables(f.get("as_of"))
-	total = sum(r["outstanding"] for r in data)
-	late = sum(r["d30"] + r["d60"] + r["d90"] for r in data)
-	return {"columns": [col("Client", "client", "Link", 180, "Licence Client"), col("Invoiced", "invoiced", "Currency", 120),
-	                    col("Paid", "paid", "Currency", 120), col("Outstanding", "outstanding", "Currency", 120),
-	                    col("Not Yet Due", "current", "Currency", 110), col("1-30 Days Late", "d30", "Currency", 120),
-	                    col("31-60 Days Late", "d60", "Currency", 120), col("Over 60 Days Late", "d90", "Currency", 130)],
+	# amounts in each client's own currency (v1.4.1: the control site has no default currency, so they showed in dollars); one pair
+	# of cards per currency, named by it only when there is more than one
+	currencies = sorted({r["currency"] for r in data}) or [licensing.default_currency()]
+	summary = []
+	for cur in currencies:
+		mine = [r for r in data if r["currency"] == cur]
+		suffix = f" ({cur})" if len(currencies) > 1 else ""
+		summary += [{"value": round(sum(r["outstanding"] for r in mine), 2), "label": _("Outstanding") + suffix, "datatype": "Currency",
+		             "currency": cur, "indicator": "Blue"},
+		            {"value": round(sum(r["d30"] + r["d60"] + r["d90"] for r in mine), 2), "label": _("Past due") + suffix,
+		             "datatype": "Currency", "currency": cur, "indicator": "Red"}]
+
+	def money(label, field, width):
+		return col(label, field, "Currency", width, "currency")
+
+	return {"columns": [col("Client", "client", "Link", 180, "Licence Client"), money("Invoiced", "invoiced", 120),
+	                    money("Paid", "paid", 120), money("Outstanding", "outstanding", 120),
+	                    money("Not Yet Due", "current", 110), money("1-30 Days Late", "d30", 120),
+	                    money("31-60 Days Late", "d60", 120), money("Over 60 Days Late", "d90", 130),
+	                    col("Currency", "currency", "Link", 80, "Currency")],
 	        "data": data,
-	        "summary": [{"value": round(total, 2), "label": _("Outstanding"), "datatype": "Currency", "indicator": "Blue"},
-	                    {"value": round(late, 2), "label": _("Past due"), "datatype": "Currency", "indicator": "Red"}]}
+	        "summary": summary}
 
 
 @report("licence_revenue", "Licence Revenue", ["Licence Manager"],
@@ -706,20 +719,24 @@ def licence_revenue(f):
 
 	start = month_start(f.get("from_date") or add_months(month_start(nowdate()), -11))
 	end = month_start(f.get("to_date") or nowdate())
-	rows = {r.month: r for r in sql("""select month, count(*) clients, sum(accounts) accounts, sum(total) invoiced, sum(paid_amount) paid
-	                                  from `tabLicence Invoice` where docstatus = 1 and month between %(a)s and %(b)s group by month""",
-	                               {"a": start, "b": end})}
+	# one row per month and invoice currency (v1.4.1): amounts in different currencies are never added together
+	by_month = {}
+	for r in sql("""select month, currency, count(*) clients, sum(accounts) accounts, sum(total) invoiced, sum(paid_amount) paid
+	                from `tabLicence Invoice` where docstatus = 1 and month between %(a)s and %(b)s group by month, currency order by currency""",
+	             {"a": start, "b": end}):
+		by_month.setdefault(r.month, []).append(r)
 	data, m = [], start
 	while m <= end:
-		r = rows.get(m) or {}
 		missing = licensing.missing_usage(m) if m < month_start(nowdate()) else []
-		if r or missing:  # a month with nothing invoiced and nobody missing isn't listed
+		rows = by_month.get(m) or ([{}] if missing else [])  # a month with nothing invoiced and nobody missing isn't listed
+		for i, r in enumerate(rows):
 			data.append({"month": m.strftime("%B %Y"), "clients": cint(r.get("clients")), "accounts": cint(r.get("accounts")),
-			             "invoiced": flt(r.get("invoiced")), "paid": flt(r.get("paid")), "missing": ", ".join(missing)})
+			             "invoiced": flt(r.get("invoiced")), "paid": flt(r.get("paid")),
+			             "currency": r.get("currency") or licensing.default_currency(), "missing": ", ".join(missing) if i == 0 else ""})
 		m = add_months(m, 1)
 	return {"columns": [col("Month", "month", width=120), col("Clients Invoiced", "clients", "Int", 120), col("Active Accounts", "accounts", "Int", 120),
-	                    col("Invoiced", "invoiced", "Currency", 130), col("Collected", "paid", "Currency", 130),
-	                    col("Usage Not Received From", "missing", width=260)],
+	                    col("Invoiced", "invoiced", "Currency", 130, "currency"), col("Collected", "paid", "Currency", 130, "currency"),
+	                    col("Currency", "currency", "Link", 80, "Currency"), col("Usage Not Received From", "missing", width=260)],
 	        "data": data,
 	        "chart": {"data": {"labels": [d["month"] for d in data], "datasets": [{"name": _("Invoiced"), "values": [d["invoiced"] for d in data]},
 	                                                                         {"name": _("Collected"), "values": [d["paid"] for d in data]}]},
