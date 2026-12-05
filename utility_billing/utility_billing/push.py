@@ -16,6 +16,8 @@ SENT, GONE, FAILED, NOT_SET_UP = "Sent", "Gone", "Failed", "Not set up"
 SCOPE = "https://www.googleapis.com/auth/firebase.messaging"
 TOKEN_URL = "https://oauth2.googleapis.com/token"
 SEND_URL = "https://fcm.googleapis.com/v1/projects/{project}/messages:send"
+# v1.4.4 (user: "Yes, v1.4.4"): the resident app's own Android notification channel; without it Android used a fallback channel
+ANDROID_CHANNEL = "default"
 
 
 def service_account() -> dict | None:
@@ -65,7 +67,7 @@ def send(push_token, title, body, data=None) -> tuple[str, str | None]:
 
 	try:
 		message = {"token": push_token, "notification": {"title": title, "body": body},
-		           "data": {k: str(v) for k, v in (data or {}).items()}, "android": {"priority": "high"},
+		           "data": {k: str(v) for k, v in (data or {}).items()}, "android": {"priority": "high", "notification": {"channel_id": ANDROID_CHANNEL}},
 		           "apns": {"payload": {"aps": {"sound": "default"}}}}
 		r = requests.post(SEND_URL.format(project=sa["project_id"]), json={"message": message},
 		                  headers={"Authorization": f"Bearer {access_token(sa)}"}, timeout=15)
