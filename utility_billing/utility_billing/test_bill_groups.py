@@ -107,7 +107,8 @@ class IntegrationTestBillGroups(IntegrationTestCase):
 		settings = bill_designer._settings_from(json.dumps({}), json.dumps(layout))
 		html = bill_designer.render_bill(bill, settings)
 		e, s, g = self.groups
-		for part in (f"Total {e}", f"Total {s}", f"Total {g}", "3,100", "Filer", "15-10-2024"):
+		# the connection date in the site's own date format (the ERPNext test site uses yyyy-mm-dd)
+		for part in (f"Total {e}", f"Total {s}", f"Total {g}", "3,100", "Filer", frappe.utils.formatdate("2024-10-15")):
 			self.assertIn(part, html)
 		plain = bill_designer.render_bill(bill, bill_designer._settings_from(json.dumps({}), json.dumps(
 			{"sections": [{"label": "c", "rows": [{"cells": [{"width": 100, "blocks": [{"type": "charges", "options": {}}]}]}]}]})))

@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Regression gate for each increment (user's decision 2026-11-15): migrate all sites, check our DocTypes don't clash with
-# ERPNext's on the test site, run the unit + integration tests once on the ERPNext-free QA site, then the HTTP end-to-end
-# suite (once, on one society) against a freshly restarted QA server on port 8001.
-# Before a release or a client deployment, run the tests on both sites:  TEST_SITES="test.localhost qa.localhost" bash regression.sh
+# ERPNext's on the test site, run the unit + integration tests once, split three ways across qa.localhost, qa2.localhost and the
+# ERPNext site test.localhost (2026-12-05, releases too), then the HTTP end-to-end suite (once, on one society) against a freshly
+# restarted QA server on port 8001.
+# The whole suite on named sites, one after the other, is still possible:  TEST_SITES="test.localhost qa.localhost" bash regression.sh
 # Needs `bench start` running (Redis and the background worker).
 # Usage (inside WSL):  bash ~/frappe-bench/apps/utility_billing/e2e/regression.sh
 set -uo pipefail
@@ -35,17 +36,22 @@ echo "== DocType clash check on test.localhost (with ERPNext)"
 # With the second test site and no TEST_SITES asked for, the test files are split in two by their number of tests and the halves
 # run at the same time, one on each site (user, 2026-12-03: "make the test runs faster"; 17 minutes became 10.5). Each half
 # prints "Tests: N, Failing: 0, Errors: 0" and exits 0 only when all passed.
+# Since 2026-12-05 (user: "yes adopt the 3-way split", releases included) the ERPNext site test.localhost takes a third share, so
+# a third of the tests run beside ERPNext on every run. It replaces running the whole suite on both sites before a release (about
+# 35 minutes); the user will revisit it once a real society uses ERPNext.
 if [ -n "$SECOND" ] && [ -z "${TEST_SITES:-}" ]; then
-  echo "== unit + integration, split across qa.localhost and $SECOND"
+  PARTS=(qa.localhost "$SECOND" test.localhost)
+  echo "== unit + integration, split across ${PARTS[*]}"
   started=$(date +%s)
-  bench --site qa.localhost run-parallel-tests --app utility_billing --build-number 1 --total-builds 2 > "$HOME/tests-half1.log" 2>&1 &
-  half1=$!
-  bench --site "$SECOND" run-parallel-tests --app utility_billing --build-number 2 --total-builds 2 > "$HOME/tests-half2.log" 2>&1 &
-  half2=$!
-  wait "$half1" || status=1
-  wait "$half2" || status=1
+  pids=()
+  for i in "${!PARTS[@]}"; do
+    bench --site "${PARTS[$i]}" run-parallel-tests --app utility_billing --build-number $(( i + 1 )) --total-builds ${#PARTS[@]} \
+      > "$HOME/tests-half$(( i + 1 )).log" 2>&1 &
+    pids+=($!)
+  done
+  for p in "${pids[@]}"; do wait "$p" || status=1; done
   total=0
-  for half in 1 2; do
+  for half in $(seq 1 ${#PARTS[@]}); do
     line=$(sed "s/\x1b\[[0-9;]*m//g" "$HOME/tests-half$half.log" | grep -E "^Tests: [0-9]+, Failing: [0-9]+, Errors: [0-9]+" | tail -1)
     echo "half $half: ${line:-NO RESULT, see ~/tests-half$half.log}"
     grep -qE "^Tests: [0-9]+, Failing: 0, Errors: 0" <<< "$line" || status=1
