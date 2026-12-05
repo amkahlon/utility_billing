@@ -4,7 +4,9 @@ import frappe
 from frappe.tests import IntegrationTestCase
 
 EXTRA_TEST_RECORD_DEPENDENCIES = []
-IGNORE_TEST_RECORD_DEPENDENCIES = []
+# The tests build their own society and need no sample records. On a site with ERPNext, the platform's sample records for these
+# links reach ERPNext types that aren't installed (Payment Gateway), and the class couldn't start (found 2026-12-05, v1.4 release).
+IGNORE_TEST_RECORD_DEPENDENCIES = ["Charge Type", "Fee Type", "Ledger Account", "Role", "User"]
 
 
 def society(**overrides):
