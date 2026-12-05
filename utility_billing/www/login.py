@@ -28,7 +28,8 @@ def ums_context(context):
 	context["ums_welcome"] = (_("SoftVerx Control Site: client licences, modules and the society directory.") if control
 	                          else _("Welcome to {0}, the {1}.").format(PRODUCT, _(WHAT)))
 	# the browser tab: the name and what it is; the card itself shows the full logo, which carries the name
-	context["title"] = _("SoftVerx Control Site") if control else f"{PRODUCT} · {_(WHAT)}"
+	# (control site, user 2026-12-05: "it should be 'Smart UMS - Softverx Control Site'")
+	context["title"] = f"{PRODUCT} - {_('SoftVerx Control Site')}" if control else f"{PRODUCT} · {_(WHAT)}"
 	context["ums_card_title"] = _("Sign in")
 	context["ums_version"] = version.label()
 	# the same full logo on every site (user, 2026-12-05: the control site "should use the same main logo as we have used on staging's
