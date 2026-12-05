@@ -258,6 +258,13 @@ class IntegrationTestNotices(ResidentCase):
 		self.assertEqual(frappe.db.get_value("Resident Notice", n.name, "push_status"), "Sent")
 		# without a push key the notice is still in the app
 		self.assertEqual(push.send("x", "t", "b")[0], push.NOT_SET_UP)
+		# with a key: the message names the app's Android channel and carries the notice (v1.4.4)
+		posted = []
+		ok = type("R", (), {"status_code": 200, "text": "", "json": lambda self: {"name": "m1"}})()
+		with patch.object(push, "service_account", return_value={"project_id": "p"}), patch.object(push, "access_token", return_value="a"), \n		     patch("requests.post", side_effect=lambda url, json=None, **k: posted.append(json) or ok):
+			self.assertEqual(push.send("tok", "t", "b", {"notice": "N1"}), (push.SENT, "m1"))
+		msg = posted[0]["message"]
+		self.assertEqual((msg["android"]["notification"]["channel_id"], msg["data"]), ("default", {"notice": "N1"}))
 		# an urgent message also goes by SMS (NTF-02)
 		names = notify.notify("outage.notice", self.conn, {"message": "Supply off in block N"})
 		self.assertEqual([frappe.db.get_value("Message Log", x, "channel") for x in names], ["App", "SMS"])
