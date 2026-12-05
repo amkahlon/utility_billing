@@ -35,6 +35,7 @@ ORDER = {OPEN: 0, ACCEPTED: 1, ON_THE_WAY: 2, ARRIVED: 3, DONE: 4}
 RETURN_REASONS = ("House locked", "Resident not at home", "Part or material needed", "Needs another team", "Unsafe to work",
                   "Wrong address", "Other")
 PHOTO_KINDS = ("Before", "After")
+ASSET = "Network Asset"  # v1.5: a maintenance or corrective job has its asset as its source (maintenance.py)
 COMPLAINT_CLOSED = (complaints.RESOLVED, complaints.CLOSED, complaints.REJECTED, complaints.DUPLICATE)
 
 
@@ -216,6 +217,10 @@ def assign(name: str, team: str | None = None, user: str | None = None, note: st
 		return {"name": open_job("Complaint", job.source_name)}
 	if team and frappe.db.get_value("Complaint Team", team, "society") != job.society:
 		frappe.throw(_("{0} isn't a team of this society.").format(team))
+	if job.status not in ACTIVE and job.source_doctype == ASSET:
+		from utility_billing.utility_billing import maintenance  # noqa: PLC0415
+
+		return {"name": maintenance.send_again(job, team=team, user=user)}
 	if job.status not in ACTIVE:
 		sr = frappe.get_doc("Service Request", job.source_name)
 		if sr.status not in ("Open", "In Progress") or cint(sr.current_step) != cint(job.source_step):
@@ -277,18 +282,18 @@ def gone_reason(job, user) -> str:
 
 
 def apply_step(job_name, user, action, event_id, at=None, latitude=None, longitude=None, note=None, fix=None, reason=None,
-               meter_no=None, meter_reading=None, device=None) -> dict:
+               meter_no=None, meter_reading=None, device=None, extra=None) -> dict:
 	"""One step from a phone. The same event ID answers the same however often it comes (JOB-08). A step for a job no longer the
 	sender's is kept for review and refused with Gone (JOB-10)."""
 	busy = frappe.flags.field_step
 	frappe.flags.field_step = True  # the step changes the job and its complaint together: the complaint's hook leaves the job alone
 	try:
-		return _apply_step(job_name, user, action, event_id, at, latitude, longitude, note, fix, reason, meter_no, meter_reading, device)
+		return _apply_step(job_name, user, action, event_id, at, latitude, longitude, note, fix, reason, meter_no, meter_reading, device, extra)
 	finally:
 		frappe.flags.field_step = busy
 
 
-def _apply_step(job_name, user, action, event_id, at, latitude, longitude, note, fix, reason, meter_no, meter_reading, device) -> dict:
+def _apply_step(job_name, user, action, event_id, at, latitude, longitude, note, fix, reason, meter_no, meter_reading, device, extra=None) -> dict:
 	event_id = cstr(event_id).strip()[:64]
 	if len(event_id) < 8:
 		frappe.throw(_("Send the step's own event ID."))
@@ -326,7 +331,7 @@ def _apply_step(job_name, user, action, event_id, at, latitude, longitude, note,
 			c.flags.via_action = True
 			c.save(ignore_permissions=True)
 	if action == "done":
-		finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, ctx)
+		finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, ctx, extra=extra)
 	elif action == "cant_complete":
 		give_back(job, user, reason, note, ctx)
 	else:
@@ -349,11 +354,15 @@ def _apply_step(job_name, user, action, event_id, at, latitude, longitude, note,
 	return payload(frappe.get_doc("Field Job", job.name))
 
 
-def finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, ctx):
+def finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, ctx, extra=None, office=False):
+	"""Done. `extra`: an asset job's checklist answers, parts, minutes and running hours (v1.5). `office`: recorded at the office,
+	where no photo is asked for."""
 	what = " ".join(x for x in (cstr(fix).strip() + "." if cstr(fix).strip() else "", cstr(note).strip()) if x).strip()
+	if not what and job.source_doctype == ASSET and job.checks:
+		what = _("Checklist completed.")
 	if not what:
 		frappe.throw(_("Say what was done: choose a fix or write a short note."))
-	if not job.after_photo:
+	if not job.after_photo and not office:
 		frappe.throw(_("Take the photo after the work first."))
 	if cint(job.needs_meter) and meter_reading in (None, ""):
 		frappe.throw(_("Enter the meter reading."))
@@ -367,6 +376,10 @@ def finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, c
 			c = frappe.get_doc("Complaint", job.source_name)
 			if c.status in complaints.WORKABLE:
 				complaints.mark_resolved(c, what, photo=job.after_photo, by=user)
+		elif job.source_doctype == ASSET:
+			from utility_billing.utility_billing import maintenance  # noqa: PLC0415
+
+			maintenance.finish(job, user, extra, what)
 		else:
 			from utility_billing.utility_billing import servicereq  # noqa: PLC0415
 
@@ -378,6 +391,8 @@ def finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, c
 			job.set(field, job.get(field) or job.done_on)
 		log(job, "Done", what, **ctx)
 		save(job)
+		if job.source_doctype == ASSET:
+			maintenance.refresh_asset(job.asset)
 	except Exception:
 		frappe.db.rollback(save_point="field_job_done")
 		raise
@@ -402,7 +417,8 @@ def give_back(job, user, reason, note, ctx):
 		complaints.alert(c, [complaints.department_heads(c).supervisor], _("Job for complaint {0} returned: {1}").format(c.name, text))
 	else:
 		heads = frappe.db.get_value("Complaint Department", job.department, ["supervisor"], as_dict=True) if job.department else None
-		complaints.alert(job, [heads and heads.supervisor], _("Job {0} for request {1} returned: {2}").format(job.name, job.source_name, text))
+		subject = _("Job {0} on asset {1} returned: {2}") if job.source_doctype == ASSET else _("Job {0} for request {1} returned: {2}")
+		complaints.alert(job, [heads and heads.supervisor], subject.format(job.name, job.source_name, text))
 
 
 def attach_photo(job_name, user, kind, content, digest) -> dict:
@@ -442,7 +458,16 @@ def payload(job) -> dict:
 	        "instructions": job.instructions, "safety_advice": job.safety_advice, "needs_meter": bool(cint(job.needs_meter)),
 	        "meter_no": job.meter_no_expected, "fixes": fixes_of(job.department), "return_reasons": list(RETURN_REASONS),
 	        "has_before_photo": bool(job.before_photo), "has_after_photo": bool(job.after_photo),
-	        "accepted_on": str(job.accepted_on or "") or None, "arrived_on": str(job.arrived_on or "") or None}
+	        "accepted_on": str(job.accepted_on or "") or None, "arrived_on": str(job.arrived_on or "") or None, **asset_part(job)}
+
+
+def asset_part(job) -> dict:
+	"""For a job on an asset: the asset and the checklist to answer with Done (v1.5, FS-AST-03)."""
+	if job.source_doctype != ASSET:
+		return {"asset": None, "checklist": []}
+	from utility_billing.utility_billing import maintenance  # noqa: PLC0415
+
+	return maintenance.payload(job)
 
 
 def list_for(user, held=None) -> dict:
@@ -450,20 +475,27 @@ def list_for(user, held=None) -> dict:
 	teams = complaints.my_teams(user)
 	rows = frappe.get_all("Field Job", filters={"status": ["in", ACTIVE]}, or_filters={"assigned_to": user, "team": ["in", teams or ["-"]]},
 	                      fields=["name", "assigned_to", "team", "society"], order_by="modified desc", limit=500)
-	jobs = []
+	jobs, stores = [], set()
 	for r in rows:
 		if r.assigned_to and r.assigned_to != user:
 			continue
 		if not module_on(r.society):
 			continue
 		jobs.append(payload(frappe.get_doc("Field Job", r.name)))
+		if jobs[-1]["asset"]:
+			stores.add(r.society)
 	jobs.sort(key=lambda j: (j["rank"], j["due_by"] or "9999"))
 	listed = {j["id"] for j in jobs}
 	gone = []
 	for name in [cstr(x) for x in (held or []) if cstr(x) and cstr(x) not in listed][:500]:
 		job = frappe.get_doc("Field Job", name) if frappe.db.exists("Field Job", name) else None
 		gone.append({"id": name, "reason": gone_reason(job, user) if job else _("No longer exists")})
-	return {"server_time": str(now_datetime()), "jobs": jobs, "gone": gone}
+	parts = []
+	if stores:
+		from utility_billing.utility_billing import maintenance  # noqa: PLC0415
+
+		parts = maintenance.catalogue(stores)  # for "parts used" on an asset job
+	return {"server_time": str(now_datetime()), "jobs": jobs, "gone": gone, "parts": parts}
 
 
 # ---------------------------------------------------------------- who sees what (hooks)

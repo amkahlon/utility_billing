@@ -1,0 +1,77 @@
+{
+ "actions": [],
+ "creation": "2026-12-05 22:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "task",
+  "answer_kind",
+  "unit",
+  "required",
+  "min_value",
+  "max_value"
+ ],
+ "fields": [
+  {
+   "fieldname": "task",
+   "fieldtype": "Data",
+   "label": "Task",
+   "reqd": 1,
+   "in_list_view": 1,
+   "columns": 4
+  },
+  {
+   "fieldname": "answer_kind",
+   "fieldtype": "Select",
+   "label": "Answer",
+   "options": "Done\nYes or No\nNumber\nText",
+   "default": "Done",
+   "in_list_view": 1,
+   "columns": 2
+  },
+  {
+   "fieldname": "unit",
+   "fieldtype": "Data",
+   "label": "Unit",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "For a number: V, A, °C, bar, hours."
+  },
+  {
+   "fieldname": "required",
+   "fieldtype": "Check",
+   "label": "Required",
+   "default": "1",
+   "in_list_view": 1,
+   "columns": 1
+  },
+  {
+   "fieldname": "min_value",
+   "fieldtype": "Float",
+   "label": "Lowest Normal",
+   "in_list_view": 1,
+   "columns": 1,
+   "description": "A number below it is marked out of range."
+  },
+  {
+   "fieldname": "max_value",
+   "fieldtype": "Float",
+   "label": "Highest Normal",
+   "in_list_view": 1,
+   "columns": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-05 22:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Maintenance Plan Check",
+ "owner": "Administrator",
+ "permissions": [],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "istable": 1,
+ "editable_grid": 1
+}

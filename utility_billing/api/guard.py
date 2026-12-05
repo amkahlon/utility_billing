@@ -46,6 +46,10 @@ def check_society(client, society):
 	allowed = societies_of(client)
 	if allowed is not None and society not in allowed:
 		raise frappe.PermissionError(_("This client may not see that society's accounts."))
+	# FS-CFG-01 (v1.5): the society's own switch for the payment channels and for other systems
+	switch = "enable_payment_channels" if client.get("channel") in ("1Link", "Kuickpay") else "enable_customer_api"
+	if society and not cint(frappe.get_cached_value("Society", society, switch)):
+		raise frappe.PermissionError(_("This service is switched off for that society."))
 
 
 def _ip_allowed(client):

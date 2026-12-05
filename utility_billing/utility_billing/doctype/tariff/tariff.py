@@ -31,6 +31,10 @@ def workflow_active() -> bool:
 
 
 class Tariff(Document):
+	def before_insert(self):
+		self.version = 1 + frappe.db.count("Tariff", {"society": self.society, "utility": self.utility, "consumer_category": self.consumer_category,
+		                                               "docstatus": ["<", 2]})  # FS-CFG-31 (v1.5)
+
 	def validate(self):
 		self.validate_category()
 		self.validate_dates()

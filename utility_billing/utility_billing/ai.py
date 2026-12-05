@@ -24,6 +24,9 @@ from frappe.utils import add_months, cint, flt, getdate, nowdate
 from utility_billing.utility_billing import rights
 
 FEATURES = {"Insights": "enable_insights", "Ask": "enable_ask", "Anomaly": "enable_anomaly"}
+# v1.5: help for the office (ai_office.py). The same add-on, switches and limits; kept apart from the three analytics features.
+OFFICE_FEATURES = {"Triage": "enable_triage", "Photo check": "enable_photo_check"}
+SWITCHES = {**FEATURES, **OFFICE_FEATURES}
 PRICE = {"claude-opus-5-5": (4, 20), "claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.10, 0.50), "claude-fable-5-2": (8, 40)}  # USD per 1M tokens
 PRIVATE_FIELDS = {"consumer_name", "owner_name", "mobile_no", "phone", "email", "id_number", "cnic", "address", "assigned_to"}
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -74,7 +77,7 @@ def cost_limit(society, s=None) -> tuple[float, str]:
 
 def is_on(society, feature) -> bool:
 	s = settings_for(society)
-	return bool(s and cint(s.get(FEATURES[feature])) and key_for(society, s)[0] and not licence_refusal(feature, society))
+	return bool(s and cint(s.get(SWITCHES[feature])) and key_for(society, s)[0] and not licence_refusal(feature, society))
 
 
 def calls_today(society, user) -> int:
@@ -166,7 +169,7 @@ def call(society, feature, system, messages, tools=None, max_tokens=4000, questi
 		log(society, feature, "Not licensed", question=question, error=refused)
 		raise AIError(refused)
 	s = settings_for(society)
-	if not (s and cint(s.get(FEATURES[feature]))):
+	if not (s and cint(s.get(SWITCHES[feature]))):
 		raise AIError(_("{0} isn't switched on for this society (AI Settings).").format(_(feature)))
 	key, source = key_for(society, s)
 	if not key:

@@ -38,7 +38,7 @@ from frappe.utils.password import check_password
 from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 ROLE = "Meter Reader"
 FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
 JOBS_REFRESH_MINUTES = 5  # how often the app asks for its jobs while it has a signal (also with pushes, as a fallback)
@@ -857,6 +857,11 @@ def _photo_bytes(content_b64, sha256=None):
 	return content, digest
 
 
+def _list(value) -> list:
+	value = frappe.parse_json(value) if isinstance(value, str) and value.strip() else (value or [])
+	return value if isinstance(value, list) else []
+
+
 @endpoint
 def jobs(device, held=None):
 	"""The person's open jobs, most urgent first, and for each job id in `held` (the ones the phone still shows) that left the list,
@@ -870,15 +875,20 @@ def jobs(device, held=None):
 
 @endpoint
 def job_step(device, job=None, action=None, event_id=None, at=None, latitude=None, longitude=None, note=None, fix=None, reason=None,
-             meter_no=None, meter_reading=None):
+             meter_no=None, meter_reading=None, checks=None, parts=None, minutes=None, running_hours=None):
 	"""One step of a job: action accept, on_the_way, arrived, done or cant_complete, under the phone's own event_id (the same id
 	again gets the same answer). Done needs the after photo sent first, a fix or a note, and the meter reading where the job asks for
-	it; cant_complete needs one of the job's return_reasons. Answers the job as `jobs` lists it."""
+	it; cant_complete needs one of the job's return_reasons. Answers the job as `jobs` lists it.
+
+	A job on an asset (1.5.0; its `asset` and `checklist` come with the job) takes with Done: `checks`, a list of
+	{idx, answer, value, note} answering the checklist (answer "Done", "Yes"/"No" or text; value for a number); `parts`, a list of
+	{part, qty} from the `parts` list `jobs` sends; `minutes` spent; and `running_hours`, the hour meter's reading."""
 	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
 
 	_need(device, "jobs")
 	return fieldjobs.apply_step(cstr(job), device.user, cstr(action), event_id, at=at, latitude=latitude, longitude=longitude, note=note,
-	                            fix=fix, reason=reason, meter_no=meter_no, meter_reading=meter_reading, device=device.name)
+	                            fix=fix, reason=reason, meter_no=meter_no, meter_reading=meter_reading, device=device.name,
+	                            extra={"checks": _list(checks), "parts": _list(parts), "minutes": minutes, "running_hours": running_hours})
 
 
 @endpoint

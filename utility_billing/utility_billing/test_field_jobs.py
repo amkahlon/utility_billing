@@ -47,7 +47,7 @@ class UnitTestFieldJobRules(UnitTestCase):
 		self.assertEqual([fieldjobs.ORDER[s] for s in fieldjobs.ACTIVE], [0, 1, 2, 3])
 		self.assertIn("House locked", fieldjobs.RETURN_REASONS)
 		self.assertEqual(fieldjobs.Gone.http_status_code, 409)
-		self.assertEqual((field_v1.ROLE, field_v1.FIELD_ROLE, field_v1.VERSION), ("Meter Reader", "Field Staff", "1.4.0"))
+		self.assertEqual((field_v1.ROLE, field_v1.FIELD_ROLE, field_v1.VERSION), ("Meter Reader", "Field Staff", "1.5.0"))
 		self.assertTrue(set(complaints.COMMON_FIXES) <= set(complaints.STARTING_LIST))
 
 

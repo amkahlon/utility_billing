@@ -10,8 +10,10 @@
   "asset_type",
   "reference_doctype",
   "reference_name",
+  "parent_asset",
   "cb1",
   "status",
+  "criticality",
   "make",
   "model",
   "serial_no",
@@ -28,7 +30,18 @@
   "location_section",
   "latitude",
   "cb_loc",
-  "longitude"
+  "longitude",
+  "sec_place",
+  "block",
+  "col_place",
+  "location_note",
+  "sec_running",
+  "running_hours",
+  "col_running",
+  "maintenance_cost",
+  "downtime_hours",
+  "sec_history",
+  "history_html"
  ],
  "fields": [
   {
@@ -69,13 +82,20 @@
    "fieldtype": "Link",
    "label": "Record Type",
    "options": "DocType",
-   "description": "The record this asset is, when it has one (a meter, transformer, feeder \u2026)."
+   "description": "The record this asset is, when it has one (a meter, transformer, feeder …)."
   },
   {
    "fieldname": "reference_name",
    "fieldtype": "Dynamic Link",
    "label": "Record",
    "options": "reference_doctype"
+  },
+  {
+   "fieldname": "parent_asset",
+   "fieldtype": "Link",
+   "label": "Part Of (parent asset)",
+   "options": "Network Asset",
+   "description": "For example a pump's motor is part of the pump."
   },
   {
    "fieldname": "cb1",
@@ -88,6 +108,13 @@
    "options": "In store\nIn service\nUnder repair\nRetired",
    "default": "In service",
    "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "criticality",
+   "fieldtype": "Select",
+   "label": "Criticality",
+   "options": "\nLow\nMedium\nHigh\nCritical",
    "in_standard_filter": 1
   },
   {
@@ -179,11 +206,71 @@
    "fieldtype": "Float",
    "label": "Longitude",
    "precision": "6"
+  },
+  {
+   "fieldname": "sec_place",
+   "fieldtype": "Section Break",
+   "label": "Where"
+  },
+  {
+   "fieldname": "block",
+   "fieldtype": "Data",
+   "label": "Block"
+  },
+  {
+   "fieldname": "col_place",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "location_note",
+   "fieldtype": "Data",
+   "label": "Where (a street, park or building)"
+  },
+  {
+   "fieldname": "sec_running",
+   "fieldtype": "Section Break",
+   "label": "Running, Cost and Downtime"
+  },
+  {
+   "fieldname": "running_hours",
+   "fieldtype": "Float",
+   "label": "Running Hours",
+   "description": "The hour meter's reading. A maintenance job that reads it updates it."
+  },
+  {
+   "fieldname": "col_running",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "maintenance_cost",
+   "fieldtype": "Currency",
+   "label": "Maintenance Cost to Date",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Parts issued to its jobs."
+  },
+  {
+   "fieldname": "downtime_hours",
+   "fieldtype": "Float",
+   "label": "Downtime (hours)",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "From a corrective job being raised to its Done."
+  },
+  {
+   "fieldname": "sec_history",
+   "fieldtype": "Section Break",
+   "label": "History"
+  },
+  {
+   "fieldname": "history_html",
+   "fieldtype": "HTML",
+   "label": "History"
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-15 09:00:00.000000",
+ "modified": "2026-12-05 22:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Network Asset",
@@ -282,6 +369,31 @@
    "read": 1,
    "report": 1,
    "role": "Billing Auditor"
+  },
+  {
+   "role": "Complaint Supervisor",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Complaint Officer",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Field Staff",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
   }
  ],
  "track_changes": 1,

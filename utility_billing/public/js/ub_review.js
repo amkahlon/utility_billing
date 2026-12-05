@@ -26,6 +26,9 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 		root.on("click", ".ub-rv-correct", () => this.decide("correct"));
 		root.on("click", ".ub-rv-reread", () => this.decide("reread"));
 		root.on("click", ".ub-rv-many", () => this.approve_many());
+		// v1.5 (FS-AI-04): a vision model reads the photo of a typed or unsure value; the reading itself never changes
+		root.on("click", ".ub-rv-look", () => frappe.call({ method: "utility_billing.utility_billing.ai_office.second_look", args: { reading: this.sel },
+			freeze: true, freeze_message: __("Reading the photo…") }).then(() => this.load(this.q.cycle)));
 		root.on("click", ".ub-link", (e) => {
 			const [dt, name] = $(e.currentTarget).attr("data-go").split("|");
 			frappe.set_route(name ? ["Form", dt, name] : ["List", dt]);
@@ -104,6 +107,11 @@ window.UtilityBillingReadingReview = class UtilityBillingReadingReview {
 				${r.camera && r.camera.length ? `<dt>${__("How it was read")}</dt><dd>${r.camera.map((v) => this.esc(v.source === "OCR"
 					? __("{0}: {1} by the camera{2}", [v.register, v.value, v.sure != null ? " (" + __("{0}% sure", [v.sure]) + ")" : ""])
 					: __("{0}: {1} typed{2}", [v.register, v.value, v.camera_read ? " (" + __("the camera read {0}", [v.camera_read]) + (v.sure != null ? ", " + __("{0}% sure", [v.sure]) : "") + ")" : ""]))).join("<br>")}</dd>` : ""}
+				${(r.camera || []).some((v) => v.second_look) ? `<dt>${__("Second look (AI)")}</dt><dd>${r.camera.filter((v) => v.second_look).map((v) => this.esc(
+					v.second_look === "Unreadable" ? __("{0}: the photo couldn't be read{1}", [v.register, v.second_look_note ? " (" + v.second_look_note + ")" : ""])
+					: v.second_look === "Agrees" ? __("{0}: the photo shows {1}, as entered", [v.register, v.second_look_value])
+					: __("{0}: the photo shows {1}, not {2}", [v.register, v.second_look_value, v.value]))).join("<br>")}</dd>` : ""}
+				${this.d.photo_check && (r.camera || []).some((v) => v.wants_look && !v.second_look) ? `<dt></dt><dd><button class="ub-btn ub-rv-look">${__("Second look at the photo (AI)")}</button></dd>` : ""}
 				${r.earlier_corrections ? `<dt>${__("Earlier corrections")}</dt><dd>${this.esc(__("{0} of this account's readings in the 6 months before were corrected in the office", [r.earlier_corrections]))}</dd>` : ""}
 				${r.checks ? `<dt>${__("Checks found")}</dt><dd>${this.esc(r.checks).replace(/\n/g, "<br>")}</dd>` : ""}
 				${r.review_note ? `<dt>${__("Note")}</dt><dd>${this.esc(r.review_note)}</dd>` : ""}

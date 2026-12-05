@@ -5,25 +5,27 @@
  "engine": "InnoDB",
  "field_order": [
   "society",
-  "licence_html",
   "features_section",
   "enable_insights",
   "enable_ask",
   "enable_anomaly",
+  "enable_triage",
+  "enable_photo_check",
   "cb1",
   "send_names",
   "monthly_call_limit",
-  "monthly_cost_limit",
-  "warn_at_percent",
-  "daily_calls_per_user",
-  "max_tokens_per_call",
-  "log_retention_months",
   "model_section",
   "model",
   "api_key",
   "cb2",
   "calls_this_month",
-  "cost_this_month"
+  "cost_this_month",
+  "monthly_cost_limit",
+  "warn_at_percent",
+  "daily_calls_per_user",
+  "max_tokens_per_call",
+  "log_retention_months",
+  "licence_html"
  ],
  "fields": [
   {
@@ -58,6 +60,20 @@
    "fieldtype": "Check",
    "label": "Explanations for Unusual Consumption",
    "description": "The scores themselves are worked out by rules without AI; this adds a written explanation per account."
+  },
+  {
+   "fieldname": "enable_triage",
+   "fieldtype": "Check",
+   "label": "Complaint Triage",
+   "default": "0",
+   "description": "Suggests the complaint type and priority from the resident's words and photo. Staff accept it or keep their own."
+  },
+  {
+   "fieldname": "enable_photo_check",
+   "fieldtype": "Check",
+   "label": "Second Look at Meter Photos",
+   "default": "0",
+   "description": "In the reading review, reads the meter from the photo of a typed or unsure reading. It never changes the reading."
   },
   {
    "fieldname": "cb1",
@@ -153,7 +169,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-02 18:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "AI Settings",

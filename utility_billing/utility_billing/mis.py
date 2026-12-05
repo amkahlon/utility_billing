@@ -2076,6 +2076,91 @@ def audit_log(f):
 	        "message": _("Shows the latest 2000 changes. Posted ledger entries, journals and receipts can't change, so their history is the document itself.")}
 
 
+CONFIG = ("Society", "Tariff", "Tariff Adjustment", "Tax", "Charge Type", "Consumer Category", "Fee Type", "Utility Type", "Reason Code",
+          "Ledger Account", "Bill Template", "Journal Export Layout", "KPI Definition", "AI Settings", "Meter Profile", "Reading Exception Code",
+          "Notification Template", "Messaging Provider", "Complaint Department", "Complaint Type", "Complaint Team", "Service Request Type",
+          "Phone App Settings", "Field App Settings", "Maintenance Plan", "Connection Flag Type", "Cash Counter")
+SKIPPED_FIELDS = ("modified", "modified_by", "submitted_snapshot", "approval_log", "changes_since_last_submission", "approval_history_html")
+
+
+@report("config_changes", "Configuration Changes", AUDIT,
+        [dict(fieldname="society", label="Society", fieldtype="Link", options="Society"),
+         dict(fieldname="from_date", label="From", fieldtype="Date", default="@month_start"),
+         dict(fieldname="to_date", label="To", fieldtype="Date", default="@today"),
+         dict(fieldname="user", label="User (email)", fieldtype="Data"),
+         dict(fieldname="doctype", label="Setting", fieldtype="Select", options="\n" + "\n".join(CONFIG))],
+        "Every change to a setting (society, tariffs, taxes, charges and the other set-up records): who, when, the old value and the new value.",
+        ref_doctype="Utility Bill")
+def config_changes(f):
+	"""FS-CFG-29 (v1.5): one row for each value changed, from the change history every settings record keeps."""
+	a, b = period(f, month_start(nowdate()))
+	v = {"a": a, "b": add_days(b, 1), "u": f.get("user"), "d": f.get("doctype"), "all": CONFIG}
+	versions = sql("""select v.creation, v.owner user, v.ref_doctype, v.docname, v.data from `tabVersion` v
+	                 where v.creation >= %(a)s and v.creation < %(b)s and (%(u)s is null or v.owner = %(u)s)
+	                   and v.ref_doctype in %(all)s and (%(d)s is null or v.ref_doctype = %(d)s) order by v.creation desc limit 2000""", v)
+	# A society chosen, or a user limited to some societies: only those societies' own records. The settings every society shares
+	# (reason codes, meter profiles and the like) show only to a user who sees all societies and chose none.
+	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	mine = access.societies_of()
+	only = [f["society"]] if f.get("society") else mine
+	owner_of = {}
+
+	def society_of(doctype, name):
+		if (doctype, name) not in owner_of:
+			owner_of[(doctype, name)] = name if doctype == "Society" else (
+				frappe.db.get_value(doctype, name, "society") if frappe.get_meta(doctype).has_field("society") else None)
+		return owner_of[(doctype, name)]
+
+	data = []
+	for r in versions:
+		if only is not None and society_of(r.ref_doctype, r.docname) not in only:
+			continue
+		for field, old, new in version_changes(r.ref_doctype, r.data):
+			data.append({"creation": r.creation, "user": r.user, "ref_doctype": r.ref_doctype, "docname": r.docname, "field": field,
+			             "old_value": old, "new_value": new})
+	return {"columns": [col("When", "creation", "Datetime", 150), col("User", "user", "Link", 190, "User"), col("Setting", "ref_doctype", width=150),
+	                    col("Record", "docname", "Dynamic Link", 170, "ref_doctype"), col("Field", "field", width=200),
+	                    col("Old Value", "old_value", width=200), col("New Value", "new_value", width=200)], "data": data,
+	        "message": _("From the latest 2000 saved changes. Approved tariffs and adjustments, and taxes that bills carry, are never edited: a change to them is a new version from a date, and the old version stays as it was.")}
+
+
+def version_changes(doctype, raw) -> list[tuple]:
+	"""(field label, old, new) for every value a saved change touched, rows of tables included."""
+	try:
+		d = json.loads(raw or "{}")
+	except ValueError:
+		return []
+	meta = frappe.get_meta(doctype)
+	out = []
+	for fieldname, old, new in d.get("changed") or []:
+		if fieldname not in SKIPPED_FIELDS:
+			out.append((meta.get_label(fieldname) or fieldname, _value(old), _value(new)))
+	for table, idx, _name, changes in d.get("row_changed") or []:
+		if table in SKIPPED_FIELDS:
+			continue
+		df = meta.get_field(table)
+		child = frappe.get_meta(df.options) if df and df.options else None
+		for fieldname, old, new in changes or []:
+			label = (child.get_label(fieldname) if child else None) or fieldname
+			out.append((f"{meta.get_label(table) or table}, row {cint(idx) + 1}: {label}", _value(old), _value(new)))
+	for kind, key in ((_("row added"), "added"), (_("row removed"), "removed")):
+		for table, row in d.get(key) or []:
+			if table in SKIPPED_FIELDS:
+				continue
+			child = frappe.get_meta(meta.get_field(table).options) if meta.get_field(table) else None
+			shown = "; ".join(f"{child.get_label(k) or k}: {val}" for k, val in (row or {}).items()
+			                  if child and child.has_field(k) and val not in (None, "", 0) and child.get_field(k).fieldtype not in ("Section Break", "Column Break"))
+			text = _value(shown or "")
+			out.append((f"{meta.get_label(table) or table}: {kind}", text if key == "removed" else "", text if key == "added" else ""))
+	return out
+
+
+def _value(v):
+	v = "" if v is None else str(v)
+	return v if len(v) <= 140 else v[:137] + "…"
+
+
 def version_summary(doctype, raw) -> str:
 	try:
 		d = json.loads(raw or "{}")

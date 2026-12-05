@@ -60,6 +60,8 @@ ACTIONS = {
 	# billing
 	"delivery.record": ("Billing", "Record bill delivery", "Mark a run's bills as printed, handed to a distributor or delivered.",
 	                    ["Billing Manager", "General Manager", "Billing Officer"]),
+	"tax.approve": ("Billing", "Approve a tax", "Switch a tax on, so bills carry it. A tax that isn't switched on is a draft.",
+	                ["General Manager", "Billing Manager", "Society Admin"]),
 	"snapshot.restore": ("Billing", "Restore a run snapshot", "Put back the tariffs and settings a bill run was calculated with.",
 	                     ["General Manager", "Billing Manager"]),
 	# payments

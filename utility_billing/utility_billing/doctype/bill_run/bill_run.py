@@ -16,6 +16,8 @@ APPROVER_ROLE = "Billing Manager"  # used only when the run has no active approv
 RECALC_FIELDS = ("issue_date", "exclusions")
 
 
+from utility_billing.utility_billing import opmodel  # noqa: E402
+
 class BillRun(Document):
 	def validate(self):
 		self.billing_month = month_start(self.billing_month)
@@ -67,6 +69,9 @@ class BillRun(Document):
 				frappe.throw(_("Calculate the bills before submitting the run for approval."))
 			if not cint(self.bill_count):
 				frappe.throw(_("This run has no bills."))
+		approving = self.workflow_state == approval.APPROVED and (before and before.workflow_state != approval.APPROVED)
+		if submitting or approving:
+			opmodel.check_bill_run(self.society, self.issue_date)  # FS-CFG-39: no bills under an expired licence
 
 	def before_submit(self):
 		if approval.workflow_active(self.doctype) and self.workflow_state != approval.APPROVED:

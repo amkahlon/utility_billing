@@ -17,6 +17,7 @@
   "cb_dates",
   "effective_from",
   "effective_to",
+  "version",
   "amended_from",
   "pricing_section",
   "pricing_method",
@@ -107,6 +108,15 @@
    "label": "Effective To"
   },
   {
+   "default": "1",
+   "fieldname": "version",
+   "fieldtype": "Int",
+   "label": "Version",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "Counts this category's tariffs in order of their dates."
+  },
+  {
    "fieldname": "amended_from",
    "fieldtype": "Link",
    "label": "Amended From",
@@ -139,7 +149,7 @@
    "fieldname": "buyback_rate",
    "fieldtype": "Currency",
    "label": "Solar Buyback Rate (per unit)",
-   "description": "Used where the society credits solar exports at a buyback rate: exported units \u00d7 this rate."
+   "description": "Used where the society credits solar exports at a buyback rate: exported units × this rate."
   },
   {
    "fieldname": "cb_pricing",
@@ -306,7 +316,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-18 10:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Tariff",

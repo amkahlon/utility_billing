@@ -1,0 +1,270 @@
+{
+ "actions": [],
+ "creation": "2026-12-05 22:30:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "plan_name",
+  "society",
+  "enabled",
+  "applies_to",
+  "asset_type",
+  "asset",
+  "col_1",
+  "interval_kind",
+  "every",
+  "first_due",
+  "days_ahead",
+  "sec_who",
+  "department",
+  "team",
+  "col_2",
+  "priority",
+  "sec_what",
+  "instructions",
+  "safety_advice",
+  "sec_list",
+  "checklist"
+ ],
+ "fields": [
+  {
+   "fieldname": "plan_name",
+   "fieldtype": "Data",
+   "label": "Plan",
+   "reqd": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "label": "Society",
+   "options": "Society",
+   "reqd": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "In Use",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "applies_to",
+   "fieldtype": "Select",
+   "label": "For",
+   "options": "Asset kind\nOne asset",
+   "default": "Asset kind",
+   "reqd": 1
+  },
+  {
+   "fieldname": "asset_type",
+   "fieldtype": "Select",
+   "label": "Asset Kind",
+   "options": "\nMeter\nTransformer\nFeeder\nGrid Station\nLine Section\nPole\nCable\nPump\nStreetlight\nGenerator\nOther",
+   "depends_on": "eval:doc.applies_to=='Asset kind'",
+   "in_list_view": 1,
+   "description": "Every asset of this kind in the society that is in service."
+  },
+  {
+   "fieldname": "asset",
+   "fieldtype": "Link",
+   "label": "Asset",
+   "options": "Network Asset",
+   "depends_on": "eval:doc.applies_to=='One asset'"
+  },
+  {
+   "fieldname": "col_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "interval_kind",
+   "fieldtype": "Select",
+   "label": "Repeats By",
+   "options": "Days\nMonths\nRunning hours",
+   "default": "Months",
+   "reqd": 1
+  },
+  {
+   "fieldname": "every",
+   "fieldtype": "Int",
+   "label": "Every",
+   "reqd": 1,
+   "default": "6",
+   "in_list_view": 1,
+   "description": "So many days, months or running hours after the work was last done."
+  },
+  {
+   "fieldname": "first_due",
+   "fieldtype": "Date",
+   "label": "First Due On",
+   "default": "Today",
+   "depends_on": "eval:doc.interval_kind!='Running hours'",
+   "description": "For an asset this work was never done on."
+  },
+  {
+   "fieldname": "days_ahead",
+   "fieldtype": "Int",
+   "label": "Make the Job (days ahead)",
+   "default": "7",
+   "depends_on": "eval:doc.interval_kind!='Running hours'"
+  },
+  {
+   "fieldname": "sec_who",
+   "fieldtype": "Section Break",
+   "label": "Who Does It"
+  },
+  {
+   "fieldname": "department",
+   "fieldtype": "Link",
+   "label": "Department",
+   "options": "Complaint Department"
+  },
+  {
+   "fieldname": "team",
+   "fieldtype": "Link",
+   "label": "Team",
+   "options": "Complaint Team",
+   "description": "Empty: the department's team for the asset's block."
+  },
+  {
+   "fieldname": "col_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "priority",
+   "fieldtype": "Select",
+   "label": "Priority",
+   "options": "Normal\nHigh\nMedium\nLow",
+   "default": "Normal"
+  },
+  {
+   "fieldname": "sec_what",
+   "fieldtype": "Section Break",
+   "label": "The Work"
+  },
+  {
+   "fieldname": "instructions",
+   "fieldtype": "Small Text",
+   "label": "What to Do"
+  },
+  {
+   "fieldname": "safety_advice",
+   "fieldtype": "Small Text",
+   "label": "Safety Advice"
+  },
+  {
+   "fieldname": "sec_list",
+   "fieldtype": "Section Break",
+   "label": "Checklist"
+  },
+  {
+   "fieldname": "checklist",
+   "fieldtype": "Table",
+   "label": "Tasks",
+   "options": "Maintenance Plan Check"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-05 22:30:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Maintenance Plan",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "delete": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Complaint Supervisor",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Complaint Officer",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "General Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Society Admin",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Field Staff",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Management",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Auditor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "track_changes": 1,
+ "autoname": "format:MPL-{#####}",
+ "title_field": "plan_name",
+ "show_title_field_in_link": 1,
+ "search_fields": "plan_name,asset_type"
+}

@@ -49,6 +49,11 @@ DEFAULT_TEXT = {
 
 
 # ---------------------------------------------------------------- rules, consumers, templates, providers
+def sms_off(soc) -> tuple:
+	"""("SMS",) when the society has switched SMS to consumers off (FS-CFG-01, v1.5)."""
+	return () if cint(soc.get("enable_sms") if soc.get("enable_sms") is not None else 1) else (engine.SMS,)
+
+
 def rules_of(society) -> dict:
 	"""{event: (channels, critical, enabled)} for a society; events without a row use the defaults."""
 	s = frappe.get_cached_doc("Society", society)
@@ -155,7 +160,7 @@ def notify(event, connection, context=None, reference=None, text=None, channels=
 	if not channels and engine.PUSH not in order:
 		order = (engine.PUSH, *order)  # a resident with the app hears in the app first (increment 91); the rule's channels follow
 	critical = rule_critical if critical is None else critical
-	usable = engine.usable_channels(order, cons, bool(cint(soc.whatsapp_enabled)))
+	usable = engine.usable_channels(order, cons, bool(cint(soc.whatsapp_enabled)), switched_off=sms_off(soc))
 	ctx = {"consumer": cons.consumer_name, "reference": cons.reference, "society": soc.society_name, "date": formatdate(nowdate()),
 	       **{k: v for k, v in (context or {}).items()}}
 	bill_link = ctx.get("link")
@@ -232,7 +237,7 @@ def _fallback(failed):
 	soc = frappe.get_cached_doc("Society", failed.society)
 	order, rule_critical, _enabled = rules_of(failed.society).get(failed.event, ((), False, True))
 	tried = _chain(failed)
-	for ch in engine.usable_channels(order, cons, bool(cint(soc.whatsapp_enabled)), switched_off=tried):
+	for ch in engine.usable_channels(order, cons, bool(cint(soc.whatsapp_enabled)), switched_off=(*tried, *sms_off(soc))):
 		if ch == "WhatsApp" and not template_for(failed.society, failed.event, ch, cons.get("preferred_language")):
 			continue  # WhatsApp sends only from an approved template
 		# the message that failed is already filled in, so the next channel carries the same text

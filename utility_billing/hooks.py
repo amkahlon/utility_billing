@@ -140,7 +140,7 @@ doc_events = {
 UNIQUE_CHECKED = ("API Client", "Cash Counter", "Charge Type", "Common Area Facility", "Connection Flag Type", "Consumer", "Consumer Category",
                   "DISCO Bill", "Fee Type", "Feeder", "Grid Station", "Journal Export Layout", "KPI Definition", "Ledger Account", "Line Section",
                   "Meter", "Network Asset", "Property", "Reading Exception Code", "Reading Route", "Reason Code", "Service Request Type",
-                  "Society", "Tax", "Transformer")
+                  "Society", "Transformer")
 def _add_event(doctype, event, method):
 	events = doc_events.setdefault(doctype, {})
 	have = events.get(event)
@@ -189,6 +189,8 @@ scheduler_events = {
 		"utility_billing.utility_billing.ai.daily",
 		# A resolved complaint the resident didn't answer closes after the society's days (increment 87, CMP-12)
 		"utility_billing.utility_billing.complaints.daily",
+		# Jobs for asset maintenance that falls due (v1.5, FS-AST-03)
+		"utility_billing.utility_billing.maintenance.daily",
 	],
 }
 

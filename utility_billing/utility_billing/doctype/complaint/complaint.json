@@ -73,7 +73,15 @@
   "status_before_hold",
   "hold_review_told",
   "priority_rank",
-  "safety_advice"
+  "safety_advice",
+  "triage_section",
+  "triage_type",
+  "triage_priority",
+  "triage_outcome",
+  "triage_on",
+  "triage_col",
+  "triage_reason",
+  "triage_flags"
  ],
  "fields": [
   {
@@ -571,10 +579,66 @@
    "hidden": 1,
    "read_only": 1,
    "no_copy": 1
+  },
+  {
+   "fieldname": "triage_section",
+   "fieldtype": "Section Break",
+   "label": "AI Suggestion",
+   "collapsible": 1,
+   "depends_on": "eval:doc.triage_type || doc.triage_flags"
+  },
+  {
+   "fieldname": "triage_type",
+   "fieldtype": "Link",
+   "label": "Suggested Problem",
+   "options": "Complaint Type",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "triage_priority",
+   "fieldtype": "Data",
+   "label": "Suggested Priority",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "triage_outcome",
+   "fieldtype": "Select",
+   "label": "Outcome",
+   "options": "\nAccepted\nNot accepted",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "triage_on",
+   "fieldtype": "Datetime",
+   "label": "Suggested On",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "triage_col",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "triage_reason",
+   "fieldtype": "Small Text",
+   "label": "Why",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "triage_flags",
+   "fieldtype": "Small Text",
+   "label": "What the Rules Noticed",
+   "read_only": 1,
+   "no_copy": 1
   }
  ],
  "links": [],
- "modified": "2026-12-03 20:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Complaint",

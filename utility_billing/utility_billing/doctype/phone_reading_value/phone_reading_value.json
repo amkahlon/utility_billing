@@ -16,10 +16,14 @@
   "source",
   "confidence",
   "ocr_value",
-  "ocr_confidence",
   "ocr_text",
   "unavailable_reason",
-  "findings"
+  "findings",
+  "ocr_confidence",
+  "second_look_result",
+  "second_look_value",
+  "second_look_note",
+  "second_look_on"
  ],
  "fields": [
   {
@@ -120,11 +124,36 @@
    "precision": "3",
    "read_only": 1,
    "description": "How sure the camera was of what it read (Camera Value). For a typed value this is not the confidence of the value."
+  },
+  {
+   "fieldname": "second_look_result",
+   "fieldtype": "Select",
+   "label": "Second Look (AI)",
+   "options": "\nAgrees\nDiffers\nUnreadable",
+   "read_only": 1
+  },
+  {
+   "fieldname": "second_look_value",
+   "fieldtype": "Data",
+   "label": "Second Look Read",
+   "read_only": 1
+  },
+  {
+   "fieldname": "second_look_note",
+   "fieldtype": "Data",
+   "label": "Second Look Note",
+   "read_only": 1
+  },
+  {
+   "fieldname": "second_look_on",
+   "fieldtype": "Datetime",
+   "label": "Second Look On",
+   "read_only": 1
   }
  ],
  "istable": 1,
  "links": [],
- "modified": "2026-12-01 21:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Phone Reading Value",

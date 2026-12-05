@@ -194,3 +194,62 @@ frappe.ui.form.on("Complaint", {
 		}
 	},
 });
+
+// v1.5 (FS-AST-08): a corrective job on an asset, raised from this complaint.
+frappe.ui.form.on("Complaint", {
+	refresh(frm) {
+		const can = (frappe.boot.ub_rights || []).includes("complaints.desk") || frappe.user.has_role("System Manager");
+		if (frm.is_new() || !can || ["Closed", "Rejected", "Duplicate"].includes(frm.doc.status)) return;
+		frm.add_custom_button(__("Corrective Job on an Asset"), () => frappe.prompt([
+			{ fieldname: "asset", fieldtype: "Link", label: __("Asset"), options: "Network Asset", reqd: 1,
+			  get_query: () => ({ filters: { society: frm.doc.society, status: ["!=", "Retired"] } }) },
+			{ fieldname: "what", fieldtype: "Small Text", label: __("What is wrong (empty: as recorded here)") },
+			{ fieldname: "team", fieldtype: "Link", label: __("Team"), options: "Complaint Team",
+			  get_query: () => ({ filters: { society: frm.doc.society, enabled: 1 } }) },
+			{ fieldname: "user", fieldtype: "Link", label: __("Person (optional)"), options: "User" },
+		], (v) => frappe.call({ method: "utility_billing.utility_billing.maintenance.corrective_job", freeze: true,
+			args: { ...v, source_doctype: frm.doc.doctype, source_name: frm.doc.name } })
+			.then((r) => r.message && frappe.set_route("Form", "Field Job", r.message.name)), __("Corrective job on an asset"), __("Make the Job")), __("More"));
+	},
+});
+
+// v1.5 (FS-AI-01): the AI's suggestion of the problem and priority. While registering the desk asks for it; a complaint from the
+// app shows the one made in the background, to accept or not.
+const UB_TRIAGE = "utility_billing.utility_billing.ai_office.";
+frappe.ui.form.on("Complaint", {
+	refresh(frm) {
+		const can = (frappe.boot.ub_rights || []).includes("complaints.desk") || frappe.user.has_role("System Manager");
+		if (!can) return;
+		const e = frappe.utils.escape_html;
+		if (frm.is_new()) {
+			frm.add_custom_button(__("Suggest the Problem (AI)"), () => {
+				if (!frm.doc.society) return frappe.msgprint(__("Find the house first."));
+				frappe.call({ method: UB_TRIAGE + "suggest", freeze: true, freeze_message: __("Reading the complaint…"),
+					args: { society: frm.doc.society, description: frm.doc.description, property: frm.doc.property, connection: frm.doc.connection,
+						photo: frm.doc.photo, department: frm.doc.department } }).then((r) => {
+					const m = r.message || {};
+					const s = m.suggestion;
+					const flags = (m.flags && m.flags.text) ? `<p class="text-warning">${e(m.flags.text).replace(/\n/g, "<br>")}</p>` : "";
+					if (!s) return frappe.msgprint({ title: __("AI suggestion"), message: flags + e(m.error || __("Complaint triage isn't switched on for this society (AI Settings).")) });
+					frappe.confirm(`${flags}<p><b>${e(s.department_name)}: ${e(s.type_name)}</b>, ${__("priority")} <b>${e(__(s.priority))}</b></p><p>${e(s.reason)}</p><p>${__("Use this problem and priority?")}</p>`,
+						() => {
+							frm.ub_filling = true;
+							frm.set_value({ department: s.department, complaint_type: s.complaint_type, triage_type: s.complaint_type, triage_priority: s.priority,
+								triage_reason: s.reason, triage_flags: (m.flags && m.flags.text) || null }).then(() => { frm.ub_filling = false; });
+						},
+						() => frm.set_value({ triage_type: s.complaint_type, triage_priority: s.priority, triage_reason: s.reason, triage_flags: (m.flags && m.flags.text) || null }));
+				});
+			});
+			return;
+		}
+		if (frm.doc.triage_flags) frm.dashboard.add_comment(e(frm.doc.triage_flags).replace(/\n/g, "<br>"), "yellow", true);
+		if (frm.doc.triage_type && !frm.doc.triage_outcome && UB_CMP_OPEN.includes(frm.doc.status)) {
+			const decide = (accept) => frappe.call({ method: UB_TRIAGE + "decide", args: { name: frm.doc.name, accept }, freeze: true }).then(() => frm.reload_doc());
+			frappe.db.get_value("Complaint Type", frm.doc.triage_type, "type_name").then((r) => {
+				frm.dashboard.add_comment(`<b>${__("AI suggests:")}</b> ${e((r.message || {}).type_name || frm.doc.triage_type)}, ${__("priority")} ${e(__(frm.doc.triage_priority))}. ${e(frm.doc.triage_reason || "")}`, "blue", true);
+			});
+			frm.add_custom_button(__("Accept"), () => decide(1), __("AI Suggestion"));
+			frm.add_custom_button(__("Keep as It Is"), () => decide(0), __("AI Suggestion"));
+		}
+	},
+});

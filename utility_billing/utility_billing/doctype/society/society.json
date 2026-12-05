@@ -42,6 +42,13 @@
   "enable_gas",
   "cb_modules",
   "enable_fixed_charges",
+  "enable_payment_channels",
+  "enable_customer_api",
+  "enable_sms",
+  "reference_section",
+  "reference_serial_digits",
+  "cb_reference",
+  "reference_check_digit",
   "billing_section",
   "billing_cycle",
   "reading_window_days",
@@ -383,6 +390,51 @@
    "fieldname": "enable_fixed_charges",
    "fieldtype": "Check",
    "label": "Fixed Charges (service, security, waste)"
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_payment_channels",
+   "fieldtype": "Check",
+   "label": "Payment Channels (1Link, Kuickpay)",
+   "description": "Off: the channels' bill inquiry and payment calls find no account of this society."
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_customer_api",
+   "fieldtype": "Check",
+   "label": "Customer API",
+   "description": "Off: other systems' API calls for this society's accounts are refused."
+  },
+  {
+   "default": "1",
+   "fieldname": "enable_sms",
+   "fieldtype": "Check",
+   "label": "SMS to Consumers",
+   "description": "Off: no SMS is queued for this society's consumers; the other channels of each event rule still go."
+  },
+  {
+   "fieldname": "reference_section",
+   "fieldtype": "Section Break",
+   "label": "Reference Numbers"
+  },
+  {
+   "default": "8",
+   "fieldname": "reference_serial_digits",
+   "fieldtype": "Int",
+   "label": "Serial Digits",
+   "description": "A new account's reference number is the utility's digit, a serial of this many digits (6 to 10) and the check digit. Existing numbers never change."
+  },
+  {
+   "fieldname": "cb_reference",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "Luhn (mod 10)",
+   "fieldname": "reference_check_digit",
+   "fieldtype": "Select",
+   "label": "Check Digit",
+   "options": "Luhn (mod 10)\nNone",
+   "description": "Luhn lets banks and wallets reject a mistyped number before it is posted. None: the number ends with the serial."
   },
   {
    "fieldname": "billing_section",
@@ -822,12 +874,14 @@
   {
    "fieldname": "licence_no",
    "fieldtype": "Data",
-   "label": "Licence or Exemption No"
+   "label": "Licence or Exemption No",
+   "description": "Needed for Internal distribution and Resale."
   },
   {
    "fieldname": "licence_valid_to",
    "fieldtype": "Date",
-   "label": "Valid To"
+   "label": "Valid To",
+   "description": "A bill run can't be approved after this date; a warning shows from 60 days before."
   },
   {
    "fieldname": "licence_document",
@@ -1359,7 +1413,7 @@
  "image_field": "logo",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 16:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Society",

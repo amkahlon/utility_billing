@@ -124,7 +124,8 @@ CONTROL_MENU = [
 	("Society Directory", [("Society Directory", "DocType", "Society Directory Entry")]),
 	("Settings", [("Invoice Settings", "DocType", "Licence Settings")]),  # v1.4.1: on the control site it holds only the seller part
 	("Users and Access", [("Users", "DocType", "User"), ("Roles", "DocType", "Role"),
-	                      ("Audit Log and User Activity", "Report", "Audit Log and User Activity")]),
+	                      ("Audit Log and User Activity", "Report", "Audit Log and User Activity"),
+	                      ("Configuration Changes", "Report", "Configuration Changes")]),
 ]
 
 
