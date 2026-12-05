@@ -30,7 +30,7 @@ class LicenceInvoice(Document):
 		self.minimum_applied = 1 if flt(c.monthly_minimum) > self.amount else 0
 		# the AI add-on (increment 78): each module the client was subscribed to in the month, on top of the accounts (or the minimum)
 		if self.docstatus == 0:
-			self.set("ai_lines", licensing.ai_lines_for(self.client, self.month))
+			self.set("ai_lines", licensing.ai_lines_for(self.client, self.month, accounts=self.accounts, usage=self.usage))
 		self.ai_amount = round(sum(flt(x.fee) for x in self.get("ai_lines") or []), 2)
 		self.net_amount = round((flt(c.monthly_minimum) if self.minimum_applied else self.amount) + self.ai_amount, 2)
 		self.tax_amount = round(self.net_amount * self.tax_percent / 100, 2)
