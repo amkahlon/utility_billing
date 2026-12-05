@@ -8,9 +8,14 @@
   "society",
   "tax_name",
   "tax_code",
+  "version",
+  "previous_version",
   "cb1",
   "rate",
   "enabled",
+  "approval_status",
+  "approved_by",
+  "approved_on",
   "inclusive",
   "calculation_order",
   "rounding_rule",
@@ -63,6 +68,22 @@
    "description": "Short code used in reports, for example GST."
   },
   {
+   "default": "1",
+   "fieldname": "version",
+   "fieldtype": "Int",
+   "label": "Version",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "previous_version",
+   "fieldtype": "Link",
+   "options": "Tax",
+   "label": "Previous Version",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
    "fieldname": "cb1",
    "fieldtype": "Column Break"
   },
@@ -79,6 +100,33 @@
    "label": "On",
    "default": "1",
    "in_list_view": 1
+  },
+  {
+   "default": "Draft",
+   "fieldname": "approval_status",
+   "fieldtype": "Select",
+   "options": "Draft\nApproved\nWithdrawn",
+   "label": "Approval Status",
+   "read_only": 1,
+   "no_copy": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "description": "Approved when a person with the right to approve taxes switches it on. Only an approved tax is billed."
+  },
+  {
+   "fieldname": "approved_by",
+   "fieldtype": "Link",
+   "options": "User",
+   "label": "Approved By",
+   "read_only": 1,
+   "no_copy": 1
+  },
+  {
+   "fieldname": "approved_on",
+   "fieldtype": "Datetime",
+   "label": "Approved On",
+   "read_only": 1,
+   "no_copy": 1
   },
   {
    "fieldname": "inclusive",
@@ -196,7 +244,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-15 18:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Tax",

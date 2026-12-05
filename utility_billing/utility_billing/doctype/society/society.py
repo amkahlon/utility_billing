@@ -12,6 +12,8 @@ from frappe.utils import cint, flt, getdate
 from utility_billing.utility_billing import recovery_engine
 
 
+from utility_billing.utility_billing import opmodel, reference  # noqa: E402
+
 class Society(Document):
 	def before_insert(self):
 		# The ID comes from short_name and is set before validate(), so normalise it here.
@@ -22,6 +24,9 @@ class Society(Document):
 
 	def validate(self):
 		check_ra_checks(self)
+		opmodel.check_society(self)
+		if not reference.MIN_DIGITS <= cint(self.get("reference_serial_digits") or reference.SERIAL_DIGITS) <= reference.MAX_DIGITS:
+			frappe.throw(_("Reference Numbers: Serial Digits must be from {0} to {1}.").format(reference.MIN_DIGITS, reference.MAX_DIGITS))
 		if self.get("qr_content") == "Bank or wallet merchant QR" and self.get("show_qr_code"):  # increment 90
 			from utility_billing.utility_billing import emvqr  # noqa: PLC0415
 

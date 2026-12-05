@@ -8,7 +8,7 @@ from frappe.model.document import Document
 from frappe.model.naming import getseries
 from frappe.utils import flt, formatdate, getdate
 
-from utility_billing.utility_billing.reference import make_reference
+from utility_billing.utility_billing.reference import format_of, make_reference
 
 OPEN_END = getdate("9999-12-31")
 
@@ -35,8 +35,12 @@ class Connection(Document):
 		code = frappe.db.get_value("Utility Type", self.utility, "reference_code")
 		if not code:
 			frappe.throw(_("Set a Reference Code on Utility Type {0} first.").format(self.utility))
+		digits, check = format_of(self.society)
 		while True:
-			ref = make_reference(int(code), int(getseries(f"UB-REF-{int(code)}", 8)))
+			try:
+				ref = make_reference(int(code), int(getseries(f"UB-REF-{int(code)}", 8)), digits, check)
+			except ValueError:
+				frappe.throw(_("The reference numbers of {0} digits are used up. Raise Serial Digits on the society.").format(digits))
 			# a migrated account may have kept its old number as its reference number (increment 31): skip a number already taken
 			if not frappe.db.exists("Connection", ref):
 				return ref

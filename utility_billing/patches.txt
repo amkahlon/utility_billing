@@ -42,3 +42,4 @@ utility_billing.patches.v0_1.mdi_optional_single_phase
 utility_billing.patches.v0_1.no_email_link_sign_in
 utility_billing.patches.v0_1.smart_ums_name
 utility_billing.patches.v0_1.hide_unused_roles
+utility_billing.patches.v1_5.config_versions

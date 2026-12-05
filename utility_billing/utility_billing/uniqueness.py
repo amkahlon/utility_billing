@@ -35,7 +35,6 @@ GROUPS = [
 	{"label": "Fee name", "kind": "name", "members": [("Fee Type", "fee_name", ("society",))]},
 	{"label": "Facility name", "kind": "name", "members": [("Common Area Facility", "facility_name", ("society",))]},
 	{"label": "Category name", "kind": "name", "members": [("Consumer Category", "category_name", ("utility",))]},
-	{"label": "Tax code", "kind": "code", "members": [("Tax", "tax_code", ("society",))]},
 	{"label": "DISCO bill number", "kind": "code", "members": [("DISCO Bill", "bill_no", ("society",))]},
 	{"label": "Counter code", "kind": "code", "members": [("Cash Counter", "counter_code", ())]},
 	{"label": "Account code", "kind": "code", "members": [("Ledger Account", "account_code", ())]},
