@@ -10,10 +10,17 @@
 	.li .box { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 10px; }
 </style>
 <div class="li">
+	{#- v1.4.1: the SoftVerx logo (its mark and name) on the left, the Smart UMS logo in the centre, the invoice on the right -#}
+	{%- set name = seller.seller_name or "SoftVerx" -%}
 	<table style="margin-top:0"><tr>
-		<td style="border:0;padding:0"><h1>{{ seller.seller_name or "SoftVerx" }}</h1>
-			<div class="muted">{{ (seller.seller_address or "") | replace("\n", "<br>") }}{% if seller.seller_tax_no %}<br>Tax number {{ seller.seller_tax_no }}{% endif %}</div></td>
-		<td style="border:0;padding:0;text-align:right"><div style="font-size:18px;font-weight:700">Invoice</div>
+		<td style="border:0;padding:0;width:36%;vertical-align:top">
+			{% if softverx_logo %}<img src="{{ softverx_logo }}" alt="SoftVerx" style="height:30px;display:block">
+				{% if name.strip().lower() != "softverx" %}<div style="font-weight:700;margin-top:4px">{{ name }}</div>{% endif %}
+			{% else %}<h1>{{ name }}</h1>{% endif %}
+			<div class="muted" style="margin-top:4px">{{ (seller.seller_address or "") | replace("\n", "<br>") }}{% if seller.seller_tax_no %}<br>Tax number {{ seller.seller_tax_no }}{% endif %}</div></td>
+		<td style="border:0;padding:0;width:28%;text-align:center;vertical-align:top">
+			{% if ums_logo %}<img src="{{ ums_logo }}" alt="Smart UMS" style="height:62px">{% endif %}</td>
+		<td style="border:0;padding:0;width:36%;text-align:right;vertical-align:top"><div style="font-size:18px;font-weight:700">Invoice</div>
 			<div>{{ inv.name }}</div><div class="muted">Date {{ date(inv.invoice_date) }} · Due {{ date(inv.due_date) }}</div></td>
 	</tr></table>
 	<table><tr>
@@ -24,10 +31,17 @@
 	<table>
 		<thead><tr><th>Description</th><th class="num">Accounts</th><th class="num">Rate ({{ inv.currency }})</th><th class="num">Amount ({{ inv.currency }})</th></tr></thead>
 		<tbody>
+			{#- v1.4.1 (user: "tax will be applied to grand amount"): the Amount column adds up to the subtotal, and the tax line says
+			    what it is taken on. Below the monthly minimum, the accounts' own amount is shown in the description, not charged. -#}
+			{% if inv.minimum_applied %}
+			<tr><td>Active accounts in {{ month }}<div class="muted">{{ money(inv.amount) }}, below the monthly minimum</div></td><td class="num">{{ "{:,}".format(inv.accounts) }}</td><td class="num">{{ money(inv.rate) }}</td><td class="num muted">not charged</td></tr>
+			<tr><td colspan="3">Monthly minimum</td><td class="num">{{ money(inv.net_amount - (inv.ai_amount or 0)) }}</td></tr>
+			{% else %}
 			<tr><td>Active accounts in {{ month }}</td><td class="num">{{ "{:,}".format(inv.accounts) }}</td><td class="num">{{ money(inv.rate) }}</td><td class="num">{{ money(inv.amount) }}</td></tr>
-			{% if inv.minimum_applied %}<tr><td colspan="3">Monthly minimum applies</td><td class="num">{{ money(inv.net_amount - (inv.ai_amount or 0)) }}</td></tr>{% endif %}
+			{% endif %}
 			{% for l in inv.ai_lines or [] %}<tr><td colspan="3">AI Add-on {{ l.note or "" }}</td><td class="num">{{ money(l.fee) }}</td></tr>{% endfor %}
-			{% if inv.tax_amount %}<tr><td colspan="3">Tax {{ inv.tax_percent }}%</td><td class="num">{{ money(inv.tax_amount) }}</td></tr>{% endif %}
+			<tr><td colspan="3"><b>Subtotal</b></td><td class="num"><b>{{ money(inv.net_amount) }}</b></td></tr>
+			{% if inv.tax_amount %}<tr><td colspan="3">Tax {{ inv.tax_percent }}% on {{ money(inv.net_amount) }}</td><td class="num">{{ money(inv.tax_amount) }}</td></tr>{% endif %}
 			<tr class="total"><td colspan="3">Total due by {{ date(inv.due_date) }}</td><td class="num">{{ inv.currency }} {{ money(inv.total) }}</td></tr>
 		</tbody>
 	</table>

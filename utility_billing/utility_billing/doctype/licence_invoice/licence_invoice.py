@@ -15,6 +15,15 @@ class LicenceInvoice(Document):
 		self.month = licensing.month_start(self.month)
 		if frappe.db.exists("Licence Invoice", {"client": self.client, "month": self.month, "docstatus": ["<", 2], "name": ["!=", self.name or ""]}):
 			frappe.throw(_("{0} already has an invoice for {1}.").format(self.client, self.month.strftime("%B %Y")))
+		# v1.4.1 (user: "'Active accounts' field should be populated by default with the total no of active consumers in the society's
+		# UMS, however editing may be allowed"): a hand-made invoice is linked to the count the client's site reported for the month and
+		# takes it when no number was typed; a number typed in stays.
+		if self.docstatus == 0 and not self.usage:
+			found = licensing.usage_for(self.client, self.month)
+			if found.get("usage"):
+				self.usage = found["usage"]
+				if not cint(self.accounts):
+					self.accounts = found["accounts"]
 		self.accounts = max(cint(self.accounts), 0)
 		self.rate, self.currency, self.tax_percent = flt(c.rate_per_account), c.currency, flt(c.tax_percent)
 		self.amount = round(self.accounts * self.rate, 2)

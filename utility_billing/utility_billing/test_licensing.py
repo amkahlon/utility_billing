@@ -122,6 +122,79 @@ class IntegrationTestLicensing(BillingCase):
 		self.assertEqual((inv.amount, inv.minimum_applied, inv.net_amount, inv.total), (3000, 1, 50000, 58000))
 		self.assertEqual(licensing.missing_usage(LAST_MONTH), [c for c in licensing.missing_usage(LAST_MONTH) if c != client])
 
+	# ---------------------------------------------------------------- v1.4.1, the control site's fixes (user, 2026-12-05)
+	def test_a_hand_made_invoice_takes_the_reported_accounts_its_currency_and_a_clear_subtotal(self):
+		client, key = self.client(monthly_minimum=50000, tax_percent=5)
+		self.control_mode()
+		frappe.flags.licence_key = key
+		licensing.receive_usage(month=str(LAST_MONTH), site="tst", lines=[{"society": SOC, "utility": "Electricity", "accounts": 120}])
+		frappe.flags.licence_key = None
+		frappe.set_user("Administrator")
+		usage = frappe.db.get_value("Licence Usage", {"client": client, "month": LAST_MONTH})
+		self.assertEqual(licensing.usage_for(client, str(LAST_MONTH)), {"usage": usage, "accounts": 120})
+		# "populated by default with the total no of active consumers ... however editing may be allowed"
+		inv = frappe.get_doc({"doctype": "Licence Invoice", "client": client, "month": str(LAST_MONTH), "invoice_date": nowdate()}).insert()
+		self.assertEqual((inv.accounts, inv.usage, inv.net_amount, inv.tax_amount, inv.total), (120, usage, 50000, 2500, 52500))
+		html = licensing.invoice_html(inv.name)
+		# "tax will be applied to grand amount": the amounts add up to the subtotal the tax is taken on; both logos are embedded
+		for part in ("3,000.00, below the monthly minimum", "not charged", "Subtotal", "% on 50,000.00", "2,500.00", "PKR 52,500.00",
+		             'alt="SoftVerx"', 'alt="Smart UMS"', "data:image/png;base64,"):
+			self.assertIn(part, html, part)
+		inv.submit()
+		self.assertEqual(frappe.db.get_value("Licence Usage", usage, "status"), "Invoiced")
+		inv.cancel()
+		typed = frappe.get_doc({"doctype": "Licence Invoice", "client": client, "month": str(LAST_MONTH), "invoice_date": nowdate(),
+		                        "accounts": 99}).insert()
+		self.assertEqual((typed.accounts, typed.usage), (99, usage))  # a number typed in stays
+		typed.submit()
+		# "Currency is selected as PKR but license receivables page ... is showing $ sign"
+		cols, data, _m, _c, summary, *_x = mis.run("licence_receivables", {"as_of": nowdate()})
+		row = next(r for r in data if r["client"] == client)
+		self.assertEqual(row["currency"], "PKR")
+		self.assertEqual({c["fieldname"]: c.get("options") for c in cols}["outstanding"], "currency")
+		self.assertTrue(all(s["currency"] == "PKR" for s in summary))
+		_c, rev, *_x = mis.run("licence_revenue", {"from_date": str(LAST_MONTH), "to_date": str(LAST_MONTH)})
+		self.assertEqual([(r["currency"], r["invoiced"] >= typed.total) for r in rev], [("PKR", True)])
+
+	def test_an_address_set_on_the_control_site_stays_when_the_society_sends_its_own(self):
+		client, _key = self.client(site_url="https://client.example.test")
+		self.control_mode()
+		licensing.keep_directory(client, [{"society": SOC, "society_name": "Test", "site_url": "https://old.example.test"}])
+		entry = frappe.get_doc("Society Directory Entry", {"client": client, "society": SOC})
+		entry.site_url = "https://new.example.test/"
+		entry.save()
+		self.assertEqual((entry.site_url, entry.address_set_here), ("https://new.example.test", 1))
+		licensing.keep_directory(client, [{"society": SOC, "society_name": "Test", "site_url": "https://old.example.test"}])
+		self.assertEqual(frappe.db.get_value("Society Directory Entry", {"client": client, "society": SOC}, ["site_url", "address_set_here"]),
+		                 ("https://new.example.test", 1))
+		entry = frappe.get_doc("Society Directory Entry", {"client": client, "society": SOC})
+		entry.site_url = ""  # cleared: the society's own address comes back
+		entry.save()
+		self.assertEqual((entry.site_url, entry.address_set_here), ("https://client.example.test", 0))
+		licensing.keep_directory(client, [{"society": SOC, "society_name": "Test", "site_url": "https://old.example.test"}])
+		self.assertEqual(frappe.db.get_value("Society Directory Entry", {"client": client, "society": SOC}, "site_url"), "https://old.example.test")
+
+	def test_unused_roles_are_hidden_unless_a_user_has_them(self):
+		from utility_billing import install  # noqa: PLC0415
+
+		for name in ("UB Unused Role", "UB Held Role"):
+			if not frappe.db.exists("Role", name):
+				frappe.get_doc({"doctype": "Role", "role_name": name, "desk_access": 1}).insert()
+		frappe.get_doc({"doctype": "User", "email": "ub-held-role@example.test", "first_name": "Held", "send_welcome_email": 0,
+		                "roles": [{"role": "UB Held Role"}]}).insert()
+		with patch.object(install, "UNUSED_PLATFORM_ROLES", ("UB Unused Role", "UB Held Role")), \
+		     patch("frappe.get_installed_apps", return_value=["frappe", "utility_billing"]):
+			self.assertEqual(install.hide_unused_roles(), ["UB Unused Role"])
+			self.assertEqual(install.hide_unused_roles(), [])  # once
+			self.control_mode()  # on the control site the society roles go too, never the control site's own
+			hidden = install.hide_unused_roles()
+		self.assertFalse(set(hidden) & set(install.CONTROL_ROLES))
+		self.assertEqual(frappe.db.get_value("Role", "UB Unused Role", "disabled"), 1)
+		self.assertEqual(frappe.db.get_value("Role", "UB Held Role", "disabled"), 0)
+		with patch("frappe.get_installed_apps", return_value=["frappe", "erpnext", "utility_billing"]):
+			self.site_mode()
+			self.assertEqual(install.hide_unused_roles(), [])  # beside ERPNext they are its own roles
+
 
 class IntegrationTestAIAddOn(IntegrationTestLicensing):
 	"""Increment 78: SoftVerx lists a client's AI Add-on (one bundle, per society, monthly or annual); the client's site reads it every

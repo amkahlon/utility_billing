@@ -146,14 +146,18 @@ def directory_entries() -> list[dict]:
 def keep_directory(client, entries):
 	"""The control site keeps what a client's site sent, in place of what it sent before."""
 	rows = frappe.parse_json(entries) if isinstance(entries, str) else (entries or [])
+	# an address the SoftVerx admin set on the control site stays (v1.4.1)
+	kept = {r.society: r.site_url for r in frappe.get_all("Society Directory Entry", filters={"client": client, "address_set_here": 1},
+	                                                      fields=["society", "site_url"])}
 	frappe.db.delete("Society Directory Entry", {"client": client})
 	for x in rows[:200]:
 		if not isinstance(x, dict) or not x.get("society"):
 			continue
-		frappe.get_doc({"doctype": "Society Directory Entry", "client": client, "society": str(x["society"])[:140],
+		society = str(x["society"])[:140]
+		frappe.get_doc({"doctype": "Society Directory Entry", "client": client, "society": society,
 		                "society_name": str(x.get("society_name") or x["society"])[:140], "address": str(x.get("address") or "")[:500] or None,
-		                "site_url": str(x.get("site_url") or frappe.db.get_value("Licence Client", client, "site_url") or "")[:200],
-		                "updated_on": now_datetime()}).insert(ignore_permissions=True)
+		                "site_url": kept.get(society) or str(x.get("site_url") or frappe.db.get_value("Licence Client", client, "site_url") or "")[:200],
+		                "address_set_here": 1 if kept.get(society) else 0, "updated_on": now_datetime()}).insert(ignore_permissions=True)
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
@@ -225,6 +229,17 @@ def raise_invoices(as_of=None) -> list[str]:
 		inv.submit()
 		made.append(inv.name)
 	return made
+
+
+@frappe.whitelist()
+def usage_for(client=None, month=None) -> dict:
+	"""The active accounts a client's site reported for a month, not yet invoiced: what a new invoice starts from (v1.4.1)."""
+	require_manager()
+	if not client or not month:
+		return {}
+	u = frappe.db.get_value("Licence Usage", {"client": client, "month": month_start(month), "status": "Received"}, ["name", "accounts"],
+	                        as_dict=True)
+	return {"usage": u.name, "accounts": cint(u.accounts)} if u else {}
 
 
 def missing_usage(month) -> list[str]:
@@ -551,7 +566,21 @@ def invoice_html(name) -> str:
 		"inv": inv, "client": frappe.get_doc("Licence Client", inv.client), "seller": settings(),
 		"usage": frappe.get_doc("Licence Usage", inv.usage) if inv.usage else None,
 		"month": getdate(inv.month).strftime("%B %Y"), "money": lambda v: f"{flt(v):,.2f}",
-		"date": lambda d: getdate(d).strftime("%d-%m-%Y") if d else ""})
+		"date": lambda d: getdate(d).strftime("%d-%m-%Y") if d else "",
+		# v1.4.1 (user: "Softverx logo should appear before the name, UMS logo should appear in the center"): embedded, so the PDF
+		# engine never fetches them over HTTP
+		"softverx_logo": app_image("softverx-logo.png"), "ums_logo": app_image("smart-ums-logo.png")})
+
+
+def app_image(filename) -> str | None:
+	"""One of the app's own images (public/images) as a data URI."""
+	import base64  # noqa: PLC0415
+
+	try:
+		with open(frappe.get_app_path("utility_billing", "public", "images", filename), "rb") as f:
+			return "data:image/png;base64," + base64.b64encode(f.read()).decode()
+	except OSError:
+		return None
 
 
 @frappe.whitelist()
@@ -566,18 +595,25 @@ def download_invoice(name: str):
 
 
 def receivables(as_of=None) -> list[dict]:
-	"""Per client: invoiced, paid, outstanding, by age of the due date (Licence Receivables report)."""
+	"""Per client and invoice currency: invoiced, paid, outstanding, by age of the due date (Licence Receivables report). Each row
+	carries its currency, so the amounts show in it (v1.4.1, user: "Currency is selected as PKR but ... showing $ sign")."""
 	as_of = getdate(as_of or nowdate())
 	out = defaultdict(lambda: {"invoiced": 0.0, "paid": 0.0, "outstanding": 0.0, "current": 0.0, "d30": 0.0, "d60": 0.0, "d90": 0.0})
-	for i in frappe.get_all("Licence Invoice", filters={"docstatus": 1}, fields=["client", "total", "paid_amount", "outstanding", "due_date"]):
-		row = out[i.client]
+	for i in frappe.get_all("Licence Invoice", filters={"docstatus": 1}, fields=["client", "currency", "total", "paid_amount", "outstanding", "due_date"]):
+		row = out[(i.client, i.currency or default_currency())]
 		row["invoiced"] += flt(i.total)
 		row["paid"] += flt(i.paid_amount)
 		row["outstanding"] += flt(i.outstanding)
 		late = (as_of - getdate(i.due_date)).days
 		bucket = "current" if late <= 0 else "d30" if late <= 30 else "d60" if late <= 60 else "d90"
 		row[bucket] += flt(i.outstanding)
-	return [{"client": c, **{k: round(v, 2) for k, v in r.items()}} for c, r in sorted(out.items())]
+	return [{"client": c, "currency": cur, **{k: round(v, 2) for k, v in r.items()}} for (c, cur), r in sorted(out.items())]
+
+
+def default_currency() -> str:
+	"""A licence client's currency when none is set: the site's default, else PKR (the control site has no company, so the platform
+	would otherwise show amounts in dollars)."""
+	return frappe.db.get_default("currency") or "PKR"
 
 
 def due_date_for(invoice_date, client) -> object:

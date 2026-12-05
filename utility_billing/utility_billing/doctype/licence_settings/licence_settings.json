@@ -18,14 +18,14 @@
   "cb2",
   "invoice_day",
   "payment_instructions",
-  "ai_price_section",
-  "ai_monthly_fee",
-  "ai_annual_discount",
-  "ai_annual_fee",
   "ai_section",
   "ai_modules",
   "ai_source",
-  "ai_api_key"
+  "ai_api_key",
+  "ai_price_section",
+  "ai_monthly_fee",
+  "ai_annual_discount",
+  "ai_annual_fee"
  ],
  "fields": [
   {
@@ -74,7 +74,7 @@
   {
    "fieldname": "control_section",
    "fieldtype": "Section Break",
-   "label": "Invoicing",
+   "label": "Invoices Issued by SoftVerx",
    "depends_on": "eval:doc.mode==\"The SoftVerx control site\""
   },
   {
@@ -111,8 +111,9 @@
   {
    "fieldname": "ai_section",
    "fieldtype": "Section Break",
-   "label": "Modules",
-   "description": "The modules on this site's licence, per society: the AI Add-on, the Meter Reading App, Complaints and Field Jobs, and the Resident App. Billing is always on. With a control site, they are read from it every day and what is entered here is replaced."
+   "label": "Modules Switched On for This Site",
+   "description": "Sent by the SoftVerx control site every day; SoftVerx changes them.",
+   "depends_on": "eval:doc.mode==\"A society's site\""
   },
   {
    "fieldname": "ai_modules",
@@ -127,10 +128,19 @@
    "read_only": 1
   },
   {
+   "fieldname": "ai_api_key",
+   "fieldtype": "Password",
+   "label": "SoftVerx AI Key",
+   "read_only": 1,
+   "description": "Received from the control site for societies on the SoftVerx key. Not shown to anyone.",
+   "depends_on": "eval:doc.mode==\"A society's site\""
+  },
+  {
    "fieldname": "ai_price_section",
    "fieldtype": "Section Break",
    "label": "AI Add-on Prices",
-   "description": "The control site's prices for the AI Add-on, per society. A client's row may set its own fee."
+   "description": "The control site's prices for the AI Add-on, per society. A client's row may set its own fee.",
+   "depends_on": "eval:doc.mode==\"The SoftVerx control site\""
   },
   {
    "fieldname": "ai_monthly_fee",
@@ -149,18 +159,11 @@
    "fieldtype": "Currency",
    "label": "Annual Fee per Society",
    "read_only": 1
-  },
-  {
-   "fieldname": "ai_api_key",
-   "fieldtype": "Password",
-   "label": "SoftVerx AI Key",
-   "read_only": 1,
-   "description": "Received from the control site for societies on the SoftVerx key. Not shown to anyone."
   }
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-03 12:00:00.000000",
+ "modified": "2026-12-05 23:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Licence Settings",
