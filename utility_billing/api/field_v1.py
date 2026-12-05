@@ -15,7 +15,8 @@ Phone Reading Session, which nobody can edit. Values arrive as displayed: the mu
 Field jobs (increment 89): field staff (role Field Staff, module Complaints and Field Jobs) sign in the same way; `login` and every
 answer say which tabs the user has (`tabs`: readings, jobs). `jobs` lists the person's jobs, `job_step` takes one step (Accept, On
 the way, Arrived, Done, Can't complete) under the phone's own event ID, `job_photo` takes the before or after photo and
-`job_attachment` gives the resident's photo. A job that was reassigned or cancelled answers 409 with exc_type "Gone"; the office's
+`job_attachment` gives the resident's photo. `register_push` (v1.4.5) gives the phone's push address, so
+job and complaint alerts reach it at once (JOB-09). A job that was reassigned or cancelled answers 409 with exc_type "Gone"; the office's
 change stands.
 
 Changes stay backward compatible within v1; a breaking change gets field_v2 beside it."""
@@ -40,7 +41,7 @@ from utility_billing.utility_billing import reading_engine as engine
 VERSION = "1.4.0"
 ROLE = "Meter Reader"
 FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
-JOBS_REFRESH_MINUTES = 5  # how often the app asks for its jobs while it has a signal (no push notifications yet)
+JOBS_REFRESH_MINUTES = 5  # how often the app asks for its jobs while it has a signal (also with pushes, as a fallback)
 FEEDS = {"Present Reading": "present_reading", "Export Reading": "present_export_reading", "Maximum Demand (kW)": "mdi_kw"}
 CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT TOU": "LT_TOU", "Bidirectional": "BIDIRECTIONAL",
               "Multifunction": "MULTIFUNCTION"}
@@ -106,7 +107,8 @@ def policy() -> dict:
 	        "refresh_hours": min(max(s.refresh_hours, 0), 168),      # 0: only when the reader asks
 	        "photo_keep_days": min(max(s.photo_keep_days, 0), 3650),  # 0: keep them
 	        "photo_max_side": within("photo_max_side", 800, 4000, 1600), "photo_quality": within("photo_quality", 50, 95, 88),
-	        "photos_wifi_only": bool(s.photos_wifi_only), "jobs_refresh_minutes": JOBS_REFRESH_MINUTES}
+	        "photos_wifi_only": bool(s.photos_wifi_only), "jobs_refresh_minutes": JOBS_REFRESH_MINUTES,
+	        "push": _push_ready()}  # JOB-09: the server can push; the app then registers its push address
 
 
 def _share(c):
@@ -304,8 +306,22 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 
 @endpoint
 def logout(device):
-	frappe.db.set_value("Reader Phone", device.name, {"status": "Signed Out", "token_hash": None})
+	frappe.db.set_value("Reader Phone", device.name, {"status": "Signed Out", "token_hash": None, "push_token": None})
 	return {"signed_out": True}
+
+
+def _push_ready() -> bool:
+	from utility_billing.utility_billing import push  # noqa: PLC0415
+
+	return bool(push.service_account())
+
+
+@endpoint
+def register_push(device, push_token=None, platform=None):
+	"""The phone's push address for job and complaint alerts (JOB-09; it changes from time to time). Empty: no pushes."""
+	frappe.db.set_value("Reader Phone", device.name, {"push_token": cstr(push_token).strip()[:400] or None,
+	                                                  "platform": cstr(platform)[:40] or None}, update_modified=False)
+	return {"ok": True, "push": _push_ready()}
 
 
 # ---------------------------------------------------------------- what a route needs

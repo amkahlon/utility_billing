@@ -5,6 +5,7 @@
 import base64
 import hashlib
 import io
+from unittest.mock import patch
 
 import frappe
 from frappe.tests import UnitTestCase
@@ -12,7 +13,7 @@ from frappe.utils.password import update_password
 from PIL import Image
 
 from utility_billing.api import field_v1
-from utility_billing.utility_billing import complaints, fieldjobs, licensing, servicereq
+from utility_billing.utility_billing import complaints, fieldjobs, licensing, push, servicereq, staff_push
 from utility_billing.utility_billing.test_billing import SOC
 from utility_billing.utility_billing.test_complaints import ComplaintCase
 from utility_billing.utility_billing.testing import (
@@ -361,3 +362,53 @@ class IntegrationTestRequestJobs(JobCase):
 		servicereq.advance(sr.name, 1, remarks="Approved")
 		frappe.set_user("Administrator")
 		self.assertFalse(frappe.db.exists("Field Job", {"source_name": sr.name}))
+
+
+class IntegrationTestStaffPush(JobCase):
+	"""v1.4.5 (JOB-09; user, 2026-12-05: "build field app push on Opus 5.5 after this"): staff alerts reach Smart Field by push."""
+
+	def phone(self, token):
+		return frappe.db.get_value("Reader Phone", {"token_hash": field_v1._hash(token["token"])}, ["name", "push_token", "platform"], as_dict=True)
+
+	def test_the_phone_registers_its_push_address_and_signing_out_clears_it(self):
+		out = self.call(field_v1.register_push, self.token, push_token="fcm-staff-1", platform="android")
+		self.assertIn("push", out)
+		self.assertIn("push", self.jobs()["policy"])  # the app learns whether the server can push
+		p = self.phone(self.token)
+		self.assertEqual((p.push_token, p.platform), ("fcm-staff-1", "android"))
+		self.call(field_v1.logout, self.token)
+		self.assertIsNone(frappe.db.get_value("Reader Phone", p.name, "push_token"))
+
+	def test_an_alert_is_pushed_to_the_staff_phones_that_have_an_address(self):
+		self.call(field_v1.register_push, self.token2, push_token="fcm-staff-2", platform="android")
+		c = self.register()
+		job = self.job_of(c)
+		# the office gives the complaint to FIELD_STAFF_2: the alert goes to the push queue too
+		with patch.object(staff_push, "queue") as queued:
+			self.step_office(complaints.assign, c.name, user=FIELD_STAFF_2)
+		told = [call.args for call in queued.call_args_list]
+		self.assertTrue(any(FIELD_STAFF_2 in users and doc.name == c.name and "is yours" in subject for users, doc, subject in told), told)
+		# sending it: only phones with an address; the push names the job to open
+		sent = []
+		with patch.object(push, "send", side_effect=lambda token, title, body, data=None: sent.append((token, title, body, data)) or (push.SENT, "m")):
+			out = staff_push.send([FIELD_STAFF, FIELD_STAFF_2], "Complaint", c.name, f"Complaint {c.name} is yours")
+		self.assertEqual(len(out), 1)
+		self.assertEqual(sent, [("fcm-staff-2", "Complaint update", f"Complaint {c.name} is yours",
+		                         {"kind": "complaint", "doctype": "Complaint", "name": c.name, "job": job})])
+		# a job alert opens the job itself
+		sent.clear()
+		with patch.object(push, "send", side_effect=lambda token, title, body, data=None: sent.append(data) or (push.SENT, "m")):
+			staff_push.send([FIELD_STAFF_2], "Field Job", job, "New job")
+		self.assertEqual(sent, [{"kind": "job", "doctype": "Field Job", "name": job, "job": job}])
+
+	def test_a_revoked_or_removed_app_gets_no_more_pushes(self):
+		self.call(field_v1.register_push, self.token2, push_token="fcm-staff-2", platform="android")
+		p = self.phone(self.token2)
+		with patch.object(push, "send", return_value=(push.GONE, "gone")):
+			staff_push.send([FIELD_STAFF_2], "Field Job", "JOB-X", "New job")
+		self.assertIsNone(frappe.db.get_value("Reader Phone", p.name, "push_token"))  # the app was removed
+		frappe.db.set_value("Reader Phone", p.name, {"push_token": "fcm-staff-2", "status": "Revoked"})
+		self.assertEqual(staff_push.phones_of([FIELD_STAFF_2]), [])
+		with patch.object(push, "send") as never:
+			self.assertEqual(staff_push.send([FIELD_STAFF_2], "Field Job", "JOB-X", "New job"), {})
+		never.assert_not_called()

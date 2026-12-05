@@ -15,7 +15,9 @@
   "last_list_at",
   "last_list_count",
   "expires_on",
-  "token_hash"
+  "token_hash",
+  "push_token",
+  "platform"
  ],
  "fields": [
   {
@@ -95,10 +97,23 @@
    "fieldtype": "Int",
    "label": "Meters on the Phone",
    "read_only": 1
+  },
+  {
+   "fieldname": "push_token",
+   "fieldtype": "Small Text",
+   "label": "Push Address",
+   "hidden": 1,
+   "read_only": 1
+  },
+  {
+   "fieldname": "platform",
+   "fieldtype": "Data",
+   "label": "Platform",
+   "read_only": 1
   }
  ],
  "links": [],
- "modified": "2026-12-01 21:00:00.000000",
+ "modified": "2026-12-05 23:45:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Reader Phone",
