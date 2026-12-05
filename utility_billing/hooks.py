@@ -64,6 +64,8 @@ website_context = {"favicon": "/assets/utility_billing/images/smart-ums-favicon.
 # include js in doctype views
 # doctype_js = {"doctype" : "public/js/doctype.js"}
 doctype_js = {"Role": "public/js/role.js"}  # its action rights (increment 25)
+# v1.4.3: utility lists show only enabled utilities, and the meter screens only metered ones (queries.py)
+standard_queries = {"Utility Type": "utility_billing.utility_billing.queries.utility_query"}
 # doctype_list_js = {"doctype" : "public/js/doctype_list.js"}
 # doctype_kanban_js = {"doctype" : "public/js/doctype_kanban.js"}
 # doctype_tree_js = {"doctype" : "public/js/doctype_tree.js"}
