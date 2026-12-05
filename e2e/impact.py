@@ -4,7 +4,8 @@ regression because it takes a lot of time"; then "Yes, adopt it").
 
 Reads the files changed since `main` (committed on the branch, not yet committed, and new files) and prints:
   - FULL, with the reason, when a change touches what everything depends on: DocTypes, patches, hooks, install, the shared and
-    money modules (HIGH_RISK). Then the full regression (e2e/regression.sh) runs;
+    money modules (HIGH_RISK). Then the full regression (e2e/regression.sh) runs. A shared module changed only inside functions
+    that one area uses (CONTAINED, v1.4.1: the control site's reports in mis_more) is tested as that area instead;
   - otherwise "targeted", with the test modules to run, each with why: the changed module's own tests, the tests that import or
     name it, and the tests of the modules that import it (one level). The whole end-to-end and browser suites run as well (about
     3 minutes; a card count changed in increment 74 broke an end-to-end case that no module test covered).
@@ -33,6 +34,13 @@ FULL_RULES = (
 	(rf"^{PKG}/{PKG}/({'|'.join(HIGH_RISK)})\.py$", "a shared or money module every bill, payment or report uses"),
 	(r"^(pyproject\.toml|requirements.*\.txt|package\.json)$", "dependencies or the platform version"),
 )
+# Functions in a shared module that only one part of the product uses (user, 2026-12-05: "the regression should touch only relevant
+# areas"; then "update impact.py as you proposed"). When every changed line of a shared module lies inside these functions, the
+# change is targeted, not FULL: it gets the tests of the module named here (and what imports it), as if that module had changed.
+# A changed line anywhere else in the file (an import, a helper, a comment between functions) still makes it FULL.
+CONTAINED = {
+	f"{PKG}/{PKG}/mis_more.py": {"licence_receivables": "licensing", "licence_revenue": "licensing"},  # the control site's reports
+}
 NO_TESTS = (r"\.(md|txt|png|jpg|jpeg|svg|webp|ico|docx|pdf)$", r"^e2e/", r"^\.github/", r"^server/")  # e2e and docs: the suites run anyway
 
 
@@ -44,6 +52,45 @@ def git(*args) -> list[str]:
 def changed_files(base: str) -> list[str]:
 	files = git("diff", "--name-only", f"{base}...HEAD") + git("diff", "--name-only", "HEAD") + git("ls-files", "--others", "--exclude-standard")
 	return sorted(set(files))
+
+
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
+
+
+def changed_lines(base: str, path: str) -> set[int]:
+	"""Line numbers of the file as it is now that were added or changed since the branch left `base` (committed or not). A deletion
+	counts as the lines on both sides of where it was."""
+	fork = git("merge-base", base, "HEAD")[0]
+	diff = subprocess.run(["git", "-C", APP, "diff", "-U0", fork, "--", path], capture_output=True, text=True, check=True).stdout
+	lines = set()
+	for _a, _b, start, count in HUNK.findall(diff):
+		start, count = int(start), int(count or 1)
+		lines.update(range(start, start + count) if count else (start, start + 1))
+	return lines
+
+
+def contained_in(base: str, path: str) -> str:
+	"""For a shared module in CONTAINED: the module whose tests cover the change, when every changed line is inside one of its listed
+	functions (their decorators included); otherwise ""."""
+	import ast  # noqa: PLC0415
+
+	allowed = CONTAINED.get(path)
+	if not allowed or not os.path.exists(os.path.join(APP, path)):
+		return ""
+	with open(os.path.join(APP, path), encoding="utf-8") as fh:
+		tree = ast.parse(fh.read())
+	spans = {}
+	for node in tree.body:
+		if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+			first = min([d.lineno for d in node.decorator_list] + [node.lineno])
+			spans[node.name] = (first, node.end_lineno)
+	owners = set()
+	for line in changed_lines(base, path):
+		name = next((n for n, (a, b) in spans.items() if a <= line <= b), None)
+		if name not in allowed:
+			return ""
+		owners.add(allowed[name])
+	return owners.pop() if len(owners) == 1 else ""
 
 
 def dotted(path: str) -> str:
@@ -111,6 +158,10 @@ def analyse(base: str):
 	imports = {p: imports_of(t) for p, t in sources.items()}
 	full, tests, notes = [], {}, []
 	for path in files:
+		owner = contained_in(base, path)
+		if owner:
+			notes.append(f"{path}: changed only inside {', '.join(sorted(CONTAINED[path]))}, tested as {owner}")
+			path = f"{PKG}/{PKG}/{owner}.py"
 		for rule, why in FULL_RULES:
 			if re.search(rule, path):
 				full.append(f"{path}: {why}")
