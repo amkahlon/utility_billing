@@ -408,6 +408,9 @@ def create_default_utilities():
 					"unit_of_measure": uom,
 					"is_metered": metered,
 					"reference_code": code,
+					# v1.4.3 (user, 2026-12-05: "i want to remove Gas from the drop down list"): few societies supply gas,
+					# so a new site starts with it off; the society admin ticks Enabled on Utility Type to offer it
+					"enabled": 0 if name == "Gas" else 1,
 				}
 			).insert(ignore_permissions=True)
 		elif not frappe.db.get_value("Utility Type", name, "reference_code"):

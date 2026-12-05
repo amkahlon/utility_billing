@@ -237,9 +237,18 @@ def usage_for(client=None, month=None) -> dict:
 	require_manager()
 	if not client or not month:
 		return {}
-	u = frappe.db.get_value("Licence Usage", {"client": client, "month": month_start(month), "status": "Received"}, ["name", "accounts"],
-	                        as_dict=True)
-	return {"usage": u.name, "accounts": cint(u.accounts)} if u else {}
+	month = month_start(month)
+	u = frappe.db.get_value("Licence Usage", {"client": client, "month": month, "status": "Received"}, ["name", "accounts"], as_dict=True)
+	if u:
+		return {"usage": u.name, "accounts": cint(u.accounts)}
+	# v1.4.3 (user: "active accounts should be auto populated"; then "1, 2 now"): when there is nothing to take, say why
+	label = month.strftime("%B %Y")
+	if month >= month_start(nowdate()):
+		return {"note": _("{0} isn't over yet: a client's site reports a month after it ends.").format(label)}
+	invoiced = frappe.db.get_value("Licence Invoice", {"client": client, "month": month, "docstatus": 1}, "name")
+	if invoiced:
+		return {"note": _("{0} is already invoiced: {1}.").format(label, invoiced)}
+	return {"note": _("No usage report from this client for {0} yet; enter the active accounts.").format(label)}
 
 
 def missing_usage(month) -> list[str]:
