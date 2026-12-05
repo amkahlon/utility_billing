@@ -372,6 +372,14 @@ def _resident_app_refused(society):
 	return residents.module_refusal(society)
 
 
+def app_signin_link(ref, code) -> str:
+	"""The sign-in QR's content (v1.4.6): a link on this site, so a phone's own camera opens a page that says to use the app, and
+	the app's scanner reads the reference and the code from it."""
+	from urllib.parse import urlencode  # noqa: PLC0415
+
+	return f"{frappe.utils.get_url()}/resident?{urlencode({'ref': ref, 'code': code})}"
+
+
 def app_code_of(bill, soc=None) -> str | None:
 	"""The house code for the resident app (increment 91, APP-02). Printed when the bill's snapshot says the society had the Resident
 	App when the bill was made, so a reprint is the bill as issued (FS-RUN-09): a superseded bill keeps it, a bill made before keeps
@@ -485,7 +493,8 @@ def bill_context(bill, duplicate=0) -> dict:
 		"logo": logo_data_uri(soc.get("logo")),
 		"signatory": soc.get("signatory"), "signature": logo_data_uri((soc.get("signatory") or {}).get("signature")),
 		"qr": qr_data_uri(qr_text(soc, bill, ref)) if soc.get("show_qr") and ref else None,
-		"house_code": app_code_of(bill, soc),
+		"house_code": (code := app_code_of(bill, soc)),
+		"app_qr": qr_data_uri(app_signin_link(ref, code)) if code and ref else None,  # v1.4.6: one scan signs in
 		"barcode": barcode.png_data_uri(ref) if soc.get("show_barcode") and ref else None,
 		"meter_photo": meter_photo_of(bill, snap) if soc.get("show_meter_photo", True) else None,
 		"export_photo": meter_photo_of(bill, snap, "export_photo") if soc.get("show_meter_photo", True) else None,

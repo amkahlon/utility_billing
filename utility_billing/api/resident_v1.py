@@ -184,11 +184,8 @@ def _account_of(reference_no):
 	return conn
 
 
-@guest
-def link_with_code(reference_no=None, house_code=None, device_id=None, full_name=None, mobile_no=None, pin=None, device_name=None,
-                   platform=None, app_version=None, agreed=None, resident_token=None):
-	"""Link a house with the code on its bill (APP-02). Signed in already (resident_token): the house is added to the account.
-	Otherwise the mobile number and PIN find an existing account, or a new account is made with the name and PIN given."""
+def _checked(reference_no, house_code, device_id):
+	"""The account whose bill carries this code; wrong codes count towards the lock (SEC-03)."""
 	R.refuse_if_locked(("device", device_id), ("account", cstr(reference_no)))
 	conn = _account_of(reference_no)
 	if not R.code_fits(conn.name, house_code):
@@ -197,6 +194,34 @@ def link_with_code(reference_no=None, house_code=None, device_id=None, full_name
 		frappe.throw(_("This code doesn't match the latest bill of this account. Check the code on the bill."), R.Refused)
 	R.clear_tries("device", device_id)
 	R.clear_tries("account", cstr(reference_no))
+	return conn
+
+
+def _holder_of(conn) -> str | None:
+	return frappe.db.get_value("Consumer", conn.consumer, "consumer_name") if conn.consumer else None
+
+
+@guest
+def check_code(reference_no=None, house_code=None, device_id=None):
+	"""The simpler sign-in (v1.4.6; user, 2026-12-05: "Yes, A, B and C"): before anything is typed, the app shows whose bill this
+	is, so a wrong code is caught at once. Only what the bill itself prints: the house, the society, the account holder's name and
+	the house's utilities."""
+	conn = _checked(reference_no, house_code, device_id)
+	house_no, block = (frappe.db.get_value("Property", conn.property, ["property_no", "block"]) if conn.property else None) or (None, None)
+	conns = frappe.get_all("Connection", filters={"property": conn.property, "status": ["in", ["Active", "Disconnected"]]},
+	                       pluck="utility", order_by="utility") if conn.property else [conn.utility]
+	return {"house": ", ".join(x for x in (house_no, block) if x) or None, "house_no": house_no, "block": block, "society": conn.society,
+	        "society_name": frappe.db.get_value("Society", conn.society, "society_name"), "account_holder": _holder_of(conn),
+	        "accounts": sorted(set(conns) | {conn.utility}), "api_version": VERSION}
+
+
+@guest
+def link_with_code(reference_no=None, house_code=None, device_id=None, full_name=None, mobile_no=None, pin=None, device_name=None,
+                   platform=None, app_version=None, agreed=None, resident_token=None):
+	"""Link a house with the code on its bill (APP-02). Signed in already (resident_token): the house is added to the account.
+	Otherwise the mobile number and PIN find an existing account, or a new account is made with the PIN given; its name is the one
+	given, or else the account holder's (v1.4.6), which the resident may change in the app."""
+	conn = _checked(reference_no, house_code, device_id)
 	if resident_token:
 		phone = _phone_of(resident_token)
 		R.link(phone.resident, conn, R.BILL_CODE)
@@ -205,7 +230,7 @@ def link_with_code(reference_no=None, house_code=None, device_id=None, full_name
 	if not resident:
 		if not cint(agreed):
 			frappe.throw(_("Agree to what the app collects first."))
-		resident = R.new_resident(full_name, mobile_no, pin, society=conn.society).name
+		resident = R.new_resident(cstr(full_name).strip() or _holder_of(conn), mobile_no, pin, society=conn.society).name
 	R.link(resident, conn, R.BILL_CODE)
 	return _signed_in(resident, conn, device_id, device_name, platform, app_version)
 

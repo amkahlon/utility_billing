@@ -195,6 +195,58 @@ class IntegrationTestSignIn(ResidentCase):
 		self.assertRaises(PhoneRefused, self.sign_up, device="PHONE-R2", mobile="03004440000", pin="6083")
 
 
+class IntegrationTestSimplerSignIn(ResidentCase):
+	"""v1.4.6 (user, 2026-12-05: "Yes, A, B and C"): the code is checked first, the name comes from the account, one QR signs in."""
+
+	def test_the_code_is_checked_before_anything_is_typed(self):
+		out = self.guest(api.check_code, reference_no=self.ref, house_code=self.code, device_id="PHONE-R1")
+		prop = frappe.db.get_value("Property", self.prop, ["property_no", "block"], as_dict=True)
+		holder = frappe.db.get_value("Consumer", frappe.db.get_value("Connection", self.conn, "consumer"), "consumer_name")
+		self.assertEqual((out["house_no"], out["block"], out["house"]), (prop.property_no, "N", f"{prop.property_no}, N"))
+		self.assertEqual((out["society"], out["account_holder"]), (SOC, holder))
+		self.assertIn(frappe.db.get_value("Connection", self.conn, "utility"), out["accounts"])
+		self.assertFalse({"mobile", "mobile_no", "balance", "amount", "cnic"} & set(out))  # only what the bill prints
+		self.assertFalse(frappe.db.exists("Resident Phone", {"device_id": "PHONE-R1"}))  # nothing signed in yet
+		# a wrong code: the same refusal as linking, and it counts towards the lock
+		frappe.clear_messages()
+		self.assertRaises(residents.Refused, self.guest, api.check_code, reference_no=self.ref, house_code="ZZZZ-ZZZZ", device_id="PHONE-R2")
+		self.assertTrue(any("doesn't match" in str(m) for m in frappe.local.message_log))
+		for _i in range(residents.MAX_TRIES - 1):
+			self.assertRaises(residents.Refused, self.guest, api.check_code, reference_no=self.ref, house_code="ZZZZ-ZZZZ", device_id="PHONE-R2")
+		self.assertRaises(residents.Refused, self.guest, api.check_code, reference_no=self.ref, house_code=self.code, device_id="PHONE-R2")
+		residents.clear_tries("device", "PHONE-R2")
+		residents.clear_tries("account", self.ref)
+
+	def test_a_new_account_without_a_name_takes_the_account_holders(self):
+		out = self.guest(api.link_with_code, reference_no=self.ref, house_code=self.code, device_id="PHONE-R3", pin=PIN, agreed=1,
+		                 platform="android")
+		holder = frappe.db.get_value("Consumer", frappe.db.get_value("Connection", self.conn, "consumer"), "consumer_name")
+		self.assertEqual(out["resident"]["name"], holder)
+		self.assertIsNone(out["resident"]["mobile"])
+
+	def test_the_bill_carries_one_qr_with_the_reference_and_the_code(self):
+		from urllib.parse import parse_qs, urlparse
+
+		link = bill_print.app_signin_link(self.ref, self.code)
+		u = urlparse(link)
+		self.assertEqual((u.path, parse_qs(u.query)), ("/resident", {"ref": [self.ref], "code": [self.code]}))
+		html = bill_print.document_html([self.bill_name], False)
+		self.assertIn("Scan in Utility Smart", html)
+		self.assertIn(self.code, html)
+		self.assertTrue(bill_print.bill_context(frappe.get_doc("Utility Bill", self.bill_name))["app_qr"].startswith("data:image/png;base64,"))
+		# the page a phone's own camera opens says to use the app, and shows neither the reference nor the code
+		from frappe.website.serve import get_response
+
+		frappe.set_user("Guest")
+		try:
+			frappe.local.form_dict = frappe._dict(ref=self.ref, code=self.code)
+			page = get_response("resident").get_data(as_text=True)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertIn("Open Utility Smart on your phone", page)
+		self.assertNotIn(self.code, page)
+
+
 class IntegrationTestHouseAndBills(ResidentCase):
 	def test_home_bills_pdf_receipts_and_paying(self):
 		token = self.sign_up()["token"]

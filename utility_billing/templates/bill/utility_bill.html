@@ -110,8 +110,10 @@
 							<tr><td class="k">{{ t("Due date") }}</td><td class="strong">{{ due_date }}</td></tr>
 						</table>
 					</td>
-					{%- if qr %}<td style="width: 25mm; padding: 2mm 2mm 0 0; text-align: center;"><img src="{{ qr }}" style="width: 23mm; height: 23mm;">{% if house_code %}<div style="font-size: 6.5pt; line-height: 1.2;">{{ t("App code") }}<br><b style="font-size: 8pt; letter-spacing: 0.5px;">{{ house_code }}</b></div>{% endif %}</td>
-					{%- elif house_code %}<td style="width: 25mm; padding: 2mm 2mm 0 0; text-align: center; font-size: 6.5pt;">{{ t("App code") }}<br><b style="font-size: 8pt;">{{ house_code }}</b></td>{% endif %}
+					{%- if qr %}<td style="width: 25mm; padding: 2mm 2mm 0 0; text-align: center;"><img src="{{ qr }}" style="width: 23mm; height: 23mm;"></td>{% endif %}
+					{%- if house_code %}<td style="width: 21mm; padding: 2mm 2mm 0 0; text-align: center; font-size: 6.5pt; line-height: 1.2;">
+						{%- if app_qr %}<img src="{{ app_qr }}" style="width: 17mm; height: 17mm;"><br>{{ t("Scan in Utility Smart") }}<br>{% endif %}
+						{{- t("App code") }}<br><b style="font-size: 8pt; letter-spacing: 0.5px;">{{ house_code }}</b></td>{% endif %}
 				</tr>
 			</table>
 		</div>
