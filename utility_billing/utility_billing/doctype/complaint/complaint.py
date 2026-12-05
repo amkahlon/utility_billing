@@ -37,6 +37,9 @@ class Complaint(Document):
 		self.escalation_level = self.held_minutes = self.hold_review_told = 0
 		self.events = []
 		self.set_from_type()
+		from utility_billing.utility_billing import ai_office  # noqa: PLC0415
+
+		ai_office.on_register(self)  # v1.5 (FS-AI-01): the suggestion the desk was shown, and whether it was taken
 		existing = complaints.find_open(self.society, self.complaint_type, self.property)
 		if existing and not self.flags.allow_duplicate:
 			e = frappe.db.get_value("Complaint", existing, ["status", "registered_on"], as_dict=True)
@@ -89,6 +92,9 @@ class Complaint(Document):
 		self.set_onload("clock", complaints.clock(self))
 
 	def after_insert(self):
+		from utility_billing.utility_billing import ai_office  # noqa: PLC0415
+
+		ai_office.queue_triage(self)  # v1.5 (FS-AI-01): a complaint from the app gets its suggestion in the background
 		known = None
 		if self.outage:
 			from utility_billing.utility_billing import outages  # noqa: PLC0415

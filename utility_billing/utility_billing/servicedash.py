@@ -109,6 +109,12 @@ def complaints_tab(society, now):
 		        for (label, value), n in counts.most_common()]
 		return {"title": title, "sub": _("Open complaints"), "columns": [filt, _("Open")], "rows": rows}
 
+	from utility_billing.utility_billing import ai_office  # noqa: PLC0415
+
+	taken, decided = ai_office.accepted_share(society, f"{month} 00:00:00")
+	if decided:  # v1.5 (FS-AI-01): how often staff took the AI's type and priority
+		tiles.append(tile("triage", _("AI suggestions accepted"), pct_text(taken, decided), _("{0} of {1} decided this month").format(taken, decided),
+		                  drill("Complaint", society=society, registered_on=in_month, triage_outcome="Accepted")))
 	order = {p: i for i, p in enumerate(complaints.PRIORITIES)}
 	by_priority = table(_("By priority"), "priority", "priority", _("Priority"))
 	by_priority["rows"].sort(key=lambda r: order.get(r["drill"]["filters"]["priority"], 9))

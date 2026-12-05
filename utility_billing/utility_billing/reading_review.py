@@ -8,7 +8,7 @@ import frappe
 from frappe import _
 from frappe.utils import cint, flt
 
-from utility_billing.utility_billing import access, mis, readings
+from utility_billing.utility_billing import access, ai, ai_office, mis, readings
 from utility_billing.utility_billing import rights
 
 WAITING = ("Flagged", "Re-read Requested")
@@ -87,6 +87,7 @@ def queue(cycle: str | None = None, society: str | None = None, route: str | Non
 		                                             pluck="exception_code", distinct=True) if x}),
 		"rows": rows, "route": route or "", "code": code or "",
 		"can_decide": rights.can("readings.review"),
+		"photo_check": ai.is_on(c.society, ai_office.PHOTO_CHECK),
 		"outcomes": [x for x in readings.OUTCOMES if x != "Data error"],  # a correction is recorded as a data error
 	}
 
@@ -119,7 +120,8 @@ def phone_values(sessions) -> dict:
 	if not sessions:
 		return out
 	for v in frappe.get_all("Phone Reading Value", filters={"parent": ["in", sessions], "parenttype": "Phone Reading Session"}, order_by="parent, idx",
-	                        fields=["parent", "register_id", "raw_value", "value", "source", "ocr_confidence", "confidence", "ocr_value"]):
+	                        fields=["parent", "register_id", "raw_value", "value", "source", "ocr_confidence", "confidence", "ocr_value",
+	                                "second_look_result", "second_look_value", "second_look_note"]):
 		if v.value is None and not v.raw_value:
 			continue
 		known = v.ocr_confidence or (v.confidence if v.source == "OCR" else None) or None  # (an empty Float is kept as 0)
@@ -128,7 +130,10 @@ def phone_values(sessions) -> dict:
 		out.setdefault(v.parent, []).append({
 			"register": v.register_id, "value": v.raw_value or v.value, "source": v.source,
 			"sure": round(conf * 100) if known and (v.source == "OCR" or v.ocr_value) else None,
-			"camera_read": v.ocr_value if v.source != "OCR" else None})
+			"camera_read": v.ocr_value if v.source != "OCR" else None,
+			# v1.5 (FS-AI-04): what the vision model read from the photo, where it was asked
+			"wants_look": ai_office.wants_look(v), "second_look": v.second_look_result or None, "second_look_value": v.second_look_value,
+			"second_look_note": v.second_look_note})
 	return out
 
 
