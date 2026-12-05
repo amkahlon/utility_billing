@@ -45,11 +45,8 @@
 			<tr class="total"><td colspan="3">Total due by {{ date(inv.due_date) }}</td><td class="num">{{ inv.currency }} {{ money(inv.total) }}</td></tr>
 		</tbody>
 	</table>
-	{% if usage and usage.lines %}
-	<table><thead><tr><th>Society</th><th>Utility</th><th class="num">Active accounts</th></tr></thead><tbody>
-		{% for l in usage.lines %}<tr><td>{{ l.society }}</td><td>{{ l.utility }}</td><td class="num">{{ "{:,}".format(l.accounts) }}</td></tr>{% endfor %}
-	</tbody></table>
-	{% endif %}
+	{#- v1.4.2 (user, 2026-12-05: "this is not required on the invoice"): no table of active accounts per society and utility; the
+	    count stays on the usage report the invoice links to -#}
 	{% if usage and usage.ai_calls %}<p class="muted" style="margin-top:10px">AI use in {{ month }}: {{ "{:,}".format(usage.ai_calls) }} calls, about USD {{ money(usage.ai_cost_usd) }} at the AI provider's prices (on the SoftVerx key it is inside the AI Add-on fee; on a society's own key the society pays it directly).</p>{% endif %}
 	{% if seller.payment_instructions %}<p class="muted" style="margin-top:14px">{{ seller.payment_instructions | replace("\n", "<br>") }}</p>{% endif %}
 </div>

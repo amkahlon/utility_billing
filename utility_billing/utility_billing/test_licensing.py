@@ -91,8 +91,9 @@ class IntegrationTestLicensing(BillingCase):
 		self.assertEqual((inv.accounts, inv.amount, inv.tax_amount, inv.total, inv.status), (usage.accounts, net, round(net * 0.16, 2), round(net * 1.16, 2), "Unpaid"))
 		self.assertEqual(licensing.raise_invoices(getdate(nowdate()).replace(day=7)), [])  # once a month
 		html = licensing.invoice_html(inv.name)
-		for text in ("SoftVerx", "TST Client", inv.name, SOC):
+		for text in ("SoftVerx", "TST Client", inv.name):
 			self.assertIn(text, html)
+		self.assertNotIn(">Utility<", html)  # v1.4.2: no table of accounts per society and utility ("not required on the invoice")
 		p = frappe.get_doc({"doctype": "Licence Payment", "client": client, "amount": inv.total + 100, "reference": "BANK-1"}).insert()
 		p.submit()
 		inv.reload()
@@ -182,8 +183,13 @@ class IntegrationTestLicensing(BillingCase):
 				frappe.get_doc({"doctype": "Role", "role_name": name, "desk_access": 1}).insert()
 		frappe.get_doc({"doctype": "User", "email": "ub-held-role@example.test", "first_name": "Held", "send_welcome_email": 0,
 		                "roles": [{"role": "UB Held Role"}]}).insert()
-		with patch.object(install, "UNUSED_PLATFORM_ROLES", ("UB Unused Role", "UB Held Role")), \
-		     patch("frappe.get_installed_apps", return_value=["frappe", "utility_billing"]):
+		if "erpnext" in frappe.get_installed_apps():
+			# on the ERPNext test site the platform roles are ERPNext's own and stay (v1.4.2: pretending ERPNext away here made its
+			# own hooks fail when a role was saved)
+			with patch.object(install, "UNUSED_PLATFORM_ROLES", ("UB Unused Role", "UB Held Role")):
+				self.assertEqual(install.hide_unused_roles(), [])
+			return
+		with patch.object(install, "UNUSED_PLATFORM_ROLES", ("UB Unused Role", "UB Held Role")):
 			self.assertEqual(install.hide_unused_roles(), ["UB Unused Role"])
 			self.assertEqual(install.hide_unused_roles(), [])  # once
 			self.control_mode()  # on the control site the society roles go too, never the control site's own
@@ -193,7 +199,7 @@ class IntegrationTestLicensing(BillingCase):
 		self.assertEqual(frappe.db.get_value("Role", "UB Held Role", "disabled"), 0)
 		with patch("frappe.get_installed_apps", return_value=["frappe", "erpnext", "utility_billing"]):
 			self.site_mode()
-			self.assertEqual(install.hide_unused_roles(), [])  # beside ERPNext they are its own roles
+			self.assertEqual(install.hide_unused_roles(), [])  # beside ERPNext they are its own roles (nothing is saved here)
 
 
 class IntegrationTestAIAddOn(IntegrationTestLicensing):
