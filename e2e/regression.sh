@@ -45,7 +45,12 @@ if [ -n "$SECOND" ] && [ -z "${TEST_SITES:-}" ]; then
   started=$(date +%s)
   pids=()
   for i in "${!PARTS[@]}"; do
-    bench --site "${PARTS[$i]}" run-parallel-tests --app utility_billing --build-number $(( i + 1 )) --total-builds ${#PARTS[@]} \
+    # On the ERPNext site, --lightmode: the parallel runner otherwise builds the platform's sample records for every DocType
+    # test file, and there the chain Society > User > Email Account > Company > ... reaches ERPNext's "Payment Gateway",
+    # whose app isn't installed, so the whole part stopped (2026-12-05). Our tests make their own data; the other two parts
+    # keep the runner's type checks.
+    light=""; [ "${PARTS[$i]}" = test.localhost ] && light="--lightmode"
+    bench --site "${PARTS[$i]}" run-parallel-tests --app utility_billing --build-number $(( i + 1 )) --total-builds ${#PARTS[@]} $light \
       > "$HOME/tests-half$(( i + 1 )).log" 2>&1 &
     pids+=($!)
   done
