@@ -91,8 +91,9 @@ class IntegrationTestLicensing(BillingCase):
 		self.assertEqual((inv.accounts, inv.amount, inv.tax_amount, inv.total, inv.status), (usage.accounts, net, round(net * 0.16, 2), round(net * 1.16, 2), "Unpaid"))
 		self.assertEqual(licensing.raise_invoices(getdate(nowdate()).replace(day=7)), [])  # once a month
 		html = licensing.invoice_html(inv.name)
-		for text in ("SoftVerx", "TST Client", inv.name, SOC):
+		for text in ("SoftVerx", "TST Client", inv.name):
 			self.assertIn(text, html)
+		self.assertNotIn(">Utility<", html)  # v1.4.2: no table of accounts per society and utility ("not required on the invoice")
 		p = frappe.get_doc({"doctype": "Licence Payment", "client": client, "amount": inv.total + 100, "reference": "BANK-1"}).insert()
 		p.submit()
 		inv.reload()
