@@ -329,7 +329,8 @@ class IntegrationTestOverview(BillingCase):
 		from utility_billing import install
 
 		self.october_posted()
-		install.ensure_indexes()
+		# made at install and at every migrate, never here: making an index commits the test's records, which then clash with the
+		# next test's (CI run 47458157648 on a fresh site, where they didn't exist yet)
 		for doctype, name, fields in install.COVERING:
 			cols = [r.Column_name for r in frappe.db.sql(f"show index from `tab{doctype}` where Key_name = %s", name, as_dict=True)]
 			self.assertEqual(cols, list(fields), name)
