@@ -143,6 +143,10 @@ class IntegrationTestLicensing(BillingCase):
 			self.assertIn(part, html, part)
 		inv.submit()
 		self.assertEqual(frappe.db.get_value("Licence Usage", usage, "status"), "Invoiced")
+		# v1.4.3: when nothing can be filled in, the form is told why
+		self.assertIn(f"already invoiced: {inv.name}", licensing.usage_for(client, str(LAST_MONTH))["note"])
+		self.assertIn("isn't over yet", licensing.usage_for(client, nowdate())["note"])
+		self.assertIn("No usage report", licensing.usage_for(client, str(add_months(LAST_MONTH, -1)))["note"])
 		inv.cancel()
 		typed = frappe.get_doc({"doctype": "Licence Invoice", "client": client, "month": str(LAST_MONTH), "invoice_date": nowdate(),
 		                        "accounts": 99}).insert()
