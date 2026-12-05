@@ -162,7 +162,7 @@
 {%- elif kind == "qr" %}
 	{%- if qr %}<div style="text-align: {{ o.align | lower }};"><img src="{{ qr }}" style="width: {{ o.size }}mm; height: {{ o.size }}mm;">
 		{%- if o.caption %}<div class="note"{{ ed("caption") }}>{{ fill(o.caption) }}</div>{% endif %}
-		{%- if house_code and o.app_code != 0 %}<div class="note" style="line-height: 1.2;">{{ T("App code") }}<br><b style="font-size: 8pt;">{{ house_code }}</b></div>{% endif %}</div>{% endif %}
+		{%- if house_code and o.app_code != 0 %}<div class="note" style="line-height: 1.2;">{% if app_qr %}<img src="{{ app_qr }}" style="width: 15mm; height: 15mm;"><br>{{ T("Scan in Utility Smart") }}<br>{% endif %}{{ T("App code") }}<br><b style="font-size: 8pt;">{{ house_code }}</b></div>{% endif %}</div>{% endif %}
 {%- elif kind == "reading" %}
 	{%- if reading %}
 	{%- if o.style == "List" %}
