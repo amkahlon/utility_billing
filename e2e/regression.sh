@@ -20,6 +20,9 @@ workers_up || { echo "== regression NOT RUN: no background worker; start the ben
 # Make it once with:  SITE=qa2.localhost bash server/wsl-6-qa-site.sh
 SECOND=qa2.localhost
 [ -d "sites/$SECOND" ] || SECOND=""
+# PART=e2e (e2e/impact.sh, a targeted run, 2026-12-05): only the end-to-end and browser suites below
+PART="${PART:-all}"
+if [ "$PART" != e2e ]; then
 for site in ub.localhost test.localhost qa.localhost $SECOND; do
   echo "== migrate $site"
   bench --site "$site" migrate > "$HOME/migrate-$site.log" 2>&1 || { echo "migrate failed, see ~/migrate-$site.log"; status=1; }
@@ -64,6 +67,7 @@ for site in $TEST_SITES_RUN; do
     status=1
   fi
 done
+fi  # PART
 
 workers_up || { echo "== no background worker now (did the laptop sleep?): the end-to-end results below can't be trusted"; status=1; }
 echo "== restarting QA server on :8001"
