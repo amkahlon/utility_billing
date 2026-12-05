@@ -284,8 +284,8 @@ def ensure_roles_and_workflows():
 # Database indexes for the lookups made per account (increment 23, FS-RUN-07 and FS-NFR-02): without them every bill, ledger and reading
 # lookup reads the whole table, which grows by tens of thousands of rows a month.
 INDEXES = (
-	("Utility Bill", ("connection", "billing_month")), ("Utility Bill", ("bill_run",)), ("Utility Bill", ("society", "billing_month")),
-	("Customer Ledger Entry", ("connection", "seq")), ("Customer Ledger Entry", ("society", "posted_on")),
+	("Utility Bill", ("connection", "billing_month")),
+	("Customer Ledger Entry", ("society", "posted_on")),
 	("Customer Ledger Entry", ("voucher_no",)),
 	("Meter Reading", ("reading_cycle", "connection")), ("Meter Reading", ("connection", "billing_month")),
 	("Payment Receipt", ("connection", "payment_date")), ("Payment Receipt", ("billing_account",)),
@@ -297,9 +297,31 @@ INDEXES = (
 	# migration of 20,000 accounts slowed down as it went
 	("Connection Meter", ("meter",)), ("Meter", ("current_connection",)), ("Consumer", ("id_number",)),
 	("Connection", ("consumer",)), ("Connection", ("property",)), ("Legacy Bill", ("migration_batch",)),
-	# increment 67: the debt brought over at go-live is aged from the previous system's bills, read per society on every ageing
-	("Legacy Bill", ("society", "billing_month")),
 )
+
+# v1.4, the dashboard's speed (user, 2026-12-04: "even 19 seconds are too much"): each bill keeps a printed copy of itself (about 5 KB), so
+# the bills table is larger than the database's memory and every sum over bills read it from disk (9 s for the 12-month series on 64,000
+# bills). These indexes hold every column the dashboard and its reports read, so those sums read the index alone (0.2 s). Each starts
+# with the columns of the narrower index it replaces (SUPERSEDED), which is dropped: the database kept choosing the narrow one.
+COVERING = (
+	("Utility Bill", "ub_dash_bills", ("society", "billing_month", "docstatus", "connection", "consumer_category", "units", "current_amount",
+	                                   "payable_within_due", "nm_method", "import_units", "export_units", "surcharge_status")),
+	("Utility Bill", "ub_dash_age", ("society", "docstatus", "issue_date", "connection", "due_date", "current_amount")),
+	("Utility Bill", "ub_bill_run_docstatus", ("bill_run", "docstatus")),
+	("Bill Line", "ub_dash_lines", ("parent", "parenttype", "label", "amount")),
+	# each account's latest entry: society-wide (the totals) and per account (the account rows)
+	("Customer Ledger Entry", "ub_dash_latest", ("society", "connection", "seq", "posting_date")),
+	("Customer Ledger Entry", "ub_connection_seq_date", ("connection", "seq", "posting_date", "society")),
+	("Legacy Bill", "ub_dash_legacy", ("society", "billing_month", "connection", "current_amount", "surcharge")),
+	("Payment Receipt", "ub_dash_paid", ("society", "docstatus", "payment_date", "mode", "amount")),
+	("Meter Reading", "ub_society_month", ("society", "billing_month", "status", "consumption_type", "connection")),
+	# the dashboard's check for changes reads the latest change of each table it depends on
+	("Utility Bill", "ub_modified", ("modified",)), ("Meter Reading", "ub_modified", ("modified",)),
+	("Payment Receipt", "ub_modified", ("modified",)), ("Connection", "ub_modified", ("modified",)), ("Meter", "ub_modified", ("modified",)),
+	("Service Request", "ub_modified", ("modified",)),
+)
+SUPERSEDED = (("Utility Bill", "ub_society_billing_month"), ("Utility Bill", "ub_bill_run"), ("Legacy Bill", "ub_society_billing_month"),
+              ("Customer Ledger Entry", "ub_connection_seq"))
 
 
 def ensure_indexes():
@@ -307,6 +329,11 @@ def ensure_indexes():
 		meta = frappe.get_meta(doctype)
 		if all(meta.has_field(f) for f in fields):
 			frappe.db.add_index(doctype, list(fields), index_name="ub_" + "_".join(fields))
+	for doctype, name, fields in COVERING:
+		frappe.db.add_index(doctype, list(fields), index_name=name)
+	for doctype, name in SUPERSEDED:
+		if frappe.db.has_index(f"tab{doctype}", name):
+			frappe.db.sql_ddl(f"alter table `tab{doctype}` drop index `{name}`")
 
 
 def create_default_export_layouts():

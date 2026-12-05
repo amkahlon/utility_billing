@@ -297,6 +297,50 @@ class IntegrationTestOverview(BillingCase):
 			frappe.cache.delete_keys("ub-dashboard:")
 
 
+	def test_figures_are_worked_out_again_in_the_background_after_a_change(self):
+		"""v1.4 (user, 2026-12-04: "even 19 seconds are too much"): the scheduler keeps the page's figures ready, so the first visit
+		after a change doesn't wait for them; nothing is worked out while nothing changed."""
+		self.october_posted()
+		frappe.flags.ub_dashboard_cache = True
+		try:
+			with patch.object(dashboard, "nowdate", return_value="2026-11-10"):
+				self.assertEqual(dashboard.keep_warm([SOC]), [SOC])  # October, the month the page opens on
+				self.assertEqual(dashboard.keep_warm([SOC]), [])  # nothing changed
+				first = self.get()
+				self.assertEqual((first["month"], first["cached"]), ("2026-10-01", True))  # ready on the first visit
+				frappe.db.set_value("Connection", self.conn, "sanctioned_load_kw", 7)  # a watched record changes
+				self.assertEqual(dashboard.keep_warm([SOC]), [SOC])
+				again = self.get()
+				self.assertEqual((again["cached"], again["stale"]), (True, False))
+			with patch.object(dashboard, "nowdate", return_value="2026-11-11"):  # a new day: the figures are worked out for it
+				early = self.get(allow_stale=1)  # before that, the page shows the last ones at once and asks again
+				self.assertEqual((early["cached"], early["stale"], early["headline"]), (True, True, again["headline"]))
+				self.assertEqual(dashboard.keep_warm([SOC]), [SOC])
+				self.assertEqual(self.get(allow_stale=1)["stale"], False)
+			frappe.db.set_value("Utility Bill", {"society": SOC}, "docstatus", 2)  # a society with no posted bill is left alone
+			self.assertEqual(dashboard.keep_warm([SOC]), [])
+		finally:
+			frappe.flags.ub_dashboard_cache = False
+			frappe.cache.delete_keys("ub-dashboard:")
+
+	def test_the_figures_are_read_from_indexes(self):
+		"""v1.4: each bill keeps its printed copy, so the bills table outgrows the database's memory; the dashboard's sums read
+		indexes that hold every column they need, and the narrower indexes they replace are gone (the database kept choosing them)."""
+		from utility_billing import install
+
+		self.october_posted()
+		install.ensure_indexes()
+		for doctype, name, fields in install.COVERING:
+			cols = [r.Column_name for r in frappe.db.sql(f"show index from `tab{doctype}` where Key_name = %s", name, as_dict=True)]
+			self.assertEqual(cols, list(fields), name)
+		for doctype, name in install.SUPERSEDED:
+			self.assertFalse(frappe.db.has_index(f"tab{doctype}", name), name)
+		plan = frappe.db.sql("""explain select billing_month, sum(current_amount) from `tabUtility Bill`
+			where society = %s and docstatus = 1 and billing_month between %s and %s group by billing_month""",
+			(SOC, "2025-11-01", "2026-10-31"), as_dict=True)[0]
+		self.assertIn("Using index", plan.Extra or "")  # the index alone, not the bills
+
+
 class UnitTestUiAssets(UnitTestCase):
 	def test_ui_version_is_a_number_that_the_boot_hook_hands_to_the_browser(self):
 		from utility_billing import boot, ui_version
