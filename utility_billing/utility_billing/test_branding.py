@@ -43,6 +43,23 @@ class IntegrationTestSignInPage(UnitTestCase):
 			frappe.db.set_single_value("Licence Settings", "mode", mode or licensing.SITE)
 			frappe.clear_document_cache("Licence Settings", "Licence Settings")
 
+	def test_residents_find_their_portal_from_the_sign_in_page(self):
+		# v1.6.1 (user, 2026-12-06: "how to access the resident portal? do we need an other URL now?")
+		from unittest.mock import patch  # noqa: PLC0415
+
+		from utility_billing.www import login  # noqa: PLC0415
+
+		with patch.object(login, "portal_offered", return_value=True):
+			self.assertTrue(self.context().ums_portal)
+			with patch.object(licensing, "is_control", return_value=True):
+				self.assertFalse(self.context().ums_portal)  # never on the control site
+		with patch.object(login, "portal_offered", return_value=False):
+			self.assertFalse(self.context().ums_portal)  # no society here offers the resident services
+		self.assertIsInstance(login.portal_offered(), bool)
+		html = open(frappe.get_app_path("utility_billing", "www", "login.html"), encoding="utf-8").read()
+		self.assertIn('{% if ums_portal -%}', html)
+		self.assertIn('<a href="/portal">', html)
+
 
 class IntegrationTestSidebarLabel(UnitTestCase):
 	def test_the_sidebar_header_says_smart_ums(self):

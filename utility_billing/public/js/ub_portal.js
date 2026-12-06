@@ -155,12 +155,15 @@
 		S.token ? go(view) : signIn();
 	});
 
+	const EMBLEM = "/assets/utility_billing/images/smart-ums-emblem.png", MAKER_LOGO = "/assets/utility_billing/images/softverx-logo.png";
+
 	function brand(card) {
 		if (!card) return;
 		document.getElementById("society").textContent = card.name || t("Residents' Portal");
+		// v1.6.1: the society's logo; without one (or one that can't load), the product's emblem, so the header is never bare
 		const logo = document.getElementById("logo");
-		logo.onerror = () => { logo.hidden = true; };
-		if (card.logo) { logo.src = card.logo; logo.hidden = false; } else logo.hidden = true;
+		logo.onerror = () => { if (logo.getAttribute("src") !== EMBLEM) logo.src = EMBLEM; else logo.hidden = true; };
+		logo.src = card.logo || EMBLEM; logo.hidden = false;
 		document.title = (card.name ? card.name + " · " : "") + t("Residents' Portal");
 	}
 
@@ -225,7 +228,9 @@
 				adding ? back("more") : null), foot());
 	}
 
-	const foot = () => h("div", { class: "foot" }, `${t("Powered by")} SoftVerx · ${window.UMS_PORTAL.product} ${window.UMS_PORTAL.version}`);
+	// v1.6.1: the maker's logo, as on the sign-in page; its name stays as the picture's text
+	const foot = () => h("div", { class: "foot" }, h("span", {}, t("Powered by")), h("img", { src: MAKER_LOGO, alt: "SoftVerx" }),
+		h("span", { class: "ltr" }, `· ${window.UMS_PORTAL.product} ${window.UMS_PORTAL.version}`));
 
 	// ------------------------------------------------------------ home (WEB-02, 05)
 	VIEWS.home = { async draw() {
@@ -310,14 +315,9 @@
 				act(btn, box, async () => {
 					let s;
 					try { s = await api("pay_start", { bill, method: chosen.method, source: "Portal", amount: o.other_amount ? amount.value : undefined }); } catch (e) { win && win.close(); throw e; }
-					if (win) {
-						if (s.http === "POST") {
-							const form = win.document.createElement("form");
-							form.method = "POST"; form.action = s.url;
-							for (const [k, v] of Object.entries(s.fields || {})) { const i = win.document.createElement("input"); i.type = "hidden"; i.name = k; i.value = v; form.append(i); }
-							win.document.body.append(form); form.submit();
-						} else win.location = s.url;
-					} else window.location = s.url;
+					// v1.6.1: one address for every provider. For a provider that takes a form it is this site's relay page, which shows
+					// the society and sends the form. (Before, a blocked new tab sent a form provider a plain address, which it refuses.)
+					(win || window).location = s.open_url || s.url;
 					watch(s.payment, box);
 				});
 			} }, t("Continue to payment"));

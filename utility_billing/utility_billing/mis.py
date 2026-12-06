@@ -2112,15 +2112,24 @@ def config_changes(f):
 				frappe.db.get_value(doctype, name, "society") if frappe.get_meta(doctype).has_field("society") else None)
 		return owner_of[(doctype, name)]
 
+	# v1.6.1: a record whose ID is an internal code (a tax, for one) shows by its title; the ID stays beside it as the link
+	title_of = {}
+
+	def title(doctype, name):
+		if (doctype, name) not in title_of:
+			field = frappe.get_meta(doctype).title_field
+			title_of[(doctype, name)] = (frappe.db.get_value(doctype, name, field) if field else None) or name
+		return title_of[(doctype, name)]
+
 	data = []
 	for r in versions:
 		if only is not None and society_of(r.ref_doctype, r.docname) not in only:
 			continue
 		for field, old, new in version_changes(r.ref_doctype, r.data):
-			data.append({"creation": r.creation, "user": r.user, "ref_doctype": r.ref_doctype, "docname": r.docname, "field": field,
-			             "old_value": old, "new_value": new})
+			data.append({"creation": r.creation, "user": r.user, "ref_doctype": r.ref_doctype, "record": title(r.ref_doctype, r.docname),
+			             "docname": r.docname, "field": field, "old_value": old, "new_value": new})
 	return {"columns": [col("When", "creation", "Datetime", 150), col("User", "user", "Link", 190, "User"), col("Setting", "ref_doctype", width=150),
-	                    col("Record", "docname", "Dynamic Link", 170, "ref_doctype"), col("Field", "field", width=200),
+	                    col("Record", "record", width=180), col("Record ID", "docname", "Dynamic Link", 130, "ref_doctype"), col("Field", "field", width=200),
 	                    col("Old Value", "old_value", width=200), col("New Value", "new_value", width=200)], "data": data,
 	        "message": _("From the latest 2000 saved changes. Approved tariffs and adjustments, and taxes that bills carry, are never edited: a change to them is a new version from a date, and the old version stays as it was.")}
 

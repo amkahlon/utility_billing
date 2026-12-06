@@ -24,7 +24,7 @@ from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 
-VERSION = "1.6.0"
+VERSION = "1.6.1"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -862,7 +862,9 @@ def pay_options(phone, bill=None):
 @endpoint
 def pay_start(phone, bill=None, method=None, amount=None, source=None):
 	"""PAY-03, 04: open a payment and get the provider's own page to open (`url`; with `http` POST, send `fields` as a form).
-	The card is typed only there. Then ask `pay_status` until it is no longer in process."""
+	The card is typed only there. Then ask `pay_status` until it is no longer in process.
+	Since 1.6.1 `open_url` is one address that always works in a browser tab: the provider's page, or this site's relay page
+	(/pay-go), which sends the form for a provider that takes one."""
 	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
 
 	society, ref, due, name = _pay_target(phone, bill)

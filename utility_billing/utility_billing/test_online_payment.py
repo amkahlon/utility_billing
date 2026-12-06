@@ -224,6 +224,61 @@ class IntegrationTestOnlinePayment(OnlinePaymentCase):
 		self.assertEqual(self.call(api.pay_history, other["token"]), [])
 		self.assertRaises(frappe.PermissionError, self.call, api.pay_options, self.token, bill="NO-SUCH-BILL")
 
+	def test_one_address_opens_every_provider_and_the_relay_page_sends_the_form(self):
+		# v1.6.1: a phone app's browser tab can open an address but can't send a form
+		s = self.start()
+		self.assertEqual((s["http"], s["open_url"]), ("GET", s["url"]))  # the Sandbox page is a plain address already
+		self.assertIsNone(onlinepay.relay(s["payment"], onlinepay.go_key(self.gw, s["payment"])))  # nothing to relay
+		jazz = frappe.get_doc({"doctype": "Payment Gateway", "gateway_title": "TST Jazz", "society": SOC, "provider": "JazzCash", "enabled": 1,
+		                       "offer_jazzcash": 1, "secret_key": "tst-jazz-salt", "merchant_password": "tst-pw", "merchant_id": "MC1",
+		                       "page_url": "https://pay.example/page"}).insert()
+		s = self.start(method="JazzCash")
+		key = onlinepay.go_key(jazz, s["payment"])
+		self.assertEqual((s["http"], s["url"]), ("POST", "https://pay.example/page"))
+		self.assertTrue(s["open_url"].endswith(f"/pay-go?p={s['payment']}&k={key}"), s["open_url"])
+		self.assertNotIn(self.token, s["open_url"])  # never the resident's sign-in
+		self.assertEqual(len(key), 40)
+		go = onlinepay.relay(s["payment"], key)
+		self.assertEqual((go["url"], go["fields"], go["society"], go["total"], go["method"]), (s["url"], s["fields"], SOC, DUE, "JazzCash"))
+		# a wrong key, another payment's key, another gateway's key: nothing
+		for bad in ("", "0" * 40, onlinepay.go_key(jazz, "OP-NONE"), onlinepay.go_key(self.gw, s["payment"])):
+			self.assertIsNone(onlinepay.relay(s["payment"], bad))
+		self.assertIsNone(onlinepay.relay("OP-NONE", key))
+		# the page itself, to a guest: the society, the amount, the form with every field, and the provider never gets this address
+		html = self.relay_page(s["payment"], key)
+		self.assertIn('<form id="go" method="POST" action="https://pay.example/page">', html)
+		for name in s["fields"]:  # (the return address and so the hash follow the address the page is asked on)
+			self.assertIn(f'<input type="hidden" name="{name}" value="', html)
+		for name in ("pp_TxnRefNo", "pp_Amount", "pp_MerchantID", "pp_BillReference"):
+			self.assertIn(f'<input type="hidden" name="{name}" value="{s["fields"][name]}">', html)
+		self.assertIn(frappe.db.get_value("Society", SOC, "society_name"), html)
+		self.assertIn('<meta name="referrer" content="no-referrer">', html)
+		self.assertIn("softverx-logo.png", html)
+		for word in ("frappe", "erpnext"):
+			self.assertNotIn(word, html.lower())
+		self.assertNotIn("<form", self.relay_page(s["payment"], "0" * 40))
+		# once the payment is no longer open the address is dead: past its time, then closed
+		frappe.db.set_value("Online Payment", s["payment"], "expires_on", add_to_date(now_datetime(), minutes=-1))
+		self.assertIsNone(onlinepay.relay(s["payment"], key))
+		frappe.db.set_value("Online Payment", s["payment"], {"expires_on": add_to_date(now_datetime(), minutes=10), "status": onlinepay.CANCELLED})
+		self.assertIsNone(onlinepay.relay(s["payment"], key))
+		self.assertNotIn("<form", self.relay_page(s["payment"], key))
+
+	def relay_page(self, payment, key):
+		from frappe.utils import set_request  # noqa: PLC0415
+		from frappe.website.serve import get_response  # noqa: PLC0415
+
+		frappe.set_user("Guest")
+		try:
+			set_request(method="GET", path="pay-go", query_string={"p": payment, "k": key})
+			frappe.local.form_dict = frappe._dict(p=payment, k=key)
+			response = get_response()
+		finally:
+			frappe.set_user("Administrator")
+			frappe.local.form_dict = frappe._dict()
+		self.assertEqual(response.status_code, 200)
+		return frappe.safe_decode(response.get_data())
+
 	def test_a_gateway_needs_its_key_and_one_gateway_takes_a_method(self):
 		make = lambda **kw: frappe.get_doc({"doctype": "Payment Gateway", "gateway_title": "TST 2", "society": SOC, "provider": "JazzCash", **kw})  # noqa: E731
 		self.assertRaises(frappe.ValidationError, make(enabled=1, offer_jazzcash=1, merchant_id="M", page_url="https://x.example").insert)  # no key

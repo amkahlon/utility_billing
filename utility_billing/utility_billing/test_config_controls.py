@@ -192,6 +192,21 @@ class IntegrationTestConfigControls(BillingCase):
 		run.reload()
 		self.assertEqual(run.workflow_state, "Approved")
 
+	def test_configuration_changes_names_a_record_by_its_title(self):
+		# v1.6.1: a tax's ID is an internal code; the report shows its title, and the ID beside it as the link
+		tax = self.tax()
+		self.assertTrue(tax.tax_title and tax.tax_title != tax.name, tax.tax_title)
+		data = json.dumps({"changed": [["rate", 5, 6]]})
+		frappe.get_doc({"doctype": "Version", "ref_doctype": "Tax", "docname": tax.name, "data": data}).insert(ignore_permissions=True)
+		frappe.get_doc({"doctype": "Version", "ref_doctype": "Society", "docname": SOC, "data": json.dumps({"changed": [["surcharge_rate", 8, 10]]})}).insert(ignore_permissions=True)
+		today = nowdate()
+		cols, rows, *_ = mis.run("config_changes", {"from_date": today, "to_date": today})
+		self.assertEqual([c["label"] for c in cols][2:5], ["Setting", "Record", "Record ID"])
+		self.assertIn((tax.tax_title, tax.name), {(r["record"], r["docname"]) for r in rows if r["ref_doctype"] == "Tax"})
+		soc_title = frappe.db.get_value("Society", SOC, frappe.get_meta("Society").title_field) if frappe.get_meta("Society").title_field else SOC
+		self.assertIn((soc_title or SOC, SOC), {(r["record"], r["docname"]) for r in rows if r["ref_doctype"] == "Society"})
+
+
 	# ---- FS-CFG-29
 	def test_configuration_changes_lists_each_value_changed(self):
 		data = json.dumps({"changed": [["surcharge_rate", 8, 10], ["modified", "a", "b"]],

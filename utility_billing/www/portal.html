@@ -59,12 +59,13 @@
 		.chat .q, .chat .a { border-radius: 12px; padding: 10px 12px; margin: 0 0 8px; max-width: 88%; white-space: pre-wrap; }
 		.chat .q { background: var(--brand); color: #fff; margin-inline-start: auto; } .chat .a { background: var(--card); border: 1px solid var(--line); }
 		.ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
-		.foot { text-align: center; color: var(--soft); font-size: 12px; margin-top: 24px; }
+		.foot { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; color: var(--soft); font-size: 12px; margin-top: 24px; }
+		.foot img { height: 15px; width: auto; }
 		.spin { text-align: center; color: var(--soft); padding: 28px 0; }
 	</style>
 </head>
 <body>
-	<header><div class="bar"><img id="logo" alt="" hidden><div class="name" id="society">{{ _("Residents' Portal") }}</div><button id="lang" type="button">اردو</button></div></header>
+	<header><div class="bar"><img id="logo" alt="" src="/assets/utility_billing/images/smart-ums-emblem.png"><div class="name" id="society">{{ _("Residents' Portal") }}</div><button id="lang" type="button">اردو</button></div></header>
 	<main id="app"><div class="spin">…</div></main>
 	<nav id="nav" hidden><div class="in"></div></nav>
 	<noscript><p style="padding:24px;text-align:center">{{ _("This page needs JavaScript.") }}</p></noscript>
