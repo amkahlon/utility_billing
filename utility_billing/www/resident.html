@@ -5,6 +5,7 @@
 	<meta charset="utf-8">
 	<meta name="viewport" content="width=device-width, initial-scale=1">
 	<meta name="robots" content="noindex">
+	<meta name="referrer" content="no-referrer">
 	<title>Utility Smart</title>
 	<link rel="icon" href="/assets/utility_billing/images/smart-ums-favicon.png">
 	<style>
@@ -13,6 +14,9 @@
 		img { width: 112px; height: auto; }
 		h1 { font-size: 22px; margin: 16px 0 12px; }
 		p { font-size: 16px; line-height: 1.5; margin: 0 0 10px; }
+		p.or { margin-top: 28px; padding-top: 20px; border-top: 1px solid #e2e8f0; color: #475569; }
+		a.portal { display: inline-block; padding: 12px 20px; border-radius: 10px; background: #1d4ed8; color: #fff; font-size: 16px; font-weight: 600;
+		           text-decoration: none; }
 	</style>
 </head>
 <body>
@@ -21,6 +25,9 @@
 		<h1>Utility Smart</h1>
 		<p>{{ _("This code is for signing in to the Utility Smart app.") }}</p>
 		<p>{{ _("Open Utility Smart on your phone and scan the same code from the bill there.") }}</p>
+		{#- v1.6.1: the portal does the same in a browser. A plain link: the reference and the code in this page's address are not passed on. -#}
+		<p class="or">{{ _("Or use it in your browser, without the app:") }}</p>
+		<a class="portal" href="/portal">{{ _("Open the Residents' Portal") }}</a>
 	</main>
 </body>
 </html>

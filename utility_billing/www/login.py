@@ -36,4 +36,16 @@ def ums_context(context):
 	# login page")
 	context["logo"] = LOGO
 	context["ums_full_logo"] = True
+	# v1.6.1 (user, 2026-12-06: "how to access the resident portal? do we need an other URL now?"): residents find their portal from
+	# the sign-in page. Shown where a society on this site offers the resident services; never on the control site.
+	context["ums_portal"] = (not control) and portal_offered()
 	return context
+
+
+def portal_offered() -> bool:
+	from utility_billing.utility_billing import residents  # noqa: PLC0415
+
+	try:
+		return any(not residents.module_refusal(s) for s in frappe.get_all("Society", pluck="name", limit=50))
+	except Exception:  # the sign-in page must open whatever the licence check does
+		return False

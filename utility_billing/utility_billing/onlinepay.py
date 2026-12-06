@@ -176,6 +176,42 @@ def notify_url(gateway) -> str:
 	return get_url(f"/api/method/utility_billing.api.pay_v1.notify?gateway={gateway}")
 
 
+# ---------------------------------------------------------------- the relay page (v1.6.1)
+# A phone app opens the payment in an in-app browser tab, which can open an address but can't send a form. The card gateway, Easypaisa
+# and JazzCash take a form. So every try also gets one address to open (`open_url`): the provider's own page where a plain address
+# does (Sandbox), otherwise /pay-go on this site, which shows the society's name and logo and sends the provider's form by itself.
+# Its key is made for that one payment and works only while the payment is open (OPEN_MINUTES at most). It is never the resident's
+# sign-in token, so no sign-in token is ever in an address or a server log. The page shows nothing the resident's own app didn't get
+# from pay_start.
+def go_key(gw, payment) -> str:
+	from frappe.utils.password import get_encryption_key  # noqa: PLC0415
+
+	secret = f"ums-pay-go:{get_encryption_key()}:{_secret(gw)}"
+	return hmac.new(secret.encode(), f"go|{gw.name}|{payment}".encode(), hashlib.sha256).hexdigest()[:40]
+
+
+def open_url(gw, pay, go) -> str:
+	if go["http"] != "POST":
+		return go["url"]
+	return get_url(f"/pay-go?p={pay.name}&k={go_key(gw, pay.name)}")
+
+
+def relay(payment, key) -> dict | None:
+	"""What /pay-go sends on: {url, fields, society, method, total} for a payment that is still open and whose key is right."""
+	pay = frappe.db.get_value("Online Payment", cstr(payment), ["name", "gateway", "status", "society", "method", "total", "expires_on", "reference_no"],
+	                          as_dict=True)
+	if not pay or pay.status != STARTED or (pay.expires_on and get_datetime(pay.expires_on) < now_datetime()):
+		return None
+	gw = frappe.get_doc("Payment Gateway", pay.gateway)
+	if not hmac.compare_digest(cstr(key), go_key(gw, pay.name)):
+		return None
+	go = provider_of(gw.provider).start(gw, frappe.get_doc("Online Payment", pay.name))
+	if go["http"] != "POST":
+		return None
+	return {"url": go["url"], "fields": go["fields"], "society": pay.society, "method": pay.method, "total": flt(pay.total),
+	        "reference_no": pay.reference_no, "test": gw.environment != "Live"}
+
+
 # ---------------------------------------------------------------- what a society offers (PAY-01, 02, 08)
 def is_on(society) -> bool:
 	return bool(society) and bool(cint(frappe.get_cached_value("Society", society, "enable_online_payment")))
@@ -246,7 +282,8 @@ def start(resident, society, reference_no, bill, amount_due, method, amount=None
 	pay.insert(ignore_permissions=True)
 	go = provider_of(gw.provider).start(gw, pay)
 	return {**view(pay), "expires_on": str(pay.expires_on),
-	        "url": go["url"], "http": go["http"], "fields": go["fields"], "test": gw.environment != "Live"}
+	        "url": go["url"], "http": go["http"], "fields": go["fields"], "test": gw.environment != "Live",
+	        "open_url": open_url(gw, pay, go)}  # v1.6.1: one address to open, whatever the provider takes
 
 
 def view(pay) -> dict:

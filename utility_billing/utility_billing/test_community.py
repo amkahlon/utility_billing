@@ -27,7 +27,7 @@ class UnitTestCommunityRules(UnitTestCase):
 		self.assertEqual(tuple(frappe.get_meta("Gate Pass").get_field("status").options.split("\n")), (gate.ACTIVE, gate.USED, gate.CANCELLED, gate.EXPIRED))
 		self.assertEqual(tuple(frappe.get_meta("Gate Request").get_field("status").options.split("\n")),
 		                 (gate.WAITING, gate.ALLOWED, gate.REFUSED, gate.NO_ANSWER))
-		self.assertEqual((field_v1.GUARD_ROLE, gate.GUARD_ROLE, field_v1.VERSION, api.VERSION), ("Gate Guard", "Gate Guard", "1.6.0", "1.6.0"))
+		self.assertEqual((field_v1.GUARD_ROLE, gate.GUARD_ROLE, field_v1.VERSION, api.VERSION), ("Gate Guard", "Gate Guard", "1.6.0", "1.6.1"))
 		self.assertTrue(all(frappe.get_meta("Facility").has_field(d) for d in facilities.DAYS))
 
 	def test_phones_vehicles_and_days_are_cleaned(self):
@@ -188,6 +188,10 @@ class IntegrationTestGate(CommunityCase):
 		make_users()
 		update_password(GATE_GUARD, PWD)
 		frappe.db.delete("Reader Phone", {"user": GATE_GUARD})
+		# v1.6.1: the guard is set to this society in User Access, as an office does it. Without it the guard's society is "the only
+		# one with gate passes on", and another society left switched on at the site (found on qa.localhost) failed three tests here.
+		frappe.db.delete("User Permission", {"user": GATE_GUARD, "allow": "Society"})
+		frappe.get_doc({"doctype": "User Permission", "user": GATE_GUARD, "allow": "Society", "for_value": SOC}).insert(ignore_permissions=True)
 		frappe.set_user("Guest")
 		try:
 			self.guard = field_v1.login(usr=GATE_GUARD, pwd=PWD, device_id="PHONE-G1", device_name="Gate phone", app_version="1.1.0")
@@ -294,4 +298,6 @@ class IntegrationTestGate(CommunityCase):
 		self.society(enable_gate_passes=0)
 		self.assertEqual(self.call(api.gate_passes, self.token, house=self.prop)["on"], False)
 		self.assertRaises(frappe.ValidationError, self.new_pass)
-		self.assertRaises(field_v1.PhoneRefused, self.gate, field_v1.gate_sync)  # no society has a gate: the guard's phone is refused
+		# the guard's society has no gate now: the phone is refused. Where no society on the site has one, at the door
+		# (PhoneRefused); where another does (a shared test site), at the society check ("aren't switched on for your society")
+		self.assertRaises((field_v1.PhoneRefused, frappe.ValidationError), self.gate, field_v1.gate_sync)

@@ -11,6 +11,8 @@
 	.ums-powered .ums-mark { display: inline-flex; align-items: center; gap: 6px; }
 	.ums-powered .ums-mark span { color: #475569; font-size: 12px; }
 	.ums-powered img { height: 16px; width: auto; }
+	.ums-residents { text-align: center; font-size: 13px; color: #475569; padding: 2px 0 12px; }
+	.ums-residents a { font-weight: 600; white-space: nowrap; }
 	body[data-path="login"] .page-card-head img.app-logo { width: 100%; max-width: 210px; max-height: none; height: auto; border-radius: 0;
 		align-self: center; margin: 0 auto; }
 </style>
@@ -32,6 +34,13 @@
 		box.innerHTML = `<div class="ums-mark"><span>{{ _("Powered by") }}</span><img src="/assets/utility_billing/images/softverx-logo.png" alt="SoftVerx"></div>`
 			+ `<div>Smart UMS {{ ums_version }}</div>`;
 		const host = document.querySelector(".for-login .login-content") || document.querySelector(".page-content-wrapper") || document.body;
+		{% if ums_portal -%}
+		// v1.6.1: the way to the residents' portal, above Powered by
+		const res = document.createElement("div");
+		res.className = "ums-residents";
+		res.innerHTML = `<span>{{ _("Are you a resident?") }}</span> <a href="/portal">{{ _("Open the Residents' Portal") }}</a>`;
+		host.appendChild(res);
+		{%- endif %}
 		host.appendChild(box);
 	}
 })();

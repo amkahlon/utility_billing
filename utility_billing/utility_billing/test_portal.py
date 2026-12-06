@@ -29,6 +29,34 @@ class UnitTestPortalPage(UnitTestCase):
 		self.assertIn('product: "Smart UMS"', html)
 		for word in ("frappe", "erpnext"):
 			self.assertNotIn(word, html.lower())
+		# v1.6.1: the header is never bare: the product's emblem until a society's logo is known
+		self.assertIn('<img id="logo" alt="" src="/assets/utility_billing/images/smart-ums-emblem.png">', html)
+
+	def test_the_portal_shows_the_makers_logo_and_falls_back_to_the_emblem(self):
+		js = open(frappe.get_app_path("utility_billing", "public", "js", "ub_portal.js"), encoding="utf-8").read()
+		self.assertIn('h("img", { src: MAKER_LOGO, alt: "SoftVerx" })', js)
+		self.assertIn("logo.src = card.logo || EMBLEM", js)
+		for name in ("smart-ums-emblem.png", "softverx-logo.png"):
+			self.assertIn(name, js)
+			self.assertTrue(frappe.get_app_path("utility_billing", "public", "images", name))
+		# one address for every provider: the page never builds the provider's form itself any more
+		self.assertIn("s.open_url || s.url", js)
+		self.assertNotIn("form.submit()", js)
+
+	def test_the_bill_code_page_leads_to_the_portal(self):
+		user = frappe.session.user
+		frappe.set_user("Guest")
+		try:
+			set_request(method="GET", path="resident")
+			response = get_response()
+		finally:
+			frappe.set_user(user)
+		html = frappe.safe_decode(response.get_data())
+		self.assertEqual(response.status_code, 200)
+		self.assertIn('<a class="portal" href="/portal">', html)  # a plain link: nothing of this page's address goes with it
+		self.assertIn('<meta name="referrer" content="no-referrer">', html)
+		for word in ("frappe", "erpnext"):
+			self.assertNotIn(word, html.lower())
 
 	def test_the_script_keeps_to_the_resident_api_and_sends_no_cookies(self):
 		js = open(frappe.get_app_path("utility_billing", "public", "js", "ub_portal.js"), encoding="utf-8").read()
