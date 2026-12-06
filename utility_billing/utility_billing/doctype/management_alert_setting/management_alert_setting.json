@@ -1,0 +1,119 @@
+{
+ "actions": [],
+ "autoname": "field:user",
+ "creation": "2026-12-06 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "user",
+  "events_section",
+  "escalated_complaints",
+  "outages",
+  "cb_events",
+  "approvals_waiting",
+  "approvals_after_days",
+  "levels_section",
+  "losses_above",
+  "cb_levels",
+  "collection_below"
+ ],
+ "fields": [
+  {
+   "fieldname": "user",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "label": "User",
+   "options": "User",
+   "read_only": 1,
+   "reqd": 1,
+   "unique": 1
+  },
+  {
+   "fieldname": "events_section",
+   "fieldtype": "Section Break",
+   "label": "Tell Me About"
+  },
+  {
+   "default": "1",
+   "description": "A complaint that reached the General Manager's level.",
+   "fieldname": "escalated_complaints",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Escalated Complaints"
+  },
+  {
+   "default": "1",
+   "fieldname": "outages",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Outages"
+  },
+  {
+   "fieldname": "cb_events",
+   "fieldtype": "Column Break"
+  },
+  {
+   "default": "1",
+   "fieldname": "approvals_waiting",
+   "fieldtype": "Check",
+   "in_list_view": 1,
+   "label": "Approvals Waiting for Me"
+  },
+  {
+   "default": "2",
+   "description": "Tell me once an approval has waited this many days.",
+   "fieldname": "approvals_after_days",
+   "fieldtype": "Int",
+   "label": "After (days)"
+  },
+  {
+   "fieldname": "levels_section",
+   "fieldtype": "Section Break",
+   "label": "Levels (0: don't tell me)"
+  },
+  {
+   "description": "Tell me when the society's line losses for the month are above this percentage.",
+   "fieldname": "losses_above",
+   "fieldtype": "Float",
+   "label": "Losses Above (%)",
+   "precision": "1"
+  },
+  {
+   "fieldname": "cb_levels",
+   "fieldtype": "Column Break"
+  },
+  {
+   "description": "Tell me when collection this month is below this percentage of what was collected by the same day last month.",
+   "fieldname": "collection_below",
+   "fieldtype": "Float",
+   "label": "Collection Below (% of last month to date)",
+   "precision": "1"
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-06 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Management Alert Setting",
+ "naming_rule": "By fieldname",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "delete": 1,
+   "report": 1
+  },
+  {
+   "role": "Society Admin",
+   "read": 1,
+   "report": 1
+  }
+ ],
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "user",
+ "track_changes": 1
+}

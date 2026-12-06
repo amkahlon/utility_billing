@@ -47,6 +47,24 @@ def queue(users, doc, subject):
 	frappe.enqueue("utility_billing.utility_billing.staff_push.send", queue="short", enqueue_after_commit=True, **kwargs)
 
 
+def queue_notice(users, title, body, data=None):
+	"""v1.7 (FS-MGT-05): a management alert to the users' Smart Field phones, after the commit. Tapping it opens the manage tab."""
+	if not phones_of(users) or frappe.flags.in_test:
+		return
+	frappe.enqueue("utility_billing.utility_billing.staff_push.notice", queue="short", enqueue_after_commit=True,
+	               users=list(users), title=title, body=cstr(body)[:140], data=data or {})
+
+
+def notice(users, title, body, data=None) -> dict:
+	out = {}
+	for p in phones_of(users):
+		status, _detail = push.send(p.push_token, title, cstr(body)[:140], {"kind": "manage", **{k: cstr(v) for k, v in (data or {}).items()}})
+		if status == push.GONE:
+			frappe.db.set_value("Reader Phone", p.name, "push_token", None, update_modified=False)
+		out[p.name] = status
+	return out
+
+
 def send(users, doctype, name, subject) -> dict:
 	"""Push one alert to the users' phones. A phone the app was removed from loses its push address."""
 	doc = frappe._dict(doctype=doctype, name=name)

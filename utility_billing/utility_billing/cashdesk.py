@@ -75,7 +75,8 @@ def lookup(reference: str):
 		and frappe.db.exists("Connection", conn) else None
 	bill = frappe.db.get_value("Utility Bill", e["bill"], ["billing_month", "current_amount", "arrears"], as_dict=True) if e.get("bill") \
 		and frappe.db.exists("Utility Bill", e["bill"]) else None
-	return {**e, "reference": ref, "property_no": prop.property_no if prop else None, "block": prop.block if prop else None,
+	down = account.pending_down_payment(conn) if conn and frappe.db.exists("Connection", conn) else 0  # v1.7: the one smaller amount taken
+	return {**e, "down_payment": down, "reference": ref, "property_no": prop.property_no if prop else None, "block": prop.block if prop else None,
 	        "bill_month": frappe.utils.getdate(bill.billing_month).strftime("%B %Y") if bill else e.get("bill_month"),
 	        "current": flt(bill.current_amount) if bill else None, "arrears": flt(bill.arrears) if bill else None}
 

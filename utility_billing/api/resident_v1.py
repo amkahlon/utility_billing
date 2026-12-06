@@ -24,7 +24,7 @@ from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 
-VERSION = "1.6.1"
+VERSION = "1.7.0"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -325,6 +325,7 @@ def _combined_card(ba):
 
 	members = billaccounts.members(ba)
 	owed = sum(flt(account.balance(c)) for c in members)
+	due = account.payable_now(ba)  # v1.7: what is payable now, the desk's and the channels' figure
 	cb = frappe.db.get_value("Combined Bill", {"billing_account": ba}, ["name", "billing_month", "due_date", "payable_within_due", "payable_after_due"],
 	                         as_dict=True, order_by="billing_month desc")
 	lines = []
@@ -337,10 +338,19 @@ def _combined_card(ba):
 	b = frappe.db.get_value("Billing Account", ba, ["account_no", "status"], as_dict=True)
 	return {"account": ba, "utility": _("Monthly bill"), "reference_no": b.account_no, "status": b.status, "owed_now": max(owed, 0),
 	        "bill": {"id": cb.name, "month": str(cb.billing_month), "due_date": str(cb.due_date or ""), "payable_by_due_date": flt(cb.payable_within_due),
-	                 "payable_after_due_date": flt(cb.payable_after_due), "payable_today": bill_print.payable_on(cb) if owed > 0 else 0,
-	                 "paid": owed <= 0} if cb else None,
+	                 "payable_after_due_date": flt(cb.payable_after_due), "payable_today": due,
+	                 "paid": due <= 0} if cb else None,
+	        "due_now": _due_now(due, bill_print.payable_on(cb) if cb else 0, False, 0),
 	        "lines": lines,
 	        "last_payment": {"receipt": paid.name, "date": str(paid.payment_date), "amount": flt(paid.amount)} if paid else None}
+
+
+def _due_now(due, printed, on_plan, down_payment) -> dict:
+	"""1.7.0: what is payable now and why it differs from the bill's printed amount, for the home screen. `why`: "nothing" (nothing
+	to pay), "bill" (the bill's amount for today), "plan" (an installment plan: the bill's payable, the rest isn't due yet),
+	"changed" (charges or payments since the bill was made). `down_payment`: a plan's down payment waiting to be paid, or 0."""
+	why = "nothing" if due <= 0 else "bill" if abs(due - flt(printed)) < 0.005 else "plan" if on_plan else "changed"
+	return {"amount": due, "why": why, "down_payment": flt(down_payment)}
 
 
 def _latest_bill(connection):
@@ -352,20 +362,23 @@ def _latest_bill(connection):
 @endpoint
 def home(phone, house=None):
 	"""APP-05: for each account of the house, the current bill, due date, what is payable now and after the due date, paid or not,
-	and the last payment."""
-	from utility_billing.utility_billing import account, bill_print  # noqa: PLC0415
+	and the last payment. Since 1.7.0 `payable_today` and `paid` follow what is payable now on the account (`due_now`), not the
+	bill's printed amount."""
+	from utility_billing.utility_billing import account, bill_print, plans  # noqa: PLC0415
 
 	out = []
 	for c in _house_conns(phone, house):
 		conn = frappe.db.get_value("Connection", c, ["name", "utility", "reference_no", "status"], as_dict=True)
 		bill = _latest_bill(c)
 		owed = flt(account.balance(c))
+		due = account.payable_now(c)
 		paid = frappe.db.get_value("Payment Receipt", {"connection": c, "docstatus": 1}, ["name", "payment_date", "amount"], as_dict=True,
 		                           order_by="payment_date desc, creation desc")
 		out.append({"account": c, "utility": conn.utility, "reference_no": conn.reference_no, "status": conn.status, "owed_now": max(owed, 0),
 		            "bill": {"id": bill.name, "month": str(bill.billing_month), "due_date": str(bill.due_date or ""),
 		                     "payable_by_due_date": flt(bill.payable_within_due), "payable_after_due_date": flt(bill.payable_after_due),
-		                     "payable_today": bill_print.payable_on(bill) if owed > 0 else 0, "paid": owed <= 0} if bill else None,
+		                     "payable_today": due, "paid": due <= 0} if bill else None,
+		            "due_now": _due_now(due, bill_print.payable_on(bill) if bill else 0, bool(plans.active_plan(c)), account.pending_down_payment(c)),
 		            "last_payment": {"receipt": paid.name, "date": str(paid.payment_date), "amount": flt(paid.amount)} if paid else None})
 	conns = [a["account"] for a in out]
 	ba = _combined_of(conns)
@@ -474,8 +487,10 @@ def receipt_pdf(phone, receipt=None):
 
 @endpoint
 def pay_info(phone, bill=None):
-	"""APP-07: the payment QR with the amount payable today (QR-03), the reference number to copy, and the society's channels."""
-	from utility_billing.utility_billing import bill_print, emvqr  # noqa: PLC0415
+	"""APP-07: the payment QR with the amount payable today (QR-03), the reference number to copy, and the society's channels.
+	Since 1.7.0 `amount_today` is what is payable now on the account (the desk's and the channels' figure), not the bill's printed
+	amount: a fee since the bill, a payment or an installment plan changes it. `down_payment` as in `pay_options`."""
+	from utility_billing.utility_billing import account, bill_print, emvqr  # noqa: PLC0415
 
 	if frappe.db.exists("Combined Bill", bill):  # paid against the billing account's number and shared over its services (increment 22)
 		cb = _my_combined(phone, bill)
@@ -486,15 +501,18 @@ def pay_info(phone, bill=None):
 		doc = frappe.get_doc("Utility Bill", b.name)
 		ref = frappe.db.get_value("Connection", doc.connection, "reference_no")
 	soc = frappe.get_cached_doc("Society", doc.society)
-	today = bill_print.payable_on(doc)
+	today = account.payable_now(doc.billing_account if doc.doctype == "Combined Bill" else doc.connection)
+	down = account.pending_down_payment(doc.connection) if doc.doctype == "Utility Bill" else 0
 	qr = ref
-	if soc.get("qr_content") == "Bank or wallet merchant QR" and (soc.get("merchant_qr") or "").strip():
+	if today <= 0:
+		pass  # nothing to pay: the QR is the reference number alone, never an amount
+	elif soc.get("qr_content") == "Bank or wallet merchant QR" and (soc.get("merchant_qr") or "").strip():
 		qr = emvqr.for_bill(soc.merchant_qr, today, ref)
 	elif soc.get("qr_content") == "Payment link":
 		qr = bill_print.qr_text(soc, frappe._dict(doc.as_dict(), payable_within_due=today), ref)
 	channels = [{"bank": a.bank_name, "title": a.account_title, "account": a.account_number or a.iban, "channel": a.biller_channel,
 	             "biller_code": a.biller_code} for a in (soc.get("bank_accounts") or []) if a.print_on_bill]
-	return {"bill": doc.name, "reference_no": ref, "amount_today": today, "due_date": str(doc.due_date or ""), "qr": qr, "qr_kind": soc.get("qr_content") or "Reference number",
+	return {"bill": doc.name, "reference_no": ref, "amount_today": today, "down_payment": down, "due_date": str(doc.due_date or ""), "qr": qr, "qr_kind": soc.get("qr_content") or "Reference number",
 	        "channels": channels, "instructions": soc.get("payment_instructions")}
 
 
@@ -832,8 +850,8 @@ def update_profile(phone, full_name=None, language=None, muted=None, new_mobile=
 
 # ---------------------------------------------------------------- online payment (v1.6, PAY-01 to 08)
 def _pay_target(phone, bill):
-	"""(society, reference number, the amount the bill asks for today, the bill's name) of a bill of the resident's houses."""
-	from utility_billing.utility_billing import bill_print  # noqa: PLC0415
+	"""(society, reference number, the amount payable now, the bill's name, a plan's down payment waiting to be paid) of a bill of
+	the resident's houses."""
 
 	if frappe.db.exists("Combined Bill", bill):
 		cb = _my_combined(phone, bill)
@@ -843,20 +861,22 @@ def _pay_target(phone, bill):
 		b = _my_bill(phone, bill)
 		doc = frappe.get_doc("Utility Bill", b.name)
 		ref = frappe.db.get_value("Connection", doc.connection, "reference_no")
-	from utility_billing.api import v1  # noqa: PLC0415
+	from utility_billing.utility_billing import account  # noqa: PLC0415
 
-	owed = flt(v1.enquiry_for(doc.billing_account if doc.doctype == "Combined Bill" else doc.connection)["amount_due"], 2)
-	# what is owed now, never more than the bill asks for today: a part payment already made is taken off
-	return doc.society, ref, max(min(flt(bill_print.payable_on(doc), 2), owed) if owed > 0 else 0, 0), doc.name
+	# v1.7: what is payable now, the same figure as the desk and the channels (full payment only)
+	return doc.society, ref, account.payable_now(doc.billing_account if doc.doctype == "Combined Bill" else doc.connection), doc.name, \
+		(account.pending_down_payment(doc.connection) if doc.doctype == "Utility Bill" else 0)
 
 
 @endpoint
 def pay_options(phone, bill=None):
-	"""PAY-01, 02, 08: the methods the society offers for this bill, the amount due and each method's fee, shown before confirming."""
+	"""PAY-01, 02, 08: the methods the society offers for this bill, the amount due and each method's fee, shown before confirming.
+	Since 1.7.0 only the amount due is taken (`other_amount` is always false). `down_payment` is the down payment of an
+	installment plan that waits for it, or 0: it is the one other amount `pay_start` takes."""
 	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
 
-	society, ref, due, name = _pay_target(phone, bill)
-	return dict(onlinepay.options(society, due), bill=name, reference_no=ref)
+	society, ref, due, name, down = _pay_target(phone, bill)
+	return dict(onlinepay.options(society, due), bill=name, reference_no=ref, down_payment=down)
 
 
 @endpoint
@@ -867,8 +887,8 @@ def pay_start(phone, bill=None, method=None, amount=None, source=None):
 	(/pay-go), which sends the form for a provider that takes one."""
 	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
 
-	society, ref, due, name = _pay_target(phone, bill)
-	return onlinepay.start(phone.resident, society, ref, name, due, method, amount=amount, source=source or "App")
+	society, ref, due, name, down = _pay_target(phone, bill)
+	return onlinepay.start(phone.resident, society, ref, name, due, method, amount=amount, source=source or "App", down_payment=down)
 
 
 def _my_payment(phone, payment):
@@ -899,6 +919,33 @@ def _house_society(phone, house):
 	"""(the house's accounts, its society) of a house of the resident."""
 	conns = _house_conns(phone, house)
 	return conns, frappe.db.get_value("Connection", conns[0], "society")
+
+
+# ---------------------------------------------------------------- installments (1.7.0)
+@endpoint
+def installments(phone, house=None):
+	"""For each account of the house: whether the resident may ask to pay the arrears in installments (`can_ask`, with the
+	`reason` when not), their `request` and its status, and the `plan`: "Offered" with the down payment to pay, or "Active" with
+	its schedule. A plan covers arrears; the current bill is paid in full. Part payments aren't taken (user, 2026-12-06)."""
+	from utility_billing.utility_billing import planrequests  # noqa: PLC0415
+
+	return {"house": house, "accounts": [planrequests.view(c) for c in _house_conns(phone, house)]}
+
+
+@endpoint
+def installment_request(phone, house=None, account=None, months=None, note=None, app_id=None, source=None):
+	"""Ask the office to split an account's arrears into installments. `months` is what the resident hopes for; the office sets
+	the terms. The same app_id again answers with the first request."""
+	from utility_billing.utility_billing import planrequests  # noqa: PLC0415
+
+	app_id = _app_id(app_id)
+	done = frappe.db.get_value("Installment Request", {"app_id": app_id, "resident": phone.resident}, "connection")
+	if done:
+		return {**planrequests.view(done), "duplicate": True}
+	if account not in _house_conns(phone, house):
+		raise frappe.PermissionError(_("This account isn't one of your house's."))
+	as_system(planrequests.ask, account, resident=phone.resident, months=cint(months), note=note, source=source or "App", app_id=app_id)
+	return planrequests.view(account)
 
 
 def _app_id(app_id) -> str:
@@ -1090,10 +1137,11 @@ def pay_qr(phone, bill=None):
 def _qr_text_of(phone, bill):
 	from utility_billing.utility_billing import bill_print, emvqr  # noqa: PLC0415
 
-	society, ref, _due, name = _pay_target(phone, bill)
+	society, ref, today, name, _down = _pay_target(phone, bill)  # v1.7: the QR carries what is payable now
 	doc = frappe.get_doc("Combined Bill" if frappe.db.exists("Combined Bill", name) else "Utility Bill", name)
 	soc = frappe.get_cached_doc("Society", society)
-	today = bill_print.payable_on(doc)
+	if today <= 0:
+		return ref
 	if soc.get("qr_content") == "Bank or wallet merchant QR" and (soc.get("merchant_qr") or "").strip():
 		return emvqr.for_bill(soc.merchant_qr, today, ref)
 	if soc.get("qr_content") == "Payment link":

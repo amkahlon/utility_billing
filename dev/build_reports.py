@@ -147,7 +147,7 @@ GROUPS = [
 	                  ("DocType", "Gate Pass", "Gate Passes"), ("DocType", "Gate Entry", "Gate Log"), ("DocType", "Gate Request", "Questions from the Gate"),
 	                  ("DocType", "Blocked Visitor", "Blocked Visitors")]),
 	("Corrections", [("DocType", "Bill Revision"), ("DocType", "Due Date Extension"), ("DocType", "Bill Dispute"), ("DocType", "Court Hold"), ("DocType", "Bulk Adjustment"),
-	               ("DocType", "Installment Plan"), ("DocType", "Write Off")]),
+	               ("DocType", "Installment Plan"), ("DocType", "Installment Request"), ("DocType", "Write Off")]),
 	("Recovery", [("Page", "ub-recovery", "Defaulters and Recovery"), ("DocType", "Recovery Case"), ("DocType", "Recovery Run"),
 	              ("DocType", "Recovery Notice"), ("DocType", "Recovery Target"),
 	              ("DocType", "Former Occupant Balance", "Former Occupant Balances")]),
@@ -181,7 +181,7 @@ def build_sidebar():
 	doc.append("items", {"type": "Link", "label": "Dashboard", "link_type": "Page", "link_to": "ub-dashboard", "child": 0})
 	for section, links in GROUPS:
 		if section == "Reports":
-			links = [("Report", s["name"]) for s in mis.REPORTS.values()]
+			links = [("DocType", "Board Pack", "Board Packs")] + [("Report", s["name"]) for s in mis.REPORTS.values()]  # the monthly pack first (v1.7)
 		doc.append("items", {"type": "Section Break", "label": section, "collapsible": 1})
 		for link_type, name, *label in links:
 			doc.append("items", {"type": "Link", "label": label[0] if label else name, "link_type": link_type, "link_to": name, "child": 1})

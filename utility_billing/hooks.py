@@ -196,6 +196,10 @@ scheduler_events = {
 		# v1.6: booking reminders; gate passes end and the gate log older than the society's months is deleted (FAC-06, GATE-06)
 		"utility_billing.utility_billing.facilities.daily",
 		"utility_billing.utility_billing.gate.daily",
+		# v1.7: managers' alerts (approvals that have waited, losses and collection against their levels; FS-MGT-05), and from the
+		# 5th last month's board pack for each society (FS-RPT-48)
+		"utility_billing.utility_billing.mgmt_alerts.daily",
+		"utility_billing.utility_billing.boardpack.monthly",
 	],
 }
 

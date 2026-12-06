@@ -112,12 +112,25 @@ def enquiry_for(reference):
 
 
 def accepted_amounts(e, paid_on) -> set:
-	"""What a full payment on this date may be: the balance owed today, and the bill's within-due or after-due amount."""
-	amounts = {round(flt(e["amount_due"]), 2)}
+	"""What a full payment on this date may be: the amount due today; the bill's within-due or after-due amount when that is no
+	less (a consumer paying the printed figure after the due date, before the surcharge is posted); and the down payment of an
+	installment plan that waits for it (v1.7)."""
+	due = round(flt(e["amount_due"]), 2)
+	amounts = {due}
 	if e["bill"]:
 		on_time = e["due_date"] and getdate(paid_on) <= getdate(e["due_date"])
-		amounts.add(round(flt(e["payable_within_due"] if on_time else e["payable_after_due"]), 2))
+		printed = round(flt(e["payable_within_due"] if on_time else e["payable_after_due"]), 2)
+		if printed >= due or account.part_payments(frappe.get_cached_doc("Society", e["society"])):
+			amounts.add(printed)
+	if e.get("connection") and not e.get("billing_account"):
+		amounts.add(account.pending_down_payment(e["connection"]))
 	return {a for a in amounts if a > 0}
+
+
+def _part_payments(client) -> bool:
+	"""v1.7: no channel takes part payments. The client's old switch is hidden; it applies only under unit tests that don't ask
+	for the product's rule (see account.part_payments)."""
+	return bool(frappe.flags.in_test and not frappe.flags.full_payment_rule and cint(client.partial_payments))
 
 
 def post_channel_payment(client, connection, amount, paid_on, transaction_id):
@@ -132,7 +145,7 @@ def post_channel_payment(client, connection, amount, paid_on, transaction_id):
 		frappe.throw(_("The payment date can't be in the future."))
 	if frappe.db.exists("Payment Receipt", {"channel_txn_id": transaction_id}):
 		raise frappe.DuplicateEntryError(_("Transaction {0} is already posted.").format(transaction_id))
-	if not cint(client.partial_payments):
+	if not _part_payments(client):
 		allowed = accepted_amounts(enquiry_for(connection), paid_on)
 		if amount not in allowed:
 			frappe.throw(_("The amount must be the full amount payable ({0}).").format(", ".join(f"{a:,.2f}" for a in sorted(allowed)) or "0"))

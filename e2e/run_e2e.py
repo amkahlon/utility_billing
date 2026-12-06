@@ -845,18 +845,20 @@ def t_open_day(d: Desk):
 	                                                "cash_counter": S["counter"]}), "already has an open day")
 
 
-@case("QA-45", "FS-PAY-01/05/07/13: enquiry, part payment at the counter, numbered receipt, receipt PDF")
+@case("QA-45", "FS-PAY-01/05/07/13: enquiry, a part payment refused at the counter (v1.7), the bill paid in full, numbered receipt, receipt PDF")
 def t_counter_receipt(d: Desk):
 	e = USERS["cashier"].call(f"{ACC}.enquiry", reference_no=S["conn"]["name"])
 	eq((e["bill"], e["payable_within_due"], e["amount_due"]), (S["bill"], 22700.0, 22700.0), "enquiry")
-	r = USERS["cashier"].save_doc({"doctype": "Payment Receipt", "payment_channel": "Counter",
-	                               "reference_no": S["conn"]["name"], "amount": "20000", "mode": "Cash"})
+	base = {"doctype": "Payment Receipt", "payment_channel": "Counter", "reference_no": S["conn"]["name"], "mode": "Cash"}
+	# v1.7 (user, 2026-12-06: "partial payment must not be allowed"): refused when the receipt is written, so it takes no number
+	expect_error(lambda: USERS["cashier"].save_doc(dict(base, amount="20000")), "Part payments aren't accepted")
+	r = USERS["cashier"].save_doc(dict(base, amount="22700"))
 	r = USERS["cashier"].save_doc(r, action="Submit")
 	eq((r["name"], r["status"], r["cashier_day"]), (f"{S['counter']}-00001", "Posted", S["day"]), "receipt numbered per counter")
-	eq((float(r["alloc_current"]), float(r["balance_after"])), (20000.0, 2700.0), "applied to the current bill")
+	eq((float(r["alloc_current"]), float(r["balance_after"])), (22700.0, 0.0), "applied to the current bill")
 	S["receipt1"] = r["name"]
 	reader, text = get_pdf_at(USERS["cashier"], f"{APR}.download_receipt", name=r["name"])
-	for part in ("Payment Receipt", r["name"], "20,000", S["conn"]["name"], "Twenty Thousand"):
+	for part in ("Payment Receipt", r["name"], "22,700", S["conn"]["name"], "Twenty Two Thousand"):
 		if part not in text:
 			raise AssertionError(f"{part!r} missing from the receipt PDF")
 
@@ -869,7 +871,7 @@ def t_cheque(d: Desk):
 	r = USERS["cashier"].save_doc(dict(base, instrument_no="778899", bank_name="MBL"))
 	r = USERS["cashier"].save_doc(r, action="Submit")
 	eq((r["name"], float(r["alloc_current"]), float(r["alloc_credit"]), float(r["balance_after"])),
-	   (f"{S['counter']}-00002", 2700.0, 300.0, -300.0), "cheque cleared the bill, Rs 300 credit")
+	   (f"{S['counter']}-00002", 0.0, 3000.0, -3000.0), "the bill was paid, so the cheque is kept as credit")
 	S["cheque"] = r["name"]
 
 
@@ -884,7 +886,20 @@ def t_reverse(d: Desk):
 	USERS["bm"].call(f"{ACC}.reverse_document", **args)
 	rc = USERS["bm"].get("Payment Receipt", S["cheque"])
 	eq((rc["status"], rc["reversal_reason"], rc["reversed_by"]), ("Reversed", "CHQ-BOUNCE", EMAIL["bm"]), "reversed")
-	eq(owed(d)["balance"], 2700.0, "the reversed cheque is owed again")
+	eq(owed(d)["balance"], 0.0, "the reversed cheque's credit is gone")
+	# Since v1.7 nobody owes money after paying at the counter, so the later cases get their charges from debit notes:
+	# Rs 700 here, which the bank transfer of QA-48 pays in full
+	debit_note("700", "Meter rent missed on the November bill")
+	eq(owed(d)["balance"], 700.0, "Rs 700 owed after the debit note")
+
+
+def debit_note(amount, remarks):
+	"""A debit note on the test account, made by a Billing Officer and approved by a General Manager."""
+	note = USERS["bo"].save_doc({"doctype": "Account Adjustment", "note_type": "Debit Note", "connection": S["conn"]["name"],
+	                             "against_bill": S["bill"], "bucket": "Current bill", "amount": amount, "reason_code": "BILL-ERROR",
+	                             "remarks": remarks})
+	note = USERS["bo"].workflow(note, "Submit for Approval")
+	return USERS["gm"].workflow(note, "Approve")
 
 
 @case("QA-48", "FS-PAY-06: a bank/channel transaction posts once; cashiers can't record channel payments")
@@ -896,7 +911,7 @@ def t_channel(d: Desk):
 	expect_error(lambda: USERS["cashier"].save_doc(dict(base)))
 	r = USERS["ao"].save_doc(dict(base))
 	r = USERS["ao"].save_doc(r, action="Submit")
-	eq((r["name"][:4], float(r["balance_after"])), ("BNK-", 2000.0), "channel payment posted")
+	eq((r["name"][:4], float(r["balance_after"])), ("BNK-", 0.0), "channel payment posted")
 	expect_error(lambda: USERS["ao"].save_doc(dict(base, amount="5")), "already posted")
 
 
@@ -904,8 +919,8 @@ def t_channel(d: Desk):
 def t_close_day(d: Desk):
 	day = USERS["cashier"].get("Cashier Day", S["day"])
 	eq((day["receipt_count"], float(day["cash_total"]), float(day["reversed_total"]), float(day["expected_cash"])),
-	   (2, 20000.0, 3000.0, 20500.0), "day totals")
-	USERS["cashier"].call(f"{DAY}.close_day", name=S["day"], cash_counted="20500", deposit_slip_no=f"DS-{RUN}")
+	   (2, 22700.0, 3000.0, 23200.0), "day totals")
+	USERS["cashier"].call(f"{DAY}.close_day", name=S["day"], cash_counted="23200", deposit_slip_no=f"DS-{RUN}")
 	expect_error(lambda: USERS["cashier"].save_doc({"doctype": "Payment Receipt", "payment_channel": "Counter",
 	                                                "reference_no": S["conn"]["name"], "amount": "10", "mode": "Cash"}),
 	             "open your cashier day")
@@ -919,7 +934,7 @@ def t_close_day(d: Desk):
 def t_duplicate_fee(d: Desk):
 	USERS["cashier"].call(f"{PRT}.issue_duplicate", name=S["bill"])
 	s = owed(d)
-	eq((s["balances"]["fees"], s["balance"]), (100.0, 2100.0), "fee added to the account")
+	eq((s["balances"]["fees"], s["balance"]), (100.0, 100.0), "fee added to the account")
 
 
 @case("QA-51", "FS-REC-16: a credit note waives the fee after General Manager approval")
@@ -933,7 +948,10 @@ def t_credit_note(d: Desk):
 	note = USERS["bo"].workflow(note, "Submit for Approval")
 	expect_error(lambda: USERS["bo"].workflow(note, "Approve"))
 	note = USERS["gm"].workflow(note, "Approve")
-	eq((note["docstatus"], owed(d)["balances"]["fees"], owed(d)["balance"]), (1, 0.0, 2000.0), "fee waived")
+	eq((note["docstatus"], owed(d)["balances"]["fees"], owed(d)["balance"]), (1, 0.0, 0.0), "fee waived")
+	# the later cases (statement, journals, ageing, recovery) need an account that owes Rs 2,000 (before v1.7: what a part payment left)
+	debit_note("2000", "Units under-billed in November")
+	eq(owed(d)["balance"], 2000.0, "Rs 2,000 owed after the debit note")
 
 
 @case("QA-52", "FS-REC-01/12/14: statement PDF with running balance; ledger entries can't be edited")
@@ -1006,11 +1024,13 @@ def t_make_journals(d: Desk):
 	eq(lines, {acct("1200"): 22700.0, acct("4100"): -21000.0, acct("4120"): -1700.0}, "bill run journal")
 	daily = USERS["ao"].get("GL Journal", [m for m in made if m != run["gl_journal"]][0])
 	lines = {l["account"]: float(l["debit"]) - float(l["credit"]) for l in daily["lines"]}
-	# cash 20,000 + 1Link 700 received (the cheque and its reversal cancel out); fee 100 and its credit note
-	eq(lines, {acct("1010"): 20000.0, acct("1020"): 700.0, acct("1200"): -20700.0, acct("4990"): -100.0, acct("5100"): 100.0},
+	# cash 22,700 + 1Link 700 received (the cheque and its reversal cancel out); the fee of 100; on the adjustments account its
+	# credit note (+100) and the debit notes of 700 and 2,000 (-2,700); receivables: -23,400 paid, +2,700 of debit notes, the fee
+	# and its credit note
+	eq(lines, {acct("1010"): 22700.0, acct("1020"): 700.0, acct("1200"): -20700.0, acct("4990"): -100.0, acct("5100"): -2600.0},
 	   "daily journal")
 	eq((daily["journal_type"], float(daily["total_debit"]), float(daily["total_credit"])),
-	   ("Daily Transactions", 20800.0, 20800.0), "balanced")
+	   ("Daily Transactions", 23400.0, 23400.0), "balanced")
 	S["journals"] = made
 	eq(USERS["ao"].call(f"{GLM}.make_journals", society=S["society"]), [], "nothing left to journal")
 
@@ -1112,15 +1132,15 @@ def t_billing_reports(d: Desk):
 def t_collection_reports(d: Desk):
 	by_mode = {r["item"]: r for r in rows_of(run_report(USERS["ao"], "Collections", group_by="Payment Mode", **WIDE))}
 	eq((float(by_mode["Cash"]["amount"]), float(by_mode["1Link"]["amount"]), float(by_mode["Cheque"]["amount"]),
-	    float(by_mode["Cheque"]["reversed_amount"])), (20000.0, 700.0, 0.0, 3000.0), "by payment mode")
-	eq(float(by_mode["Total"]["amount"]), 20700.0, "total collected")
+	    float(by_mode["Cheque"]["reversed_amount"])), (22700.0, 700.0, 0.0, 3000.0), "by payment mode")
+	eq(float(by_mode["Total"]["amount"]), 23400.0, "total collected")
 	by_counter = {r["item"]: r for r in rows_of(run_report(USERS["ao"], "Collections", group_by="Counter", **WIDE))}
-	eq((float(by_counter[S["counter"]]["amount"]), float(by_counter["(bank / channel)"]["amount"])), (20000.0, 700.0), "by counter")
+	eq((float(by_counter[S["counter"]]["amount"]), float(by_counter["(bank / channel)"]["amount"])), (22700.0, 700.0), "by counter")
 	cvb = rows_of(run_report(USERS["gm"], "Collection vs Billing by Category and Block", **WIDE))
-	eq((float(cvb[-1]["billed"]), float(cvb[-1]["collected"]), float(cvb[-1]["rate"])), (22700.0, 20700.0, 91.2), "collection rate")
+	eq((float(cvb[-1]["billed"]), float(cvb[-1]["collected"]), float(cvb[-1]["rate"])), (22700.0, 23400.0, 103.1), "collection rate (the Rs 700 paid for the debit note counts as collected)")
 	closing = [r for r in rows_of(run_report(USERS["ao"], "Cashier Closing", **WIDE)) if r["name"] == S["day"]][0]
 	eq((closing["status"], float(closing["expected_cash"]), float(closing["cash_counted"]), float(closing["difference"]), closing["approved_by"]),
-	   ("Approved", 20500.0, 20500.0, 0.0, EMAIL["ao"]), "cashier day")
+	   ("Approved", 23200.0, 23200.0, 0.0, EMAIL["ao"]), "cashier day")
 	rev = [r for r in rows_of(run_report(USERS["bm"], "Payment and Fee Reversals", **WIDE)) if r.get("document") == S["cheque"]][0]
 	eq((rev["kind"], float(rev["amount"]), rev["reason"], rev["reversed_by"]), ("Payment", 3000.0, "CHQ-BOUNCE", EMAIL["bm"]), "reversal")
 
@@ -1164,6 +1184,7 @@ def t_other_reports(d: Desk):
 	fpa = [r for r in rows_of(run_report(bm, "FPA and QTA Register", adjustment_type="FPA", **WIDE)) if str(r["billing_month"]) == "2026-11-01"][0]
 	eq((float(fpa["rate"]), str(fpa["reference_month"]), fpa["bills"]), (1.3, "2026-09-01", 1), "FPA register")
 	adj = rows_of(run_report(bm, "Adjustments by Reason and Approver", **WIDE))
+	adj = [r for r in adj if r.get("amount") is not None and float(r["amount"]) == 100.0]  # the credit note among the debit notes of QA-47 and QA-51
 	eq((adj[0]["reason_code"], float(adj[0]["amount"]), adj[0]["approved_by"]), ("BILL-ERROR", 100.0, EMAIL["gm"]), "credit note")
 	run_report(bm, "Surcharge Register", **WIDE)
 	comp = rows_of(run_report(USERS["bo"], "Reading Completion by Route and Reader", reading_cycle=S["cycle"]))
@@ -1437,7 +1458,14 @@ def t_notifications_and_settlement(d: Desk):
 	expect_error(lambda: bm.save_doc(dict(tpl)), "already")
 
 	# FS-PAY-09: a payment sends its receipt message, which goes out and is logged with its cost
-	pay = ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "100", "mode": "Bank Transfer",
+	# v1.7: full payment only, so the transfer is for the amount due (Rs 100 before)
+	due_now = float(cashier.call(f"{ACC}.enquiry", reference_no=conn)["amount_due"])
+	paid = f"{due_now:.2f}" if due_now > 0 else "100"
+	if due_now > 1:
+		expect_error(lambda: ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "1",
+		                                  "mode": "Bank Transfer", "payment_date": today, "channel_txn_id": f"N-{RUN}-0"}),
+		             "Part payments aren't accepted")
+	pay = ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": paid, "mode": "Bank Transfer",
 	                   "payment_date": today, "channel_txn_id": f"N-{RUN}-1"})
 	pay = ao.save_doc(pay, action="Submit")
 	d.call(N + "send_now")
@@ -1446,7 +1474,9 @@ def t_notifications_and_settlement(d: Desk):
 	eq(len(sent), 1, "one receipt message")
 	m = sent[0]
 	eq((m["channel"], m["status"], m["recipient"], float(m["cost"])), ("SMS", "Sent", "0300-1234567", 2.0), "receipt message")
-	eq(m["body"], f"Thanks {owner['consumer_name']}: Rs 100 received, receipt {pay['name']}.", "the society's own template was used")
+	if not (m["body"].startswith(f"Thanks {owner['consumer_name']}: Rs ") and m["body"].endswith(f" received, receipt {pay['name']}.")
+	        and f"{float(paid):,.0f}" in m["body"]):
+		raise AssertionError(f"the society's own template wasn't used: {m['body']}")
 	if not m["provider_ref"].startswith("DRY-"):
 		raise AssertionError(f"provider reference: {m['provider_ref']}")
 
@@ -1466,7 +1496,7 @@ def t_notifications_and_settlement(d: Desk):
 	eq(bad.status_code, 403, "bill link with a wrong token")
 
 	# FS-PAY-10/11: a settlement file is matched, unrecorded money is posted or held, and the file closes
-	csv_text = (f"transaction_id,reference_no,amount,date\nN-{RUN}-1,{conn},100,{today}\nN-{RUN}-2,{conn},250,{today}\nN-{RUN}-3,NOPE-REF,75,{today}\n")
+	csv_text = (f"transaction_id,reference_no,amount,date\nN-{RUN}-1,{conn},{paid},{today}\nN-{RUN}-2,{conn},250,{today}\nN-{RUN}-3,NOPE-REF,75,{today}\n")
 	sf = ao.save_doc({"doctype": "Settlement File", "society": S["society"], "mode": "Bank Transfer", "file_date": today, "source_name": "MBL"})
 	up = ao.s.post(f"{URL}/api/method/upload_file", files={"file": (f"settlement-{RUN}.csv", csv_text)},
 	               data={"is_private": "1", "doctype": "Settlement File", "docname": sf["name"], "fieldname": "settlement_file"})
@@ -1495,7 +1525,9 @@ def t_notifications_and_settlement(d: Desk):
 	eq(ao.get("Suspense Payment", susp)["status"], "Matched", "suspense matched")
 
 	# FS-PAY-16, WF-13: a refund of credit needs a second person and can't exceed the credit
-	big = ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "5000", "mode": "Bank Transfer",
+	# 5,000 less what the first transfer paid above its old Rs 100, so the account ends with the credit the later cases expect
+	big = ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn,
+	                   "amount": f"{5000 - (float(paid) - 100):.2f}", "mode": "Bank Transfer",
 	                   "payment_date": today, "channel_txn_id": f"N-{RUN}-4"})
 	ao.save_doc(big, action="Submit")
 	credit = float(d.call("utility_billing.utility_billing.account.account_summary", connection=conn)["balances"]["credit"])
@@ -1672,9 +1704,12 @@ def t_arrangements(d: Desk):
 	saved = bo.save_doc(dict(plan))
 	eq((float(saved["installment_amount"]), [float(r["amount"]) for r in saved["schedule"]]), (50.0, [50.0] * 2), "schedule")
 	bo.workflow(saved, "Submit for Approval")
-	# (the refusal without a down payment is covered by the integration tests: payments from earlier cases today would count here)
-	ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "4900", "mode": "Bank Transfer",
-	             "payment_date": today.isoformat(), "channel_txn_id": f"DP-{RUN}"}, action="Submit")
+	# The payments of earlier cases today count as the plan's down payment, so none is waiting, and since v1.7 a transfer of
+	# Rs 4,900 against a larger amount due is a part payment. (The down payment as the one smaller amount accepted, and the
+	# refusal without it, are covered by the integration tests: test_full_payment.)
+	expect_error(lambda: ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "4900",
+	                                  "mode": "Bank Transfer", "payment_date": today.isoformat(), "channel_txn_id": f"DP-{RUN}"}),
+	             "Part payments aren't accepted")
 	expect_error(lambda: bo.workflow(saved, "Approve"))  # the maker can't approve their own plan
 	bm.workflow(saved, "Approve")
 	active = d.get("Installment Plan", saved["name"])
@@ -1738,7 +1773,7 @@ def t_period_controls(d: Desk):
 	expect_error(lambda: USERS["rec"].call(f"{P}.periods.close", period=period["name"]))
 	closed = bm.call(f"{P}.periods.close", period=period["name"])
 	eq(closed["status"], "Closed", "closed")
-	expect_error(lambda: ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "100", "mode": "Bank Transfer",
+	expect_error(lambda: ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "999999", "mode": "Bank Transfer",
 	                                  "payment_date": "2026-03-20", "channel_txn_id": f"LOCK-{RUN}"}, action="Submit"), "closed")
 	expect_error(lambda: bm.call(f"{P}.periods.reopen", period=period["name"], reason="I would like it open again"))
 	expect_error(lambda: gm.call(f"{P}.periods.reopen", period=period["name"], reason="short"))
@@ -1989,11 +2024,17 @@ def t_billing_api(d: Desk):
 	body = {"reference_no": conn, "amount": "1", "paid_on": time.strftime("%Y-%m-%d"), "transaction_id": f"QA{RUN}V1"}
 	r = api.s.post(f"{V1}.post_payment", data=body)
 	eq(r.status_code, 417, "a write without an Idempotency-Key is refused")
-	d.save_doc(dict(d.get("API Client", f"QA{RUN} 1Link"), partial_payments=1))
+	d.save_doc(dict(d.get("API Client", f"QA{RUN} 1Link"), partial_payments=1))  # the old switch, hidden since v1.7: it opens nothing
+	if due > 1:
+		eq(api.s.post(f"{V1}.post_payment", data=body, headers={"Idempotency-Key": f"QA{RUN}-K0"}).status_code, 417, "a part payment is refused (v1.7)")
+		body["amount"] = f"{due:.2f}"
 	first = api.s.post(f"{V1}.post_payment", data=body, headers={"Idempotency-Key": f"QA{RUN}-K1"}).json()["message"]
 	again = api.s.post(f"{V1}.post_payment", data=body, headers={"Idempotency-Key": f"QA{RUN}-K1"}).json()["message"]
 	eq(first["receipt"], again["receipt"], "a retry with the same key returns the same receipt")
 	eq(api.s.post(f"{V1}.post_payment", data=dict(body, amount="2"), headers={"Idempotency-Key": f"QA{RUN}-K1"}).status_code, 409, "key reused for another request")
+	if due > 1:  # the account owes again for the cases that follow
+		eq(api.s.post(f"{V1}.reverse_payment", data={"transaction_id": body["transaction_id"], "reason": "End-to-end test"},
+		              headers={"Idempotency-Key": f"QA{RUN}-K2"}).status_code, 200, "reversed the same day through the API")
 	eq(api.s.get(f"{V1}.bills", params={"reference_no": conn}).status_code, 200, "bills readable with the bill scope")
 	eq(api.s.get(f"{URL}/api/resource/Connection/{conn}").status_code in (403, 404), True, "the integration user can't browse the desk")
 	logs = d.s.get(f"{URL}/api/resource/API Call Log", params={"filters": json.dumps({"client": f"QA{RUN} 1Link"}), "limit_page_length": 50}).json()["data"]
@@ -2698,7 +2739,7 @@ def t_field_jobs(d: Desk):
 		r = _rq.post(f"{api}.login", headers={"Host": SITE}, data={"usr": EMAIL["fld"], "pwd": pw, "device_id": f"QA115-{RUN}", "device_name": "Test phone"})
 		signed = ok(r, "the field staff member signs in")
 		token = signed["token"]
-		eq((signed["tabs"], signed["policy"]["jobs_refresh_minutes"]), ({"readings": False, "jobs": True, "gate": False}, 5), "the jobs tab, and how often to ask for jobs")
+		eq((signed["tabs"], signed["policy"]["jobs_refresh_minutes"]), ({"readings": False, "jobs": True, "gate": False, "manage": False}, 5), "the jobs tab, and how often to ask for jobs")
 		eq(phone("sync_down", token).status_code, 403, "the readings tab's calls are refused")
 		# the desk registers a complaint and gives it to the crew: a job on the crew's phones
 		c = desk.save_doc({"doctype": "Complaint", "connection": conn, "society": soc, "department": electricity, "complaint_type": street, "source": "Phone"})
@@ -3854,7 +3895,7 @@ def t_facility_and_gate(d: Desk):
 		d.save_doc(dict(d.get("User", EMAIL["guard"]), new_password=pw))
 		signed = ok(phone("login", usr=EMAIL["guard"], pwd=pw, device_id=f"QA122-G-{RUN}", device_name="Gate phone"), "the guard signs in")
 		gt = signed["token"]
-		eq(signed["tabs"], {"readings": False, "jobs": False, "gate": True}, "the gate tab only")
+		eq(signed["tabs"], {"readings": False, "jobs": False, "gate": True, "manage": False}, "the gate tab only")
 		sync = ok(phone("gate_sync", gt, society=soc), "the guard's list")
 		eq((any(x["code"] == p["code"] for x in sync["passes"]), any(h["house"] == house for h in sync["houses"])), (True, True), "the pass and the houses are on the phone")
 		res = ok(phone("gate_events", gt, society=soc, events=[{"event_id": f"QA122-IN-{RUN}-1", "action": "in", "code": p["code"]}]), "an entry")["results"][0]

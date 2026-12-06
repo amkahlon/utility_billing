@@ -150,14 +150,18 @@ def enquiry(ba) -> dict:
 	}
 
 
-def check_payment(ba, society, amount):
-	"""The society's part-payment and overpayment rules, applied to the billing account as a whole."""
+def check_payment(ba, society, amount, receipt=None):
+	"""The overpayment rule and full payment only (v1.7), applied to the billing account as a whole. Money a bank or provider has
+	already taken posts with a note for the office (account.check_full)."""
 	s = frappe.get_cached_doc("Society", society)
 	owed = round(sum(max(flt(account.enquiry_of(c)["amount_due"]), 0) for c in members(ba)), 2)
 	if flt(amount) > owed + 0.005 and not frappe.utils.cint(s.allow_overpayment):
 		frappe.throw(_("Billing account {0} owes Rs {1}; this society doesn't accept overpayments.").format(ba, f"{owed:,.2f}"))
-	if flt(amount) < owed - 0.005 and not frappe.utils.cint(s.allow_part_payment):
-		frappe.throw(_("Billing account {0} owes Rs {1}; this society doesn't accept part payments.").format(ba, f"{owed:,.2f}"))
+	if flt(amount) < owed - 0.005 and not account.part_payments(s):
+		if receipt is not None and receipt.flags.get("money_taken"):
+			receipt.flags.short_of = owed
+			return
+		frappe.throw(_("The amount due on billing account {0} is Rs {1}. Part payments aren't accepted; a consumer who can't pay in full asks for an installment plan.").format(ba, f"{owed:,.2f}"))
 
 
 def allocate(ba, amount) -> list[dict]:

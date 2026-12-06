@@ -1,0 +1,125 @@
+{#- The monthly board pack (v1.7, FS-RPT-48). Tables only (wkhtmltopdf). Every figure comes from boardpack.figures. -#}
+{%- set c = soc.colour -%}
+<style>
+	.bp { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 9pt; color: #1d2329; line-height: 1.35; }
+	.bp table { border-collapse: collapse; width: 100%; }
+	.bp td, .bp th { padding: 0; vertical-align: top; }
+	.bp .name { font-size: 15pt; font-weight: 700; color: {{ c }}; }
+	.bp .muted { color: #5b6670; }
+	.bp .small { font-size: 7.5pt; }
+	.bp .right { text-align: right; }
+	.bp .band td { background: {{ c }}; color: #fff; font-weight: 700; font-size: 11pt; padding: 1.8mm 3mm; }
+	.bp h2 { font-size: 10.5pt; color: {{ c }}; margin: 5mm 0 1.5mm; border-bottom: 1px solid #c9d1d8; padding-bottom: 1mm; }
+	.bp .cards td { border: 1px solid #c9d1d8; padding: 2mm 2.5mm; width: 25%; }
+	.bp .cards .v { font-size: 13pt; font-weight: 700; }
+	.bp .grid tr { page-break-inside: avoid; }
+	.bp .grid th { background: #eef2f5; font-size: 7.5pt; color: #3b4650; padding: 1.2mm 2mm; text-align: left; border-bottom: 1px solid #c9d1d8; }
+	.bp .grid td { padding: 1mm 2mm; border-bottom: 1px solid #edf0f2; }
+	.bp .grid .right { text-align: right; }
+	.bp .bar { height: 2.6mm; }
+	.bp .billed { background: #9aa7b3; }
+	.bp .collected { background: {{ c }}; }
+	.bp ul { margin: 0; padding-left: 5mm; }
+	.bp li { margin-bottom: .8mm; }
+	.bp .sp { height: 3mm; }
+	.bp .block { page-break-inside: avoid; }
+</style>
+<div class="bp">
+<table><tr>
+	{%- if soc.logo %}<td style="width: 20mm;"><img src="{{ soc.logo }}" style="width: 17mm; height: 17mm;"></td>{% endif %}
+	<td>
+		<div class="name">{{ soc.name | e }}</div>
+		{%- for l in soc.letterhead %}<div class="small muted">{{ l | e }}</div>{% else %}<div class="small muted">{{ (soc.address or "") | e }}</div>{% endfor %}
+	</td>
+	<td class="right small muted" style="width: 50mm;">{{ _("Made on") }} {{ d.made_on }}</td>
+</tr></table>
+<div class="sp"></div>
+<table class="band"><tr><td>{{ _("Board Pack") }}</td><td class="right">{{ d.month_label }}</td></tr></table>
+<div class="sp"></div>
+
+<table class="cards"><tr>
+{%- for h in d.headline %}
+	<td><div class="small muted">{{ h.label | e }}</div><div class="v">{{ h.value | e }}</div>
+		<div class="small">{{ h.sub | e }}</div>
+		{%- if h.change %}<div class="small muted">{{ h.change | e }} {{ h.vs | e }}</div>{% endif %}</td>
+{%- endfor %}
+</tr></table>
+
+{% if d.summary %}
+<div class="block"><h2>{{ _("Summary") }}</h2>
+<div>{{ d.summary | e }}</div>
+<div class="small muted">{{ _("Written by the AI assistant from the figures below; the bracketed numbers are the facts it used.") }}</div></div>
+{% endif %}
+
+{% if d.facts %}
+<div class="block"><h2>{{ _("What stands out") }}</h2>
+<ul>{% for f in d.facts %}<li>{{ f | e }}</li>{% endfor %}</ul></div>
+{% endif %}
+
+<div class="block"><h2>{{ _("Billed and collected, last 12 months") }}</h2>
+<table class="grid">
+	<tr><th style="width: 16%;">{{ _("Month") }}</th><th class="right" style="width: 9%;">{{ _("Bills") }}</th><th class="right" style="width: 16%;">{{ _("Billed") }}</th>
+		<th class="right" style="width: 16%;">{{ _("Collected") }}</th><th class="right" style="width: 9%;">{{ _("Rate") }}</th><th>&nbsp;</th></tr>
+	{%- for m in d.series %}
+	<tr><td>{{ m.month }}</td><td class="right">{{ "{:,}".format(m.bills) }}</td><td class="right">{{ rs(m.billed) }}</td>
+		<td class="right">{{ rs(m.collected) }}</td><td class="right">{% if m.bills %}{{ "%.1f" | format(m.rate) }}%{% else %}—{% endif %}</td>
+		<td><div class="bar billed" style="width: {{ (m.billed / top * 100) | round(1) }}%;"></div>
+			<div class="bar collected" style="width: {{ (m.collected / top * 100) | round(1) }}%;"></div></td></tr>
+	{%- endfor %}
+</table>
+<div class="small muted">{{ _("Grey: billed. Colour: collected in that month.") }}</div></div>
+
+<div class="block"><h2>{{ _("What consumers owe, by age") }}</h2>
+<table class="grid">
+	<tr><th>{{ _("Overdue for") }}</th><th class="right">{{ _("Accounts") }}</th><th class="right">{{ _("Amount") }}</th><th class="right">{{ _("Share") }}</th></tr>
+	{%- for b in d.ageing.bands %}{% if b.amount %}
+	<tr><td>{{ b.label | e }}</td><td class="right">{{ "{:,}".format(b.accounts) }}</td><td class="right">{{ b.value }}</td><td class="right">{{ b.pct }}%</td></tr>
+	{%- endif %}{% endfor %}
+	<tr><td><b>{{ _("Total owed") }}</b></td><td class="right"><b>{{ "{:,}".format(d.ageing.owing) }}</b></td><td class="right"><b>{{ d.ageing.total }}</b></td><td></td></tr>
+</table>
+<div class="small muted">{{ _("Credit held for consumers: {0} ({1} accounts).").format(d.ageing.credit, d.ageing.in_credit) }}</div></div>
+
+<div class="block"><h2>{{ _("Losses by feeder") }}</h2>
+{% if d.feeders and d.feeders_have_input %}
+<table class="grid">
+	<tr><th>{{ _("Feeder") }}</th><th class="right">{{ _("Connections") }}</th><th class="right">{{ _("Input kWh") }}</th><th class="right">{{ _("Billed kWh") }}</th>
+		<th class="right">{{ _("Loss") }}</th><th>{{ _("Status") }}</th></tr>
+	{%- for f in d.feeders %}
+	<tr><td>{{ f.name | e }}</td><td class="right">{{ f.connections }}</td><td class="right">{{ f.input_kwh }}</td><td class="right">{{ f.billed_kwh }}</td>
+		<td class="right">{{ f.loss }}</td><td>{{ f.status | e }}</td></tr>
+	{%- endfor %}
+</table>
+{% else %}<div class="muted">{{ _("No feeder input units are recorded for this month.") }}</div>{% endif %}</div>
+
+<div class="block"><h2>{{ _("Complaints and field work") }}</h2>
+<table class="grid">
+	<tr><th>{{ _("Complaints received in the month") }}</th><th>{{ _("Of those, resolved") }}</th><th>{{ _("Resolved within the time limit") }}</th><th>{{ _("Open now") }}</th></tr>
+	<tr><td>{{ d.complaints.received }}</td><td>{{ d.complaints.resolved }}</td>
+		<td>{{ d.complaints.in_time }}{% if d.complaints.in_time_pct is not none %} ({{ d.complaints.in_time_pct }}%){% endif %}</td><td>{{ d.complaints.open_now }}</td></tr>
+</table>
+<div class="sp"></div>
+<table class="grid">
+	<tr><th>{{ _("Field jobs done in the month") }}</th><th>{{ _("Done by their due time") }}</th><th>{{ _("Open now") }}</th></tr>
+	<tr><td>{{ d.field_work.done }}</td><td>{{ d.field_work.in_time }}</td><td>{{ d.field_work.open_now }}</td></tr>
+</table></div>
+
+<div class="block"><h2>{{ _("Largest defaulters (60 days or more overdue)") }}</h2>
+{% if d.defaulters %}
+<table class="grid">
+	<tr><th>{{ _("Account") }}</th><th>{{ _("House") }}</th><th>{{ _("Block") }}</th><th class="right">{{ _("Owed") }}</th><th class="right">{{ _("Oldest overdue (days)") }}</th><th>{{ _("Latest recovery stage") }}</th></tr>
+	{%- for r in d.defaulters %}
+	<tr><td>{{ r.connection | e }}</td><td>{{ (r.property_no or "") | e }}</td><td>{{ (r.block or "") | e }}</td><td class="right">{{ rs(r.owed) }}</td>
+		<td class="right">{{ r.oldest }}</td><td>{{ (r.stage or "") | e }}</td></tr>
+	{%- endfor %}
+</table>
+<div class="small muted">{{ _("Names and phone numbers are left out of the board pack.") }}</div>
+{% else %}<div class="muted">{{ _("No account is 60 days or more overdue.") }}</div>{% endif %}</div>
+
+{% if d.channels %}
+<div class="block"><h2>{{ _("Collected in the month, by how it was paid") }}</h2>
+<table class="grid">
+	<tr><th>{{ _("Paid by") }}</th><th class="right">{{ _("Amount") }}</th><th class="right">{{ _("Share") }}</th></tr>
+	{%- for ch in d.channels %}<tr><td>{{ ch.name | e }}</td><td class="right">{{ ch.amount }}</td><td class="right">{{ ch.pct }}%</td></tr>{% endfor %}
+</table></div>
+{% endif %}
+</div>

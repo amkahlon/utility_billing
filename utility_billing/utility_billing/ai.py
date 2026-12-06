@@ -252,6 +252,14 @@ def insights(society: str, month: str | None = None):
 
 	if not rights.can("dashboard.view"):
 		raise frappe.PermissionError(_("You don't have access to the dashboard."))
+	return insights_for(society, month)
+
+
+def insights_for(society, month=None):
+	"""The Insights card's content, for a caller that has checked the user's rights itself (the dashboard above; the staff app's
+	management mode, v1.7, where a Board Member reads it too)."""
+	from utility_billing.utility_billing import dashboard  # noqa: PLC0415
+
 	month = month or dashboard.latest_billing_month(society)
 	found = facts(society, month)
 	result = {"facts": found, "summary": None, "ai": is_on(society, "Insights"), "month": str(month)}

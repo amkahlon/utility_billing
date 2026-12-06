@@ -158,18 +158,18 @@ class IntegrationTestOnlinePayment(OnlinePaymentCase):
 		self.assertEqual(self.provider_says(c["payment"], "paid")["status"], "Paid")
 		self.assertEqual(self.owed(), 0)
 
-	def test_a_new_try_closes_the_one_left_open_and_another_amount_needs_the_setting(self):
+	def test_a_new_try_closes_the_one_left_open_and_only_the_amount_due_is_taken(self):
 		a = self.start()
 		b = self.start()
 		self.assertEqual(frappe.db.get_value("Online Payment", a["payment"], "status"), "Cancelled")
 		self.assertEqual(frappe.db.get_value("Online Payment", b["payment"], "status"), "Started")
 		self.assertRaises(frappe.ValidationError, self.start, amount=600)  # only the amount due (PAY-01)
+		# v1.7 (user, 2026-12-06: "partial payment must not be allowed"): the old switch no longer opens another amount
 		self.society(online_other_amount=1, online_minimum=500)
-		self.assertRaises(frappe.ValidationError, self.start, amount=200)
-		c = self.start(amount=600)
-		self.provider_says(c["payment"], "paid")
-		self.assertEqual(self.owed(), DUE - 600)
-		self.assertEqual(self.call(api.pay_options, self.token, bill=self.bill_name)["amount_due"], DUE - 600)
+		self.assertRaises(frappe.ValidationError, self.start, amount=600)
+		o = self.call(api.pay_options, self.token, bill=self.bill_name)
+		self.assertEqual((o["amount_due"], o["other_amount"], o["minimum"], o["down_payment"]), (DUE, False, 0, 0))
+		self.assertEqual(self.start(amount=DUE)["amount"], DUE)  # the amount due, sent or not
 		self.assertRaises(frappe.ValidationError, self.start, method="JazzCash")  # not offered by this society
 
 	def test_a_convenience_fee_is_charged_on_top_and_never_credited(self):

@@ -152,8 +152,9 @@
   {
    "fieldname": "partial_payments",
    "fieldtype": "Check",
+   "hidden": 1,
    "label": "Accept Part Payments",
-   "description": "Off: a payment must be the full amount payable on its date."
+   "description": "Not used since v1.7: a payment must be the full amount payable on its date."
   },
   {
    "fieldname": "notes",
@@ -163,7 +164,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-24 17:00:00.000000",
+ "modified": "2026-12-06 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "API Client",

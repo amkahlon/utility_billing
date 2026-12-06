@@ -133,7 +133,11 @@ window.UtilityBillingCashCounter = class UtilityBillingCashCounter {
 						${a.current !== null && a.current !== undefined ? `<dt>${__("Current bill")}</dt><dd>${this.n(a.current)}</dd>` : ""}
 						${a.arrears !== null && a.arrears !== undefined ? `<dt>${__("Arrears")}</dt><dd>${this.n(a.arrears)}</dd>` : ""}
 						<dt><b>${__("Payable now")}</b></dt><dd class="ub-cash-due">${this.rs(Math.max(a.amount_due, 0))}</dd>
-					</dl>`);
+						${a.down_payment ? `<dt>${__("Down payment of the installment plan")}</dt><dd>${this.rs(a.down_payment)}</dd>` : ""}
+					</dl>
+					<div class="ub-kpi-note">${a.down_payment
+						? __("Take the full amount payable now, or the plan's down payment. Part payments aren't accepted.")
+						: __("Take the full amount payable now. Part payments aren't accepted; a consumer who can't pay in full asks for an installment plan.")}</div>`);
 				this.paintPay();
 			})
 			.catch(() => {

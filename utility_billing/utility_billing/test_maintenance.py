@@ -264,4 +264,4 @@ class IntegrationTestCorrectiveAndHistory(MaintenanceCase):
 			self.assertEqual(len(maintenance.history(self.pump.name)["jobs"]), 1)
 		finally:
 			frappe.set_user("Administrator")
-		self.assertEqual(field_v1.VERSION, "1.6.0")
+		self.assertEqual(field_v1.VERSION, "1.7.0")

@@ -965,6 +965,7 @@ def load_payments(doc) -> dict:
 				                      "payment_channel": "Bank / Channel", "payment_date": paid_on, "amount": amount,
 				                      "mode": mode if mode in ("Cash", "Cheque", "Pay Order", "Card", "Bank Transfer", "1Link", "Kuickpay") else "Bank Transfer",
 				                      "channel_txn_id": ref or None, "remarks": _("Taken by the previous system; parallel run {0}").format(doc.name)})
+				rec.flags.money_taken = True  # v1.7: history from the previous system, taken as it happened
 				rec.insert(ignore_permissions=True)
 				rec.submit()
 				row.update(result="Recorded", receipt=rec.name)

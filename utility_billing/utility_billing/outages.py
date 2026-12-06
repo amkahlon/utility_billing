@@ -101,6 +101,9 @@ def announce(o, kind):
 	if said:  # the desk answers the calls (increment 90)
 		desk = [u for u in complaints.desk_users(o.society) if u != frappe.session.user]
 		complaints.alert(o, desk, said.format(o.name, o.get("outage_title") or o.get("cause") or ""))
+		from utility_billing.utility_billing import mgmt_alerts  # noqa: PLC0415
+
+		mgmt_alerts.outage(o, said.format(o.name, o.get("outage_title") or o.get("cause") or ""), desk)  # v1.7 (FS-MGT-05)
 	frappe.enqueue("utility_billing.utility_billing.outages.send_notices", queue="long", outage=o.name, kind=kind,
 	               now=bool(frappe.flags.in_test), enqueue_after_commit=not frappe.flags.in_test)
 

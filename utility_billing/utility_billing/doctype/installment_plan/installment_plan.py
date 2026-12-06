@@ -67,6 +67,18 @@ class InstallmentPlan(Document):
 
 	def on_update(self):
 		approval.notify(self, DEFAULT_APPROVER)
+		self.follow_request()
+
+	def on_trash(self):
+		from utility_billing.utility_billing import planrequests  # noqa: PLC0415
+
+		planrequests.plan_gone(self)  # a draft deleted: the consumer's request waits again
+
+	def follow_request(self):
+		"""v1.7: a consumer's request for installments moves with the plan made for it."""
+		from utility_billing.utility_billing import planrequests  # noqa: PLC0415
+
+		planrequests.follow_plan(self)
 
 	def on_submit(self):
 		self.db_set("plan_status", "Active")
@@ -75,6 +87,7 @@ class InstallmentPlan(Document):
 
 		corrections.reissue_for_plan(self, nowdate())
 		approval.notify(self, DEFAULT_APPROVER)
+		self.follow_request()
 
 	def before_cancel(self):
 		# the bills that carried its installments, and the bill reissued for it, stay as they were issued (increment 37)
@@ -87,3 +100,4 @@ class InstallmentPlan(Document):
 		self.plan_status = "Cancelled"
 		approval.log(self, approval.APPROVED, approval.CANCELLED)
 		self.db_update_all()
+		self.follow_request()

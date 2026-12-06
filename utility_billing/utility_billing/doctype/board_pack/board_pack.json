@@ -1,0 +1,109 @@
+{
+ "actions": [],
+ "autoname": "format:BP-{society}-{month_key}",
+ "creation": "2026-12-06 16:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "society",
+  "billing_month",
+  "month_key",
+  "pack_title",
+  "cb1",
+  "made_on",
+  "made_by",
+  "pdf",
+  "summary_section",
+  "summary"
+ ],
+ "fields": [
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "in_list_view": 1,
+   "in_standard_filter": 1,
+   "label": "Society",
+   "options": "Society",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "billing_month",
+   "fieldtype": "Date",
+   "in_list_view": 1,
+   "label": "Month",
+   "read_only": 1,
+   "reqd": 1
+  },
+  {
+   "fieldname": "month_key",
+   "fieldtype": "Data",
+   "hidden": 1,
+   "label": "Month Key",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pack_title",
+   "fieldtype": "Data",
+   "label": "Title",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "made_on",
+   "fieldtype": "Datetime",
+   "in_list_view": 1,
+   "label": "Made On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "made_by",
+   "fieldtype": "Link",
+   "label": "Made By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "pdf",
+   "fieldtype": "Attach",
+   "label": "PDF",
+   "read_only": 1
+  },
+  {
+   "fieldname": "summary_section",
+   "fieldtype": "Section Break",
+   "label": "Key Figures"
+  },
+  {
+   "fieldname": "summary",
+   "fieldtype": "Small Text",
+   "label": "Key Figures",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-06 16:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Board Pack",
+ "naming_rule": "Expression",
+ "owner": "Administrator",
+ "permissions": [
+  {"role": "System Manager", "read": 1, "report": 1, "print": 1, "delete": 1},
+  {"role": "Society Admin", "read": 1, "report": 1, "print": 1},
+  {"role": "General Manager", "read": 1, "report": 1, "print": 1},
+  {"role": "Billing Manager", "read": 1, "report": 1, "print": 1},
+  {"role": "Management", "read": 1, "report": 1, "print": 1},
+  {"role": "Accounts Officer", "read": 1, "report": 1, "print": 1},
+  {"role": "Billing Auditor", "read": 1, "report": 1, "print": 1},
+  {"role": "Board Member", "read": 1}
+ ],
+ "sort_field": "billing_month",
+ "sort_order": "DESC",
+ "states": [],
+ "title_field": "pack_title",
+ "track_changes": 1
+}
