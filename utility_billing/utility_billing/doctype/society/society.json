@@ -858,35 +858,41 @@
    "collapsible": 1,
    "fieldname": "operating_section",
    "fieldtype": "Section Break",
-   "label": "Operating Model and Licence"
+   "label": "Operating Model and Licence",
+   "hidden": 1
   },
   {
    "description": "The model the society is permitted to operate under (FS-CFG-39)",
    "fieldname": "operating_model",
    "fieldtype": "Select",
    "label": "Operating Model",
-   "options": "\nCost allocation\nInternal distribution\nResale\nManagement fee"
+   "options": "\nCost allocation\nInternal distribution\nResale\nManagement fee",
+   "hidden": 1
   },
   {
    "fieldname": "cb_operating",
-   "fieldtype": "Column Break"
+   "fieldtype": "Column Break",
+   "hidden": 1
   },
   {
    "fieldname": "licence_no",
    "fieldtype": "Data",
    "label": "Licence or Exemption No",
-   "description": "Needed for Internal distribution and Resale."
+   "description": "Needed for Internal distribution and Resale.",
+   "hidden": 1
   },
   {
    "fieldname": "licence_valid_to",
    "fieldtype": "Date",
    "label": "Valid To",
-   "description": "A bill run can't be approved after this date; a warning shows from 60 days before."
+   "description": "A bill run can't be approved after this date; a warning shows from 60 days before.",
+   "hidden": 1
   },
   {
    "fieldname": "licence_document",
    "fieldtype": "Attach",
-   "label": "Licence or Exemption Document"
+   "label": "Licence or Exemption Document",
+   "hidden": 1
   },
   {
    "collapsible": 1,

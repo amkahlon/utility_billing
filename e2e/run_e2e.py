@@ -3579,12 +3579,11 @@ def _notice_pdf(desk, run):
 	return reader, " ".join(" ".join(p.extract_text() for p in reader.pages).split())
 
 
-@case("QA-118", "v1.5 (FS-CFG-01, 20, 29, 31, 39): the reference format and operating model are checked; a tax is a draft until approved and gets a new version from a date; Configuration Changes lists it")
+@case("QA-118", "v1.5 (FS-CFG-01, 20, 29, 31): the reference format is checked; a tax is a draft until approved and gets a new version from a date; Configuration Changes lists it")
 def t_config_controls(d: Desk):
 	bm, cashier = USERS["bm"], USERS["cashier"]
 	soc = d.get("Society", S["society"])
 	expect_error(lambda: d.save_doc(dict(soc, reference_serial_digits="5")))  # 6 to 10 digits
-	expect_error(lambda: d.save_doc(dict(soc, operating_model="Resale", licence_no="", licence_valid_to="")), "licence")
 	eq((int(soc["enable_payment_channels"]), int(soc["enable_customer_api"]), int(soc["enable_sms"]), int(soc["reference_serial_digits"]), soc["reference_check_digit"]),
 	   (1, 1, 1, 8, "Luhn (mod 10)"), "a society starts with every module on and the format every number had")
 	tax = {"doctype": "Tax", "society": S["society"], "tax_name": "Version Duty", "tax_code": f"VD{RUN}", "rate": "5", "applies_to": "Charge groups",
