@@ -12,7 +12,7 @@ from utility_billing.utility_billing import licensing
 class UnitTestVersion(UnitTestCase):
 	def test_the_label_is_major_and_minor(self):
 		self.assertEqual(version.label(), "v" + ".".join(utility_billing.__version__.split(".")[:2]))
-		self.assertEqual(version.label(), "v1.5")
+		self.assertEqual(version.label(), "v1.6")
 
 
 class IntegrationTestSignInPage(UnitTestCase):
@@ -25,7 +25,7 @@ class IntegrationTestSignInPage(UnitTestCase):
 		c = self.context()
 		self.assertEqual((c.title, c.ums_welcome, c.ums_version, c.logo),
 		                 ("Smart UMS · AI-enabled Utility Management System", "Welcome to Smart UMS, the AI-enabled Utility Management System.",
-		                  "v1.5", "/assets/utility_billing/images/smart-ums-logo.png"))
+		                  "v1.6", "/assets/utility_billing/images/smart-ums-logo.png"))
 		self.assertEqual((c.ums_card_title, c.ums_full_logo), ("Sign in", True))  # the full logo carries the name
 		self.assertIn("smart-ums-emblem", frappe.get_hooks("app_logo_url")[-1])  # a new site's logo too
 
