@@ -5,6 +5,8 @@ model's licence (FS-CFG-39). House N 2308 (spec test case 1) is the account."""
 
 import json
 
+from unittest.mock import patch
+
 import frappe
 from frappe.utils import add_days, nowdate
 
@@ -153,7 +155,19 @@ class IntegrationTestConfigControls(BillingCase):
 		                                                           "docstatus": ["<", 2], "name": ["!=", t.name]}))
 
 	# ---- FS-CFG-39
+	def test_the_operating_model_is_switched_off(self):
+		"""v1.6: no licence is asked for and nothing is checked; the values are still kept."""
+		self.assertFalse(opmodel.ENABLED)
+		self.society(operating_model="Resale", licence_no="", licence_valid_to=None)  # saved without a licence
+		self.society(licence_no="NEPRA-77", licence_valid_to="2026-01-31")  # long expired
+		self.assertEqual(frappe.db.get_value("Society", SOC, ["operating_model", "licence_no"]), ("Resale", "NEPRA-77"))
+		self.assertEqual(opmodel.licence_state(SOC, "2026-12-16"), (opmodel.OK, None))
+		opmodel.check_bill_run(SOC, "2026-12-16")  # no refusal
+		self.assertTrue(all(frappe.get_meta("Society").get_field(f).hidden for f in ("operating_section", "operating_model", "licence_no", "licence_valid_to", "licence_document")))
+
+	@patch.object(opmodel, "ENABLED", True)
 	def test_licensed_models_need_a_licence_and_an_expired_one_stops_the_bill_run(self):
+		"""The feature as built in v1.5, for the day it is switched on again."""
 		with self.assertRaises(frappe.ValidationError):
 			self.society(operating_model="Resale", licence_no="", licence_valid_to=None)
 		self.society(operating_model="Cost allocation", licence_no="", licence_valid_to=None)  # no licence needed

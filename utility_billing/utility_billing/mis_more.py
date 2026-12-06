@@ -792,3 +792,57 @@ def net_metering_register(f):
 	                    col("Set Off", "units_set_off", "Float", 80), col("Carried Forward", "units_carried_out", "Float", 110),
 	                    col("Units Billed", "units_billed", "Float", 90), col("Buyback Credit", "buyback_credit", "Currency", 110)],
 	        "data": data, "summary": summary}
+
+
+# ---------------------------------------------------------------- the gate log and facility bookings (v1.6; GATE-06, FAC-06)
+COMMUNITY = EXEC + ["Society Admin"]
+
+
+@report("gate_log", "Gate Log", COMMUNITY,
+        [*PERIOD, dict(fieldname="property", label="House", fieldtype="Link", options="Property"),
+         dict(fieldname="guard", label="Guard's Name", fieldtype="Data")],
+        "Who came in and went out at the gate, by day, house and guard, with any warning the guard saw.", ref_doctype="Gate Entry")
+def gate_log(f):
+	s, (a, b) = society_of(f), _period(f)
+	cond, values = ["society = %(s)s", "date(time_in) between %(a)s and %(b)s"], {"s": s, "a": a, "b": b}
+	if f.get("property"):
+		cond.append("property = %(property)s")
+		values["property"] = f.get("property")
+	if (f.get("guard") or "").strip():
+		cond.append("guard_name like %(guard)s")
+		values["guard"] = f"%{f.get('guard').strip()}%"
+	data = sql(f"""select name, date(time_in) day, time(time_in) time_in, time(time_out) time_out, house_no, kind, visitor_name, visitor_phone, vehicle_no,
+	                      entry_type, guard_name, warning from `tabGate Entry` where {' and '.join(cond)} order by time_in desc""", values)
+	inside = sum(1 for d in data if not d.time_out)
+	summary = [{"value": len(data), "label": _("Entries"), "datatype": "Int", "indicator": "Blue"},
+	           {"value": inside, "label": _("No exit recorded"), "datatype": "Int", "indicator": "Orange"},
+	           {"value": sum(1 for d in data if d.warning), "label": _("With a warning"), "datatype": "Int", "indicator": "Red"}]
+	return {"columns": [col("Entry", "name", "Link", 130, "Gate Entry"), col("Day", "day", "Date", 100), col("In", "time_in", "Time", 80),
+	                    col("Out", "time_out", "Time", 80), col("House", "house_no", width=90), col("Who", "kind", width=110),
+	                    col("Name", "visitor_name", width=150), col("Phone", "visitor_phone", width=110), col("Vehicle", "vehicle_no", width=100),
+	                    col("Let In By", "entry_type", width=130), col("Guard", "guard_name", width=130), col("Warning", "warning", width=220)],
+	        "data": data, "summary": summary}
+
+
+@report("facility_bookings", "Facility Bookings", COMMUNITY,
+        [*PERIOD, dict(fieldname="facility", label="Facility", fieldtype="Link", options="Facility"),
+         dict(fieldname="status", label="Status", fieldtype="Select", options="\nRequested\nApproved\nRefused\nCancelled\nDone")],
+        "Bookings of the society's facilities in a period, with the fee and deposit charged and what was kept.", ref_doctype="Facility Booking")
+def facility_bookings(f):
+	s, (a, b) = society_of(f), _period(f)
+	cond, values = ["k.society = %(s)s", "k.booking_date between %(a)s and %(b)s"], {"s": s, "a": a, "b": b}
+	for key in ("facility", "status"):
+		if f.get(key):
+			cond.append(f"k.{key} = %({key})s")
+			values[key] = f.get(key)
+	data = sql(f"""select k.name, k.booking_date, k.from_time, k.to_time, fa.facility_name, k.house_no, k.consumer_name, k.status, k.source,
+	                      if(k.fee_charge is null, 0, k.fee) fee, if(k.deposit_charge is null, 0, k.deposit) deposit, k.fee_kept, k.deposit_kept
+	               from `tabFacility Booking` k join `tabFacility` fa on fa.name = k.facility where {' and '.join(cond)}
+	               order by k.booking_date, k.from_time""", values)
+	if data:
+		data.append(total_row("name", _("Total"), data, ("fee", "deposit")))
+	return {"columns": [col("Booking", "name", "Link", 120, "Facility Booking"), col("Date", "booking_date", "Date", 100), col("From", "from_time", "Time", 80),
+	                    col("To", "to_time", "Time", 80), col("Facility", "facility_name", width=160), col("House", "house_no", width=90),
+	                    col("Account Holder", "consumer_name", width=150), col("Status", "status", width=100), col("Booked From", "source", width=100),
+	                    col("Fee Charged", "fee", "Currency", 110), col("Deposit Charged", "deposit", "Currency", 120),
+	                    col("Fee Kept", "fee_kept", "Check", 80), col("Deposit Kept", "deposit_kept", "Check", 100)], "data": data}

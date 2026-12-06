@@ -45,6 +45,12 @@
   "enable_payment_channels",
   "enable_customer_api",
   "enable_sms",
+  "enable_online_payment",
+  "online_other_amount",
+  "online_minimum",
+  "enable_facility_booking",
+  "enable_gate_passes",
+  "gate_log_months",
   "reference_section",
   "reference_serial_digits",
   "cb_reference",
@@ -411,6 +417,51 @@
    "fieldtype": "Check",
    "label": "SMS to Consumers",
    "description": "Off: no SMS is queued for this society's consumers; the other channels of each event rule still go."
+  },
+  {
+   "fieldname": "enable_online_payment",
+   "fieldtype": "Check",
+   "label": "Online Payment in the App and Portal",
+   "default": "0",
+   "description": "On: residents pay by card or wallet through the society's own merchant accounts (Payment Gateways)."
+  },
+  {
+   "fieldname": "online_other_amount",
+   "fieldtype": "Check",
+   "label": "Residents May Pay Another Amount",
+   "default": "0",
+   "depends_on": "enable_online_payment",
+   "description": "Off: only the amount due is taken."
+  },
+  {
+   "fieldname": "online_minimum",
+   "fieldtype": "Currency",
+   "label": "Smallest Online Payment",
+   "depends_on": "eval:doc.enable_online_payment && doc.online_other_amount",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "enable_facility_booking",
+   "fieldtype": "Check",
+   "label": "Facility Booking",
+   "default": "0",
+   "description": "On: residents book the society's halls, courts and other facilities in the app and portal. Part of the Resident App module."
+  },
+  {
+   "fieldname": "enable_gate_passes",
+   "fieldtype": "Check",
+   "label": "Gate Passes",
+   "default": "0",
+   "description": "On: residents make passes for visitors, and the gate records who comes and goes. Part of the Resident App module."
+  },
+  {
+   "fieldname": "gate_log_months",
+   "fieldtype": "Int",
+   "label": "Keep the Gate Log (months)",
+   "default": "12",
+   "depends_on": "enable_gate_passes",
+   "non_negative": 1,
+   "description": "Older entries are deleted each night."
   },
   {
    "fieldname": "reference_section",
@@ -858,35 +909,41 @@
    "collapsible": 1,
    "fieldname": "operating_section",
    "fieldtype": "Section Break",
-   "label": "Operating Model and Licence"
+   "label": "Operating Model and Licence",
+   "hidden": 1
   },
   {
    "description": "The model the society is permitted to operate under (FS-CFG-39)",
    "fieldname": "operating_model",
    "fieldtype": "Select",
    "label": "Operating Model",
-   "options": "\nCost allocation\nInternal distribution\nResale\nManagement fee"
+   "options": "\nCost allocation\nInternal distribution\nResale\nManagement fee",
+   "hidden": 1
   },
   {
    "fieldname": "cb_operating",
-   "fieldtype": "Column Break"
+   "fieldtype": "Column Break",
+   "hidden": 1
   },
   {
    "fieldname": "licence_no",
    "fieldtype": "Data",
    "label": "Licence or Exemption No",
-   "description": "Needed for Internal distribution and Resale."
+   "description": "Needed for Internal distribution and Resale.",
+   "hidden": 1
   },
   {
    "fieldname": "licence_valid_to",
    "fieldtype": "Date",
    "label": "Valid To",
-   "description": "A bill run can't be approved after this date; a warning shows from 60 days before."
+   "description": "A bill run can't be approved after this date; a warning shows from 60 days before.",
+   "hidden": 1
   },
   {
    "fieldname": "licence_document",
    "fieldtype": "Attach",
-   "label": "Licence or Exemption Document"
+   "label": "Licence or Exemption Document",
+   "hidden": 1
   },
   {
    "collapsible": 1,

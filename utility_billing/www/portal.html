@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+{#- v1.6 (WEB-01 to 06): the residents' web portal. A page of its own, not the site's web frame (no platform names in front of
+    users). Everything it shows comes from the resident API, with the same rules as the app. -#}
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<meta name="robots" content="noindex">
+	<title>{{ _("Residents' Portal") }}</title>
+	<link rel="icon" href="/assets/utility_billing/images/smart-ums-favicon.png">
+	<style>
+		:root { --ink: #1e293b; --soft: #64748b; --line: #e2e8f0; --bg: #f8fafc; --card: #fff; --brand: #1d4ed8; --ok: #15803d; --warn: #b45309; --bad: #b91c1c; }
+		* { box-sizing: border-box; }
+		[hidden] { display: none !important; }
+		body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Noto Nastaliq Urdu", "Noto Naskh Arabic", Arial, sans-serif;
+		       color: var(--ink); background: var(--bg); font-size: 16px; line-height: 1.45; }
+		[dir="rtl"] body, body[dir="rtl"] { line-height: 1.9; }
+		header { background: var(--card); border-bottom: 1px solid var(--line); position: sticky; top: 0; z-index: 5; }
+		.bar { max-width: 640px; margin: 0 auto; padding: 10px 16px; display: flex; align-items: center; gap: 10px; }
+		.bar img { height: 36px; width: auto; max-width: 96px; object-fit: contain; }
+		.bar .name { font-weight: 700; font-size: 16px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+		.bar button { border: 1px solid var(--line); background: var(--card); border-radius: 8px; padding: 6px 10px; font-size: 14px; color: var(--ink); cursor: pointer; }
+		main { max-width: 640px; margin: 0 auto; padding: 16px 16px 96px; }
+		h1 { font-size: 20px; margin: 4px 0 12px; }
+		h2 { font-size: 16px; margin: 20px 0 8px; }
+		p { margin: 0 0 10px; }
+		.soft { color: var(--soft); font-size: 14px; }
+		.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; margin: 0 0 12px; }
+		.row { display: flex; justify-content: space-between; gap: 12px; align-items: baseline; }
+		.row + .row { margin-top: 6px; }
+		.big { font-size: 26px; font-weight: 700; }
+		.tag { display: inline-block; border-radius: 999px; padding: 2px 10px; font-size: 13px; font-weight: 600; background: #e2e8f0; color: #334155; }
+		.tag.ok { background: #dcfce7; color: var(--ok); } .tag.warn { background: #fef3c7; color: var(--warn); } .tag.bad { background: #fee2e2; color: var(--bad); }
+		button.btn, a.btn { display: inline-block; border: 1px solid var(--line); background: var(--card); color: var(--ink); border-radius: 10px; padding: 10px 14px;
+		                     font-size: 15px; font-weight: 600; cursor: pointer; text-decoration: none; }
+		button.btn.main, a.btn.main { background: var(--brand); border-color: var(--brand); color: #fff; }
+		button.btn.wide { display: block; width: 100%; margin-top: 10px; }
+		button.btn:disabled { opacity: .55; cursor: default; }
+		.btns { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+		label { display: block; font-size: 14px; font-weight: 600; margin: 12px 0 4px; }
+		input, select, textarea { width: 100%; border: 1px solid #cbd5e1; border-radius: 10px; padding: 11px 12px; font: inherit; background: #fff; color: var(--ink); }
+		textarea { min-height: 84px; resize: vertical; }
+		input[type="checkbox"] { width: auto; }
+		.check { display: flex; gap: 8px; align-items: flex-start; font-weight: 400; }
+		.msg { border-radius: 10px; padding: 10px 12px; margin: 0 0 12px; font-size: 15px; background: #eff6ff; color: #1e3a8a; }
+		.msg.bad { background: #fee2e2; color: var(--bad); } .msg.ok { background: #dcfce7; color: var(--ok); } .msg.warn { background: #fef3c7; color: var(--warn); }
+		nav { position: fixed; bottom: 0; left: 0; right: 0; background: var(--card); border-top: 1px solid var(--line); z-index: 5; }
+		nav .in { max-width: 640px; margin: 0 auto; display: flex; }
+		nav button { flex: 1; border: 0; background: none; padding: 10px 2px 12px; font-size: 13px; color: var(--soft); cursor: pointer; font-family: inherit; }
+		nav button.on { color: var(--brand); font-weight: 700; }
+		nav button .dot { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: 999px; background: var(--bad); color: #fff; font-size: 11px; margin-inline-start: 4px; }
+		.list > .card { cursor: pointer; }
+		.slots { display: grid; grid-template-columns: repeat(auto-fill, minmax(84px, 1fr)); gap: 8px; }
+		.slots button { border: 1px solid #cbd5e1; background: #fff; border-radius: 10px; padding: 9px 4px; font: inherit; font-size: 14px; cursor: pointer; }
+		.slots button.on { background: var(--brand); border-color: var(--brand); color: #fff; }
+		.slots button:disabled { background: #f1f5f9; color: #94a3b8; text-decoration: line-through; cursor: default; }
+		.code { font-size: 34px; font-weight: 700; letter-spacing: 6px; text-align: center; margin: 6px 0; direction: ltr; }
+		.qr { display: block; margin: 8px auto; width: 190px; height: 190px; image-rendering: pixelated; }
+		.chat .q, .chat .a { border-radius: 12px; padding: 10px 12px; margin: 0 0 8px; max-width: 88%; white-space: pre-wrap; }
+		.chat .q { background: var(--brand); color: #fff; margin-inline-start: auto; } .chat .a { background: var(--card); border: 1px solid var(--line); }
+		.ltr { direction: ltr; unicode-bidi: isolate; display: inline-block; }
+		.foot { text-align: center; color: var(--soft); font-size: 12px; margin-top: 24px; }
+		.spin { text-align: center; color: var(--soft); padding: 28px 0; }
+	</style>
+</head>
+<body>
+	<header><div class="bar"><img id="logo" alt="" hidden><div class="name" id="society">{{ _("Residents' Portal") }}</div><button id="lang" type="button">اردو</button></div></header>
+	<main id="app"><div class="spin">…</div></main>
+	<nav id="nav" hidden><div class="in"></div></nav>
+	<noscript><p style="padding:24px;text-align:center">{{ _("This page needs JavaScript.") }}</p></noscript>
+	<script>window.UMS_PORTAL = { version: {{ version | tojson }}, product: {{ product | tojson }} };</script>
+	<script src="/assets/utility_billing/js/ub_portal.js?v={{ asset_version }}"></script>
+</body>
+</html>

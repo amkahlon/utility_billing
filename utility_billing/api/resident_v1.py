@@ -24,7 +24,7 @@ from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 
-VERSION = "1.0.0"
+VERSION = "1.6.0"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -828,3 +828,283 @@ def update_profile(phone, full_name=None, language=None, muted=None, new_mobile=
 	if values:
 		frappe.db.set_value("Resident", r.name, values)
 	return _profile_of(phone)
+
+
+# ---------------------------------------------------------------- online payment (v1.6, PAY-01 to 08)
+def _pay_target(phone, bill):
+	"""(society, reference number, the amount the bill asks for today, the bill's name) of a bill of the resident's houses."""
+	from utility_billing.utility_billing import bill_print  # noqa: PLC0415
+
+	if frappe.db.exists("Combined Bill", bill):
+		cb = _my_combined(phone, bill)
+		doc = frappe.get_doc("Combined Bill", cb.name)
+		ref = frappe.db.get_value("Billing Account", doc.billing_account, "account_no")
+	else:
+		b = _my_bill(phone, bill)
+		doc = frappe.get_doc("Utility Bill", b.name)
+		ref = frappe.db.get_value("Connection", doc.connection, "reference_no")
+	from utility_billing.api import v1  # noqa: PLC0415
+
+	owed = flt(v1.enquiry_for(doc.billing_account if doc.doctype == "Combined Bill" else doc.connection)["amount_due"], 2)
+	# what is owed now, never more than the bill asks for today: a part payment already made is taken off
+	return doc.society, ref, max(min(flt(bill_print.payable_on(doc), 2), owed) if owed > 0 else 0, 0), doc.name
+
+
+@endpoint
+def pay_options(phone, bill=None):
+	"""PAY-01, 02, 08: the methods the society offers for this bill, the amount due and each method's fee, shown before confirming."""
+	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
+
+	society, ref, due, name = _pay_target(phone, bill)
+	return dict(onlinepay.options(society, due), bill=name, reference_no=ref)
+
+
+@endpoint
+def pay_start(phone, bill=None, method=None, amount=None, source=None):
+	"""PAY-03, 04: open a payment and get the provider's own page to open (`url`; with `http` POST, send `fields` as a form).
+	The card is typed only there. Then ask `pay_status` until it is no longer in process."""
+	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
+
+	society, ref, due, name = _pay_target(phone, bill)
+	return onlinepay.start(phone.resident, society, ref, name, due, method, amount=amount, source=source or "App")
+
+
+def _my_payment(phone, payment):
+	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
+
+	name = frappe.db.get_value("Online Payment", {"name": payment, "resident": phone.resident})
+	if not name:
+		raise frappe.PermissionError(_("This payment isn't yours."))
+	return onlinepay.view(frappe.get_doc("Online Payment", name))
+
+
+@endpoint
+def pay_status(phone, payment=None):
+	"""PAY-05, 07: in process until the provider confirms; then paid with its receipt, or why it didn't go through."""
+	return _my_payment(phone, payment)
+
+
+@endpoint
+def pay_history(phone):
+	"""The resident's own online payments of the last 12 months, newest first."""
+	names = frappe.get_all("Online Payment", filters={"resident": phone.resident, "creation": [">=", add_months(nowdate(), -BILL_MONTHS)]},
+	                       order_by="creation desc", pluck="name", limit=50)
+	return [_my_payment(phone, n) for n in names]
+
+
+# ---------------------------------------------------------------- facility booking (1.6.0; FAC-01 to 06)
+def _house_society(phone, house):
+	"""(the house's accounts, its society) of a house of the resident."""
+	conns = _house_conns(phone, house)
+	return conns, frappe.db.get_value("Connection", conns[0], "society")
+
+
+def _app_id(app_id) -> str:
+	app_id = cstr(app_id).strip()[:64]
+	if len(app_id) < 8:
+		frappe.throw(_("Send the record's own ID from the phone."))
+	return app_id
+
+
+@endpoint
+def facilities(phone, house=None):
+	"""The facilities the house's society offers, with their hours, rules, fee and deposit. `on` false: the society hasn't switched
+	facility booking on, and the app hides it."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	_conns, society = _house_society(phone, house)
+	return {"on": F.is_on(society), "facilities": F.offered(society)}
+
+
+@endpoint
+def facility_slots(phone, house=None, facility=None, date=None):
+	"""A day's slots of a facility with how many bookings each still takes (`free` 0: taken or past). `open` false with a `reason`
+	when the day can't be booked at all."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	_conns, society = _house_society(phone, house)
+	F.require_on(society)
+	if frappe.db.get_value("Facility", facility, "society") != society:
+		frappe.throw(_("Choose a facility of your society."))
+	return F.free_slots(facility, date or nowdate())
+
+
+@endpoint
+def book_facility(phone, house=None, facility=None, date=None, from_time=None, slots=1, guests=0, purpose=None, app_id=None, source=None):
+	"""Book `slots` slots in a row from `from_time` (HH:MM). Answers the booking: Requested where the office approves, else
+	Approved with its fee and deposit charged to the house's account. The same app_id again answers with the first booking."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	app_id = _app_id(app_id)
+	done = frappe.db.get_value("Facility Booking", {"app_id": app_id, "resident": phone.resident}, "name")
+	if done:
+		return {**F.out(done), "duplicate": True}
+	conns, society = _house_society(phone, house)
+	F.require_on(society)
+	if frappe.db.get_value("Facility", facility, "society") != society:
+		frappe.throw(_("Choose a facility of your society."))
+	b = as_system(F.book, facility, conns[0], date, from_time, slots=cint(slots) or 1, guests=guests, purpose=purpose, resident=phone.resident,
+	              source=source or "App", app_id=app_id)
+	return F.out(b.name)
+
+
+def _my_booking(phone, name):
+	b = frappe.db.get_value("Facility Booking", name, ["name", "connection"], as_dict=True)
+	if not b or b.connection not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This booking isn't of your house."))
+	return b.name
+
+
+@endpoint
+def bookings(phone):
+	"""The bookings of the resident's houses of the last 12 months and ahead, newest first."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	names = frappe.get_all("Facility Booking", filters={"connection": ["in", sorted(R.visible_connections(phone.resident)) or ["-"]],
+	                                                    "booking_date": [">=", add_months(nowdate(), -BILL_MONTHS)]},
+	                       order_by="booking_date desc, from_time desc", pluck="name", limit=100)
+	return {"bookings": [F.out(n) for n in names]}
+
+
+@endpoint
+def cancel_booking(phone, booking=None, reason=None):
+	"""Cancel a booking before its time. Inside the facility's free time the fee comes off the account; later it stays."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	name = _my_booking(phone, booking)
+	as_system(lambda: F.cancel_booking(frappe.get_doc("Facility Booking", name), cstr(reason).strip()[:300] or _("Cancelled by the resident."), by_resident=True))
+	return F.out(name)
+
+
+# ---------------------------------------------------------------- gate passes (1.6.0; GATE-01, 02, 04)
+@endpoint
+def gate_passes(phone, house=None):
+	"""The house's passes that still work, then those of the last 30 days. `on` false: the society has no gate passes."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	conns, society = _house_society(phone, house)
+	if not gate.is_on(society):
+		return {"on": False, "passes": [], "kinds": list(gate.KINDS)}
+	rows = frappe.get_all("Gate Pass", filters={"connection": ["in", conns], "valid_to": [">=", add_months(nowdate(), -1)]}, fields=["*"],
+	                      order_by="valid_from desc", limit=100)
+	rows.sort(key=lambda p: p.status != gate.ACTIVE)  # the ones that still work first
+	return {"on": True, "passes": [gate.pass_out(p) for p in rows], "kinds": list(gate.KINDS)}
+
+
+@endpoint
+def new_gate_pass(phone, house=None, kind=None, name=None, mobile=None, vehicle=None, valid_from=None, valid_to=None, recurring=0, days=None,
+                  note=None, app_id=None, source=None):
+	"""A pass for a visitor, a delivery or a service worker (`kind`). One-time: from `valid_from` (now when empty) to `valid_to`
+	(12 hours later when empty), at most 7 days. `recurring` 1: on `days` (a list of Mon..Sun; empty for every day) until `valid_to`,
+	at most a year. Answers the pass with its `code` and `qr` text. The same app_id again answers with the first pass."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	app_id = _app_id(app_id)
+	done = frappe.db.get_value("Gate Pass", {"app_id": app_id, "resident": phone.resident}, "name")
+	if done:
+		return {**gate.pass_out(frappe.get_doc("Gate Pass", done)), "duplicate": True}
+	conns, society = _house_society(phone, house)
+	gate.require_on(society)
+	days = frappe.parse_json(days) if isinstance(days, str) and days.strip().startswith("[") else days
+	p = as_system(gate.create_pass, conns[0], kind, name, visitor_phone=mobile, vehicle_no=vehicle, valid_from=valid_from, valid_to=valid_to,
+	              recurring=recurring, weekdays=days, resident=phone.resident, source=source or "App", app_id=app_id, note=note)
+	return gate.pass_out(p)
+
+
+@endpoint
+def cancel_gate_pass(phone, gate_pass=None):
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	p = frappe.db.get_value("Gate Pass", gate_pass, ["name", "connection"], as_dict=True)
+	if not p or p.connection not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This pass isn't of your house."))
+	return gate.pass_out(as_system(lambda: gate.cancel_pass(frappe.get_doc("Gate Pass", p.name))))
+
+
+@endpoint
+def gate_questions(phone):
+	"""The guard's questions about visitors without a pass that still wait for this resident's houses, newest first."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	names = frappe.get_all("Gate Request", filters={"connection": ["in", sorted(R.visible_connections(phone.resident)) or ["-"]], "status": gate.WAITING},
+	                       order_by="asked_on desc", pluck="name", limit=20)
+	return {"questions": [q for q in (gate.request_out(n) for n in names) if q["status"] == gate.WAITING], "answer_minutes": gate.ANSWER_MINUTES}
+
+
+@endpoint
+def gate_answer(phone, question=None, allow=None):
+	"""Let the visitor in (`allow` 1) or refuse (0). The first answer of the house counts; a later one gets what was answered."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	return gate.answer(question, phone.resident, R.visible_connections(phone.resident), allow)
+
+
+@endpoint
+def gate_log(phone, house=None):
+	"""Who came to the house in the last 30 days, newest first (GATE-06)."""
+	conns, _society = _house_society(phone, house)
+	prop = frappe.db.get_value("Connection", conns[0], "property")
+	rows = frappe.get_all("Gate Entry", filters={**({"property": prop} if prop else {"connection": ["in", conns]}), "time_in": [">=", add_months(nowdate(), -1)]},
+	                      fields=["name", "kind", "visitor_name", "vehicle_no", "time_in", "time_out", "entry_type"], order_by="time_in desc", limit=100)
+	return {"entries": [{"id": r.name, "kind": r.kind, "name": r.visitor_name, "vehicle": r.vehicle_no, "in": str(r.time_in), "out": str(r.time_out or ""),
+	                     "let_in_by": r.entry_type} for r in rows]}
+
+
+# ---------------------------------------------------------------- the bill assistant (1.6.0; FS-AI-02)
+@endpoint
+def bill_assistant(phone, house=None):
+	"""Whether the house's society offers the bill assistant (`on`), and how many questions this resident has left today."""
+	from utility_billing.utility_billing import ai_resident  # noqa: PLC0415
+
+	_conns, society = _house_society(phone, house)
+	on = ai_resident.is_on(society)
+	return {"on": on, "left_today": ai_resident.left_today(society, phone.resident) if on else 0, "question_max": ai_resident.QUESTION_MAX}
+
+
+@endpoint
+def ask_bill(phone, house=None, question=None):
+	"""Ask about the house's own bills, readings, payments and charges, in English, Urdu or Roman Urdu. Answers {answer, refused,
+	left_today}: `refused` true means the assistant couldn't answer reliably and `answer` says to ask the office. Off, or today's
+	questions used up: 417 with the reason."""
+	from utility_billing.utility_billing import ai, ai_resident  # noqa: PLC0415
+
+	conns, society = _house_society(phone, house)
+	try:
+		return ai_resident.ask(society, phone.resident, conns, question)
+	except ai.AIError as e:
+		frappe.throw(str(e))
+
+
+# ---------------------------------------------------------------- QR pictures for the web portal (1.6.0; WEB-02, 04)
+@endpoint
+def pay_qr(phone, bill=None):
+	"""The bill's payment QR as a picture (a data URI), for the portal, which can't draw one itself. The app draws `pay_info`'s `qr`."""
+	from utility_billing.utility_billing import bill_print  # noqa: PLC0415
+
+	text = _qr_text_of(phone, bill)
+	return {"bill": bill, "image": bill_print.qr_data_uri(text) if text else None}
+
+
+def _qr_text_of(phone, bill):
+	from utility_billing.utility_billing import bill_print, emvqr  # noqa: PLC0415
+
+	society, ref, _due, name = _pay_target(phone, bill)
+	doc = frappe.get_doc("Combined Bill" if frappe.db.exists("Combined Bill", name) else "Utility Bill", name)
+	soc = frappe.get_cached_doc("Society", society)
+	today = bill_print.payable_on(doc)
+	if soc.get("qr_content") == "Bank or wallet merchant QR" and (soc.get("merchant_qr") or "").strip():
+		return emvqr.for_bill(soc.merchant_qr, today, ref)
+	if soc.get("qr_content") == "Payment link":
+		return bill_print.qr_text(soc, frappe._dict(doc.as_dict(), payable_within_due=today), ref)
+	return ref
+
+
+@endpoint
+def gate_pass_qr(phone, gate_pass=None):
+	"""A gate pass's QR as a picture (a data URI), for the portal."""
+	from utility_billing.utility_billing import bill_print, gate  # noqa: PLC0415
+
+	p = frappe.db.get_value("Gate Pass", gate_pass, ["name", "connection", "society", "code"], as_dict=True)
+	if not p or p.connection not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This pass isn't of your house."))
+	return {"gate_pass": p.name, "image": bill_print.qr_data_uri(gate.qr_text(p))}

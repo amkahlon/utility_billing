@@ -41,7 +41,7 @@ _V = ui_version()
 app_include_css = f"/assets/utility_billing/css/ub_theme.css?v={_V}"
 web_include_css = f"/assets/utility_billing/css/ub_theme.css?v={_V}"
 app_include_js = [f"/assets/utility_billing/js/approval.js?v={_V}", f"/assets/utility_billing/js/ub_map.js?v={_V}", f"/assets/utility_billing/js/ub_desk.js?v={_V}",
-                  f"/assets/utility_billing/js/ub_alerts.js?v={_V}"]
+                  f"/assets/utility_billing/js/ub_alerts.js?v={_V}", f"/assets/utility_billing/js/ub_leave.js?v={_V}"]
 boot_session = "utility_billing.boot.boot_session"
 # our own browser-tab icon and loading screen in place of the platform's (user, 2026-11-21; increment 42)
 app_logo_url = "/assets/utility_billing/images/smart-ums-emblem.png"  # new sites: the product logo (found on staging, 2026-12-04); Smart UMS from 2026-12-04
@@ -166,6 +166,8 @@ scheduler_events = {
 		"utility_billing.utility_billing.outages.tick",
 		# v1.4: each society's dashboard figures worked out again after a change, so nobody waits for them
 		"utility_billing.utility_billing.dashboard.keep_warm",
+		# v1.6: online payments nobody finished expire after 30 minutes (PAY-07)
+		"utility_billing.utility_billing.onlinepay.expire",
 	],
 	"daily": [
 		"utility_billing.utility_billing.account.apply_surcharges",
@@ -191,6 +193,9 @@ scheduler_events = {
 		"utility_billing.utility_billing.complaints.daily",
 		# Jobs for asset maintenance that falls due (v1.5, FS-AST-03)
 		"utility_billing.utility_billing.maintenance.daily",
+		# v1.6: booking reminders; gate passes end and the gate log older than the society's months is deleted (FAC-06, GATE-06)
+		"utility_billing.utility_billing.facilities.daily",
+		"utility_billing.utility_billing.gate.daily",
 	],
 }
 

@@ -1,0 +1,361 @@
+{
+ "actions": [],
+ "creation": "2026-12-06 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "facility_name",
+  "society",
+  "facility_type",
+  "enabled",
+  "cb_1",
+  "capacity",
+  "max_guests",
+  "description",
+  "hours_section",
+  "open_from",
+  "open_to",
+  "slot_minutes",
+  "max_slots",
+  "cb_2",
+  "mon",
+  "tue",
+  "wed",
+  "thu",
+  "fri",
+  "sat",
+  "sun",
+  "rules_section",
+  "needs_approval",
+  "who_may_book",
+  "cb_3",
+  "days_ahead",
+  "per_month",
+  "blocked_section",
+  "blocked_dates",
+  "fee_section",
+  "fee",
+  "fee_per",
+  "fee_type",
+  "cb_4",
+  "deposit",
+  "deposit_fee_type",
+  "free_cancel_hours"
+ ],
+ "fields": [
+  {
+   "fieldname": "facility_name",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "For example: Community Hall, Tennis Court 1."
+  },
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "label": "Society",
+   "options": "Society",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "facility_type",
+   "fieldtype": "Select",
+   "label": "Type",
+   "options": "Community hall\nParty lawn\nSports court\nSwimming pool\nGym\nGuest room\nOther",
+   "default": "Community hall",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "Open for Booking",
+   "default": "1",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "cb_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "capacity",
+   "fieldtype": "Int",
+   "label": "Bookings at the Same Time",
+   "default": "1",
+   "non_negative": 1,
+   "description": "1 for a hall; more where several houses share a slot, such as a pool."
+  },
+  {
+   "fieldname": "max_guests",
+   "fieldtype": "Int",
+   "label": "Most Guests per Booking",
+   "non_negative": 1,
+   "description": "0: no limit."
+  },
+  {
+   "fieldname": "description",
+   "fieldtype": "Small Text",
+   "label": "Shown to Residents"
+  },
+  {
+   "fieldname": "hours_section",
+   "fieldtype": "Section Break",
+   "label": "Hours and Slots"
+  },
+  {
+   "fieldname": "open_from",
+   "fieldtype": "Time",
+   "label": "Opens",
+   "default": "09:00:00",
+   "reqd": 1
+  },
+  {
+   "fieldname": "open_to",
+   "fieldtype": "Time",
+   "label": "Closes",
+   "default": "22:00:00",
+   "reqd": 1
+  },
+  {
+   "fieldname": "slot_minutes",
+   "fieldtype": "Int",
+   "label": "Slot Length (minutes)",
+   "default": "60",
+   "reqd": 1
+  },
+  {
+   "fieldname": "max_slots",
+   "fieldtype": "Int",
+   "label": "Longest Booking (slots)",
+   "default": "4",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "cb_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "mon",
+   "fieldtype": "Check",
+   "label": "Monday",
+   "default": "1"
+  },
+  {
+   "fieldname": "tue",
+   "fieldtype": "Check",
+   "label": "Tuesday",
+   "default": "1"
+  },
+  {
+   "fieldname": "wed",
+   "fieldtype": "Check",
+   "label": "Wednesday",
+   "default": "1"
+  },
+  {
+   "fieldname": "thu",
+   "fieldtype": "Check",
+   "label": "Thursday",
+   "default": "1"
+  },
+  {
+   "fieldname": "fri",
+   "fieldtype": "Check",
+   "label": "Friday",
+   "default": "1"
+  },
+  {
+   "fieldname": "sat",
+   "fieldtype": "Check",
+   "label": "Saturday",
+   "default": "1"
+  },
+  {
+   "fieldname": "sun",
+   "fieldtype": "Check",
+   "label": "Sunday",
+   "default": "1"
+  },
+  {
+   "fieldname": "rules_section",
+   "fieldtype": "Section Break",
+   "label": "Rules"
+  },
+  {
+   "fieldname": "needs_approval",
+   "fieldtype": "Check",
+   "label": "The Office Approves Each Booking",
+   "default": "1"
+  },
+  {
+   "fieldname": "who_may_book",
+   "fieldtype": "Select",
+   "label": "Who May Book",
+   "options": "Any resident\nOwners only",
+   "default": "Any resident"
+  },
+  {
+   "fieldname": "cb_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "days_ahead",
+   "fieldtype": "Int",
+   "label": "How Many Days Ahead",
+   "default": "30",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "per_month",
+   "fieldtype": "Int",
+   "label": "Bookings per House per Month",
+   "non_negative": 1,
+   "description": "0: no limit."
+  },
+  {
+   "fieldname": "blocked_section",
+   "fieldtype": "Section Break",
+   "label": "Days It Can't Be Booked"
+  },
+  {
+   "fieldname": "blocked_dates",
+   "fieldtype": "Table",
+   "label": "Blocked Days",
+   "options": "Facility Blocked Date"
+  },
+  {
+   "fieldname": "fee_section",
+   "fieldtype": "Section Break",
+   "label": "Fee and Deposit"
+  },
+  {
+   "fieldname": "fee",
+   "fieldtype": "Currency",
+   "label": "Fee",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "fee_per",
+   "fieldtype": "Select",
+   "label": "Charged Per",
+   "options": "Booking\nSlot",
+   "default": "Booking"
+  },
+  {
+   "fieldname": "fee_type",
+   "fieldtype": "Link",
+   "label": "Fee Type",
+   "options": "Fee Type",
+   "description": "The fee is charged to the house's account under this fee type, on approval."
+  },
+  {
+   "fieldname": "cb_4",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "deposit",
+   "fieldtype": "Currency",
+   "label": "Refundable Deposit",
+   "non_negative": 1,
+   "description": "Charged with the fee; taken off again when the booking is marked Done."
+  },
+  {
+   "fieldname": "deposit_fee_type",
+   "fieldtype": "Link",
+   "label": "Deposit's Fee Type",
+   "options": "Fee Type",
+   "description": "Empty: the fee type above."
+  },
+  {
+   "fieldname": "free_cancel_hours",
+   "fieldtype": "Int",
+   "label": "Free Cancellation Until (hours before)",
+   "default": "24",
+   "non_negative": 1,
+   "description": "A later cancellation keeps the fee. The deposit always goes back."
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-06 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Facility",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "delete": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Society Admin",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "delete": 1
+  },
+  {
+   "role": "Complaint Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Complaint Supervisor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "General Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Management",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Auditor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "format:FAC-{####}",
+ "title_field": "facility_name",
+ "show_title_field_in_link": 1,
+ "search_fields": "facility_name,facility_type",
+ "track_changes": 1
+}

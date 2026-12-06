@@ -2698,7 +2698,7 @@ def t_field_jobs(d: Desk):
 		r = _rq.post(f"{api}.login", headers={"Host": SITE}, data={"usr": EMAIL["fld"], "pwd": pw, "device_id": f"QA115-{RUN}", "device_name": "Test phone"})
 		signed = ok(r, "the field staff member signs in")
 		token = signed["token"]
-		eq((signed["tabs"], signed["policy"]["jobs_refresh_minutes"]), ({"readings": False, "jobs": True}, 5), "the jobs tab, and how often to ask for jobs")
+		eq((signed["tabs"], signed["policy"]["jobs_refresh_minutes"]), ({"readings": False, "jobs": True, "gate": False}, 5), "the jobs tab, and how often to ask for jobs")
 		eq(phone("sync_down", token).status_code, 403, "the readings tab's calls are refused")
 		# the desk registers a complaint and gives it to the crew: a job on the crew's phones
 		c = desk.save_doc({"doctype": "Complaint", "connection": conn, "society": soc, "department": electricity, "complaint_type": street, "source": "Phone"})
@@ -3579,12 +3579,11 @@ def _notice_pdf(desk, run):
 	return reader, " ".join(" ".join(p.extract_text() for p in reader.pages).split())
 
 
-@case("QA-118", "v1.5 (FS-CFG-01, 20, 29, 31, 39): the reference format and operating model are checked; a tax is a draft until approved and gets a new version from a date; Configuration Changes lists it")
+@case("QA-118", "v1.5 (FS-CFG-01, 20, 29, 31): the reference format is checked; a tax is a draft until approved and gets a new version from a date; Configuration Changes lists it")
 def t_config_controls(d: Desk):
 	bm, cashier = USERS["bm"], USERS["cashier"]
 	soc = d.get("Society", S["society"])
 	expect_error(lambda: d.save_doc(dict(soc, reference_serial_digits="5")))  # 6 to 10 digits
-	expect_error(lambda: d.save_doc(dict(soc, operating_model="Resale", licence_no="", licence_valid_to="")), "licence")
 	eq((int(soc["enable_payment_channels"]), int(soc["enable_customer_api"]), int(soc["enable_sms"]), int(soc["reference_serial_digits"]), soc["reference_check_digit"]),
 	   (1, 1, 1, 8, "Luhn (mod 10)"), "a society starts with every module on and the format every number had")
 	tax = {"doctype": "Tax", "society": S["society"], "tax_name": "Version Duty", "tax_code": f"VD{RUN}", "rate": "5", "applies_to": "Charge groups",
@@ -3696,6 +3695,205 @@ def t_office_ai_off(d: Desk):
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
 
 
+@case("QA-121", "v1.6 (PAY-01, 03 to 07): a resident pays the amount due online through the society's gateway; it counts on the provider's confirmation, once; a failed try leaves the bill unpaid")
+def t_online_payment(d: Desk):
+	import re
+	from datetime import date
+	from urllib.parse import parse_qs, urlparse
+
+	import requests as _rq
+
+	api, rs = f"{URL}/api/method/utility_billing.api.resident_v1", "utility_billing.utility_billing.residents"
+	soc = S["society"]
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != "Resident App"]
+
+	def app(name, token=None, /, **data):
+		return _rq.post(f"{api}.{name}", headers={"Host": SITE, **({"X-Resident-Token": token} if token else {})}, data=data)
+
+	def ok(r, what):
+		eq(r.status_code, 200, f"{what} ({r.text[:300]})")
+		return r.json()["message"]
+
+	def press(started, result):
+		"""The provider's page as the phone's browser opens it, and one of its buttons."""
+		q = parse_qs(urlparse(started["url"]).query)
+		page = _rq.get(f"{URL}/pay-sandbox", params={"p": q["p"][0], "t": q["t"][0]}, headers={"Host": SITE})
+		eq((page.status_code, "no money is taken" in page.text, started["reference_no"] in page.text), (200, True, True), "the provider's page shows the reference")
+		return _rq.post(f"{URL}/api/method/utility_billing.api.pay_v1.sandbox", headers={"Host": SITE},
+		                data={"payment": q["p"][0], "token": q["t"][0], "result": result})
+
+	gw = None
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": "Resident App", "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		bills = d.call("frappe.client.get_list", doctype="Utility Bill", filters=json.dumps({"society": soc, "docstatus": 1, "status": ["!=", "Superseded"]}),
+		               fields=json.dumps(["name", "connection"]), order_by="billing_month desc, issue_date desc", limit_page_length=1)
+		bill, conn = bills[0]["name"], bills[0]["connection"]
+		ref = d.get("Connection", conn)["reference_no"]
+		asked = ok(app("ask_desk", reference_no=ref, full_name="Payer QA", mobile_no=f"0302{RUN}333", cnic_last4="4321", pin="6283",
+		               device_id=f"QA121-{RUN}", agreed=1), "asked the desk")
+		if asked["houses"][0]["status"] == "Pending":
+			USERS["cmp"].call(f"{rs}.approve", name=asked["houses"][0]["id"])
+		token = asked["token"]
+		# off until the society switches it on and has a gateway (PAY-04)
+		eq(ok(app("pay_options", token, bill=bill), "options while off")["on"], False, "online payment is off by default")
+		d.save_doc(dict(d.get("Society", soc), enable_online_payment=1))
+		gw = d.save_doc({"doctype": "Payment Gateway", "gateway_title": f"QA{RUN} Sandbox", "society": soc, "provider": "Sandbox", "enabled": 1,
+		                 "offer_card": 1, "offer_easypaisa": 1, "secret_key": f"qa-{RUN}-secret"})["name"]
+		o = ok(app("pay_options", token, bill=bill), "options")
+		eq((o["on"], [m["method"] for m in o["methods"]], o["reference_no"]), (True, ["Card", "Easypaisa"], ref), "the society's methods")
+		if not o["amount_due"]:  # the suite's account is paid up: a fee gives it something to pay
+			eq(app("pay_start", token, bill=bill, method="Card").status_code, 417, "nothing is due, so nothing starts")
+			fee_type = _list(d, "Fee Type", [["society", "=", soc], ["enabled", "=", 1]])[0]["name"]
+			d.save_doc({"doctype": "Fee Charge", "connection": conn, "fee_type": fee_type, "amount": 350, "posting_date": date.today().isoformat()}, action="Submit")
+			o = ok(app("pay_options", token, bill=bill), "options with the fee")
+		due = o["amount_due"]
+		eq(due > 0, True, "something is due")
+		# a failed try leaves the bill unpaid (PAY-07)
+		a = ok(app("pay_start", token, bill=bill, method="Easypaisa"), "a try")
+		eq((a["status"], a["amount"]), ("Started", due), "the amount due, in process")
+		eq(press(a, "failed").json()["message"]["status"], "Failed", "the provider says it failed")
+		st = ok(app("pay_status", token, payment=a["payment"]), "status")
+		eq((st["paid"], "unpaid" in (st["message"] or "")), (False, True), "the bill is still unpaid")
+		eq(ok(app("pay_options", token, bill=bill), "options again")["amount_due"], due, "nothing was credited")
+		# a wrong page token is refused
+		bad = _rq.post(f"{URL}/api/method/utility_billing.api.pay_v1.sandbox", headers={"Host": SITE}, data={"payment": a["payment"], "token": "x" * 32, "result": "paid"})
+		eq(bad.status_code, 403, "a made-up page token is refused")
+		# the paid try becomes a receipt, once (PAY-05, 06, 07)
+		b = ok(app("pay_start", token, bill=bill, method="Card"), "another try")
+		eq(ok(app("pay_status", token, payment=b["payment"]), "status")["in_process"], True, "in process until the provider confirms")
+		eq(press(b, "paid").json()["message"]["status"], "Paid", "the provider confirms")
+		st = ok(app("pay_status", token, payment=b["payment"]), "status")
+		eq((st["paid"], bool(st["receipt"])), (True, True), "paid, with its receipt")
+		r = d.get("Payment Receipt", st["receipt"])
+		eq((r["docstatus"], r["amount"], r["mode"], r["payment_channel"]), (1, due, "Card", "Bank / Channel"), "a receipt like any channel payment")
+		eq(len(_list(d, "Payment Receipt", [["channel_txn_id", "=", r["channel_txn_id"]]], ("name",))), 1, "one receipt")
+		eq(ok(app("pay_options", token, bill=bill), "options after")["amount_due"], 0, "nothing is due any more")
+		eq(d.get("Online Payment", b["payment"])["status"], "Paid", "the office sees the payment")
+	finally:
+		if gw:
+			d.save_doc(dict(d.get("Payment Gateway", gw), enabled=0))
+		d.save_doc(dict(d.get("Society", soc), enable_online_payment=0))
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+
+
+@case("QA-122", "v1.6 (FAC-01 to 06, GATE-01 to 06): a house books a facility, the office approves and the fee is charged; a gate pass lets a visitor in once at the guard's phone, and the house is asked about one without a pass")
+def t_facility_and_gate(d: Desk):
+	import secrets
+	from datetime import date, timedelta
+
+	import requests as _rq
+
+	api, fapi = f"{URL}/api/method/utility_billing.api.resident_v1", f"{URL}/api/method/utility_billing.api.field_v1"
+	rs, fc = "utility_billing.utility_billing.residents", "utility_billing.utility_billing.facilities"
+	soc = S["society"]
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != "Resident App"]
+
+	def post(url, token_header=None, token=None, /, **data):
+		headers = {"Host": SITE, **({token_header: token} if token else {})}
+		return _rq.post(url, headers=headers, data={k: (json.dumps(v) if isinstance(v, (list, dict)) else v) for k, v in data.items()})
+
+	def app(name, token=None, /, **data):
+		return post(f"{api}.{name}", "X-Resident-Token", token, **data)
+
+	def phone(name, token=None, /, **data):
+		return post(f"{fapi}.{name}", "X-Field-Token", token, **data)
+
+	def ok(r, what):
+		eq(r.status_code, 200, f"{what} ({r.text[:300]})")
+		return r.json()["message"]
+
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": "Resident App", "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		bills = d.call("frappe.client.get_list", doctype="Utility Bill", filters=json.dumps({"society": soc, "docstatus": 1, "status": ["!=", "Superseded"]}),
+		               fields=json.dumps(["name", "connection"]), order_by="billing_month desc, issue_date desc", limit_page_length=1)
+		conn = bills[0]["connection"]
+		ref = d.get("Connection", conn)["reference_no"]
+		asked = ok(app("ask_desk", reference_no=ref, full_name="Host QA", mobile_no=f"0303{RUN}444", cnic_last4="9876", pin="7394",
+		               device_id=f"QA122-{RUN}", agreed=1), "asked the desk")
+		if asked["houses"][0]["status"] == "Pending":
+			USERS["cmp"].call(f"{rs}.approve", name=asked["houses"][0]["id"])
+		token, house = asked["token"], asked["houses"][0]["house"]
+		# both are off until the society switches them on
+		eq((ok(app("facilities", token, house=house), "facilities while off")["on"], ok(app("gate_passes", token, house=house), "passes while off")["on"]),
+		   (False, False), "off by default")
+		d.save_doc(dict(d.get("Society", soc), enable_facility_booking=1, enable_gate_passes=1))
+		# ---- a facility with a fee, booked from the app, approved by the office
+		fee_type = _list(d, "Fee Type", [["society", "=", soc], ["enabled", "=", 1]])[0]["name"]
+		fac = d.save_doc({"doctype": "Facility", "facility_name": f"QA{RUN} Hall {secrets.token_hex(2)}", "society": soc, "facility_type": "Community hall", "enabled": 1,
+		                  "capacity": 1, "open_from": "09:00:00", "open_to": "22:00:00", "slot_minutes": 60, "max_slots": 4, "needs_approval": 1,
+		                  "who_may_book": "Any resident", "days_ahead": 30, "fee": 1500, "fee_per": "Booking", "fee_type": fee_type, "free_cancel_hours": 24,
+		                  **{day: 1 for day in ("mon", "tue", "wed", "thu", "fri", "sat", "sun")}})["name"]
+		offered = ok(app("facilities", token, house=house), "facilities")
+		eq((offered["on"], any(f["id"] == fac and f["fee"] == 1500 for f in offered["facilities"])), (True, True), "the app lists the facility with its fee")
+		day = (date.today() + timedelta(days=5)).isoformat()
+		slots = ok(app("facility_slots", token, house=house, facility=fac, date=day), "the day's slots")
+		eq((slots["open"], len(slots["slots"]), slots["slots"][2]), (True, 13, {"from": "11:00", "to": "12:00", "free": 1}), "free slots of the day")
+		due_before = ok(app("home", token, house=house), "home")
+		b = ok(app("book_facility", token, house=house, facility=fac, date=day, from_time="11:00", slots=2, guests=30, purpose="Family dinner",
+		           app_id=f"QA122-BOOK-{RUN}"), "a booking")
+		eq((b["status"], b["to"], b["fee"]), ("Requested", "13:00", 1500), "waiting for the office")
+		eq(ok(app("book_facility", token, house=house, facility=fac, date=day, from_time="11:00", slots=2, app_id=f"QA122-BOOK-{RUN}"), "the same again")["id"],
+		   b["id"], "sent twice, booked once")
+		eq(app("book_facility", token, house=house, facility=fac, date=day, from_time="12:00", slots=1, app_id=f"QA122-BOOK2-{RUN}").status_code, 417,
+		   "a taken slot is refused")
+		eq(d.call(f"{fc}.day", facility=fac, date=day)["slots"][2]["free"], 0, "the desk sees the slot as taken")
+		eq(USERS["cmp"].call(f"{fc}.approve", name=b["id"]), "Approved", "the office approves")
+		doc = d.get("Facility Booking", b["id"])
+		eq((doc["status"], bool(doc["fee_charge"]), doc["source"]), ("Approved", True, "App"), "approved, the fee charged to the account")
+		fee = d.get("Fee Charge", doc["fee_charge"])
+		eq((fee["docstatus"], fee["amount"], fee["connection"]), (1, 1500, conn), "the fee is on the house's account")
+		c = ok(app("cancel_booking", token, booking=b["id"], reason="Plans changed"), "cancelled in time")
+		eq((c["status"], c["fee_kept"], d.get("Fee Charge", doc["fee_charge"])["status"]), ("Cancelled", False, "Reversed"), "cancelled in time: the fee comes off")
+		eq(any(n["kind"] == "booking.updated" for n in ok(app("notices", token), "notices")["notices"]), True, "the resident was told")
+		# ---- a gate pass, checked at the guard's phone
+		p = ok(app("new_gate_pass", token, house=house, kind="Visitor", name="Guest QA", mobile="0300-555 1212", vehicle="qa-9090", app_id=f"QA122-PASS-{RUN}"), "a pass")
+		eq((len(p["code"]), p["qr"], p["status"], p["vehicle"]), (6, f"UMSGP:{soc}:{p['code']}", "Active", "QA9090"), "the pass with its code and QR text")
+		pw = secrets.token_urlsafe(16) + "!9a"
+		d.save_doc(dict(d.get("User", EMAIL["guard"]), new_password=pw))
+		signed = ok(phone("login", usr=EMAIL["guard"], pwd=pw, device_id=f"QA122-G-{RUN}", device_name="Gate phone"), "the guard signs in")
+		gt = signed["token"]
+		eq(signed["tabs"], {"readings": False, "jobs": False, "gate": True}, "the gate tab only")
+		sync = ok(phone("gate_sync", gt, society=soc), "the guard's list")
+		eq((any(x["code"] == p["code"] for x in sync["passes"]), any(h["house"] == house for h in sync["houses"])), (True, True), "the pass and the houses are on the phone")
+		res = ok(phone("gate_events", gt, society=soc, events=[{"event_id": f"QA122-IN-{RUN}-1", "action": "in", "code": p["code"]}]), "an entry")["results"][0]
+		eq((res["status"], res["warning"]), ("recorded", None), "the visitor is let in")
+		eq(ok(phone("gate_events", gt, society=soc, events=[{"event_id": f"QA122-IN-{RUN}-1", "action": "in", "code": p["code"]}]), "again")["results"][0]["status"],
+		   "duplicate", "uploaded twice, recorded once")
+		eq(d.get("Gate Pass", p["id"])["status"], "Used", "a one-time pass is used up")
+		ok(phone("gate_events", gt, society=soc, events=[{"event_id": f"QA122-OUT-{RUN}-1", "action": "out", "entry_event_id": f"QA122-IN-{RUN}-1"}]), "the exit")
+		entry = d.get("Gate Entry", res["entry"])
+		eq((entry["entry_type"], entry["visitor_name"], bool(entry["time_out"])), ("Pass", "Guest QA", True), "the gate log has the visit, in and out")
+		# ---- a visitor without a pass: the house answers
+		q = ok(phone("gate_ask", gt, society=soc, event_id=f"QA122-ASK-{RUN}-1", house=house, visitor_name="Courier QA", kind="Delivery"), "the guard asks")
+		eq((q["status"], q["residents_told"] >= 1), ("Waiting", True), "the house is asked")
+		eq([x["id"] for x in ok(app("gate_questions", token), "questions")["questions"]], [q["id"]], "the resident sees the question")
+		eq(ok(app("gate_answer", token, question=q["id"], allow=1), "the answer")["status"], "Allowed", "the resident lets them in")
+		eq(ok(phone("gate_answers", gt, society=soc, requests=[q["id"]]), "answers")["requests"][0]["status"], "Allowed", "the guard sees the answer")
+		log = d.call("frappe.desk.query_report.run", report_name="Gate Log", filters=json.dumps({"society": soc}))
+		eq(any(r.get("visitor_name") == "Guest QA" for r in log["result"] if isinstance(r, dict)), True, "the Gate Log report lists the visit")
+		eq(phone("gate_sync", ok(_rq.post(f"{fapi}.login", headers={"Host": SITE}, data={"usr": EMAIL["guard"], "pwd": pw, "device_id": f"QA122-G2-{RUN}"}),
+		                         "a second phone")["token"], society="QA-ISO").status_code, 403, "another society's gate is refused")
+	finally:
+		d.save_doc(dict(d.get("Society", soc), enable_facility_booking=0, enable_gate_passes=0))
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+
+
+@case("QA-123", "v1.6 (WEB-01, 06): the residents' portal is served without a sign-in, names no platform, and a signed-out caller gets nothing from the API")
+def t_portal_page(d: Desk):
+	import requests as _rq
+
+	page = _rq.get(f"{URL}/portal", headers={"Host": SITE})
+	eq((page.status_code, "ub_portal.js?v=" in page.text, "frappe" in page.text.lower(), "erpnext" in page.text.lower()), (200, True, False, False),
+	   "the page, its script and no platform name")
+	js = _rq.get(f"{URL}/assets/utility_billing/js/ub_portal.js", headers={"Host": SITE})
+	eq((js.status_code, 'credentials: "omit"' in js.text), (200, True), "the script is served and sends no cookies")
+	api = f"{URL}/api/method/utility_billing.api.resident_v1"
+	eq(_rq.post(f"{api}.houses", headers={"Host": SITE}).status_code in (401, 403), True, "no token, no data")
+	eq(_rq.post(f"{api}.pay_qr", headers={"Host": SITE, "X-Resident-Token": "not-a-token"}, data={"bill": "X"}).status_code in (401, 403), True, "a wrong token is refused")
+
+
 # ---------------------------------------------------------------- runner
 def main():
 	global RUN
@@ -3718,6 +3916,7 @@ def main():
 	make_user(d, "cmp", ["Complaint Officer"])
 	make_user(d, "fld", ["Field Staff"])
 	make_user(d, "sup", ["Complaint Supervisor"])
+	make_user(d, "guard", ["Gate Guard"])
 	results = []
 	for qa_id, req, fn in CASES:
 		try:

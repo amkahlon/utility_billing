@@ -128,7 +128,9 @@ GROUPS = [
 	             ("DocType", "Billing Account"), ("DocType", "Service Agreement")]),
 	("Payments", [("Page", "ub-cash", "Cash Counter"), ("DocType", "Cashier Day"), ("DocType", "Payment Receipt"), ("DocType", "Fee Charge"),
 	              ("DocType", "Account Adjustment"), ("DocType", "Refund"), ("DocType", "Settlement File"),
-	              ("DocType", "Suspense Payment"), ("DocType", "Customer Ledger Entry")]),
+	              ("DocType", "Suspense Payment"), ("DocType", "Customer Ledger Entry"),
+	              # online payment (v1.6): each try a resident made, and the society's own merchant accounts
+	              ("DocType", "Online Payment", "Online Payments"), ("DocType", "Payment Gateway", "Payment Gateways")]),
 	("Messages", [("DocType", "Message Log"), ("DocType", "Broadcast"), ("DocType", "Notification Template"), ("DocType", "Messaging Provider")]),
 	("Service Requests", [("DocType", "Service Request"), ("DocType", "Service Request Type")]),
 	# complaint management (increment 87): shown only where the licence has Complaints and Field Jobs
@@ -139,7 +141,11 @@ GROUPS = [
 	                ("DocType", "Store Part Movement", "Parts Received and Issued")]),
 	# the resident app (increment 91): residents, their houses (the desk's approvals) and phones
 	("Resident App", [("DocType", "Resident House", "House Links"), ("DocType", "Resident", "Residents"), ("DocType", "Resident Phone", "Residents' Phones"),
-	                  ("DocType", "Resident Notice", "Notices to Residents")]),
+	                  ("DocType", "Resident Notice", "Notices to Residents"),
+	                  # v1.6: facility booking and the gate, switched on per society
+	                  ("DocType", "Facility Booking", "Facility Bookings"), ("DocType", "Facility", "Facilities"),
+	                  ("DocType", "Gate Pass", "Gate Passes"), ("DocType", "Gate Entry", "Gate Log"), ("DocType", "Gate Request", "Questions from the Gate"),
+	                  ("DocType", "Blocked Visitor", "Blocked Visitors")]),
 	("Corrections", [("DocType", "Bill Revision"), ("DocType", "Due Date Extension"), ("DocType", "Bill Dispute"), ("DocType", "Court Hold"), ("DocType", "Bulk Adjustment"),
 	               ("DocType", "Installment Plan"), ("DocType", "Write Off")]),
 	("Recovery", [("Page", "ub-recovery", "Defaulters and Recovery"), ("DocType", "Recovery Case"), ("DocType", "Recovery Run"),

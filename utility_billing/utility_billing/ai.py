@@ -26,7 +26,8 @@ from utility_billing.utility_billing import rights
 FEATURES = {"Insights": "enable_insights", "Ask": "enable_ask", "Anomaly": "enable_anomaly"}
 # v1.5: help for the office (ai_office.py). The same add-on, switches and limits; kept apart from the three analytics features.
 OFFICE_FEATURES = {"Triage": "enable_triage", "Photo check": "enable_photo_check"}
-SWITCHES = {**FEATURES, **OFFICE_FEATURES}
+RESIDENT_FEATURES = {"Bill assistant": "enable_bill_assistant"}  # v1.6: asked by residents in their app (ai_resident.py)
+SWITCHES = {**FEATURES, **OFFICE_FEATURES, **RESIDENT_FEATURES}
 PRICE = {"claude-opus-5-5": (4, 20), "claude-sonnet-5-5": (2, 10), "claude-haiku-5-5": (0.10, 0.50), "claude-fable-5-2": (8, 40)}  # USD per 1M tokens
 PRIVATE_FIELDS = {"consumer_name", "owner_name", "mobile_no", "phone", "email", "id_number", "cnic", "address", "assigned_to"}
 FALLBACK_BETA = "server-side-fallback-2026-07-01"
@@ -85,8 +86,9 @@ def calls_today(society, user) -> int:
 	                             and status not in ('Limit reached', 'Not licensed')""", (society, user, getdate(nowdate())))[0][0])
 
 
-def limit_refusal(s, society) -> str | None:
-	"""Why the society's own limits stop a call now, or None."""
+def limit_refusal(s, society, per_user=True) -> str | None:
+	"""Why the society's own limits stop a call now, or None. `per_user` off: the staff's daily limit isn't applied (a resident's
+	question has its own daily limit)."""
 	calls, cost = month_usage(society)
 	if cint(s.monthly_call_limit) and calls >= cint(s.monthly_call_limit):
 		return _("This month's limit of {0} AI calls is used up.").format(cint(s.monthly_call_limit))
@@ -95,7 +97,7 @@ def limit_refusal(s, society) -> str | None:
 		if whose == "add-on":
 			return _("This month's AI use included in the AI Add-on (USD {0}) is used up.").format(f"{limit:,.2f}")
 		return _("This month's AI cost limit of USD {0} is used up.").format(f"{limit:,.2f}")
-	if cint(s.daily_calls_per_user) and calls_today(society, frappe.session.user) >= cint(s.daily_calls_per_user):
+	if per_user and cint(s.daily_calls_per_user) and calls_today(society, frappe.session.user) >= cint(s.daily_calls_per_user):
 		return _("You have used today's {0} AI calls; ask again tomorrow.").format(cint(s.daily_calls_per_user))
 	return None
 
@@ -160,7 +162,7 @@ def client_for(key):
 	return anthropic.Anthropic(api_key=key, timeout=90.0, max_retries=2)
 
 
-def call(society, feature, system, messages, tools=None, max_tokens=4000, question=None):
+def call(society, feature, system, messages, tools=None, max_tokens=4000, question=None, per_user=True):
 	"""One request to Claude for a society, within its settings and limit; returns the response. Logs every outcome."""
 	import anthropic  # noqa: PLC0415
 
@@ -178,7 +180,7 @@ def call(society, feature, system, messages, tools=None, max_tokens=4000, questi
 		if source == licensing.SOFTVERX_KEY:
 			raise AIError(_("The AI Add-on is on the SoftVerx key, but this site hasn't received it yet. Read the AI Add-on again in Licence Settings."))
 		raise AIError(_("Enter the society's Anthropic API key in AI Settings first."))
-	stopped = limit_refusal(s, society)
+	stopped = limit_refusal(s, society, per_user=per_user)
 	if stopped:
 		log(society, feature, "Limit reached", question=question, error=stopped)
 		raise AIError(stopped)

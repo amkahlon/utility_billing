@@ -38,9 +38,10 @@ from frappe.utils.password import check_password
 from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 ROLE = "Meter Reader"
 FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
+GUARD_ROLE = "Gate Guard"  # v1.6: the gate's guards, who check passes and keep the gate log
 JOBS_REFRESH_MINUTES = 5  # how often the app asks for its jobs while it has a signal (also with pushes, as a fallback)
 FEEDS = {"Present Reading": "present_reading", "Export Reading": "present_export_reading", "Maximum Demand (kW)": "mdi_kw"}
 CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT TOU": "LT_TOU", "Bidirectional": "BIDIRECTIONAL",
@@ -203,8 +204,11 @@ def tabs_of(user) -> dict:
 	from utility_billing.utility_billing import licensing  # noqa: PLC0415
 
 	roles = set(frappe.get_roles(user))
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
 	return {"readings": ROLE in roles and licensing.module_on(licensing.METER_APP),
-	        "jobs": FIELD_ROLE in roles and licensing.module_on(licensing.COMPLAINTS)}
+	        "jobs": FIELD_ROLE in roles and licensing.module_on(licensing.COMPLAINTS),
+	        "gate": GUARD_ROLE in roles and gate.any_on()}
 
 
 def _require_access(user, not_staff) -> dict:
@@ -213,11 +217,12 @@ def _require_access(user, not_staff) -> dict:
 	from utility_billing.utility_billing import licensing  # noqa: PLC0415
 
 	roles = set(frappe.get_roles(user))
-	if not roles & {ROLE, FIELD_ROLE}:
+	if not roles & {ROLE, FIELD_ROLE, GUARD_ROLE}:
 		_refuse(not_staff)
 	tabs = tabs_of(user)
 	if not any(tabs.values()):
-		_refuse(licensing.module_refusal(licensing.METER_APP if ROLE in roles else licensing.COMPLAINTS))
+		module = licensing.METER_APP if ROLE in roles else licensing.COMPLAINTS if FIELD_ROLE in roles else licensing.RESIDENT_APP
+		_refuse(licensing.module_refusal(module) or _("Gate passes aren't switched on for any society."))
 	return tabs
 
 
@@ -233,7 +238,8 @@ def _require_module():
 def _need(device, tab):
 	"""A method of one tab, called by a user without it (the app hides the tab, so this is a stale or foreign call)."""
 	if not (device.get("tabs") or {}).get(tab):
-		frappe.throw(_("This user doesn't read meters.") if tab == "readings" else _("This user doesn't work field jobs."), frappe.PermissionError)
+		frappe.throw({"readings": _("This user doesn't read meters."), "gate": _("This user doesn't work at the gate.")}.get(
+			tab, _("This user doesn't work field jobs.")), frappe.PermissionError)
 
 
 def _rate_ok(device) -> bool:
@@ -916,3 +922,48 @@ def job_attachment(device, job=None):
 		return {"job": doc.name, "content_b64": None}
 	f = frappe.get_doc("File", {"file_url": doc.resident_photo})
 	return {"job": doc.name, "file_name": f.file_name, "content_b64": base64.b64encode(f.get_content()).decode()}
+
+
+# ---------------------------------------------------------------- the gate (1.6.0; GATE-03 to 05)
+@endpoint
+def gate_sync(device, society=None):
+	"""What a guard's phone keeps so the gate works without internet: `passes` of today and tomorrow (each with its `code`, the
+	`qr` text "UMSGP:<society>:<code>", the visitor, the window, `recurring` with its `days`), the `blocked` list, the society's
+	`houses` (for a visitor without a pass) and who is still `inside`. Ask again every few minutes while there is a signal."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	_need(device, "gate")
+	return {**gate.sync(device.user, society), "api_version": VERSION, "tabs": device.tabs}
+
+
+@endpoint
+def gate_events(device, events=None, society=None):
+	"""Entries and exits, each under the phone's own event_id (the same id again answers "duplicate"). An entry: {event_id,
+	action "in", at, code} for a pass, or {event_id, action "in", at, house, visitor_name, visitor_phone, vehicle_no, kind, request}
+	for a visitor without one (`request` is the id `gate_ask` answered). An exit: {event_id, action "out", at, entry_event_id}.
+	Answers one result per event: status recorded, duplicate or error, with a `warning` to show the guard (a blocked visitor, a
+	pass that wasn't valid)."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	_need(device, "gate")
+	s = gate.society_of_guard(device.user, society)
+	return {"results": [gate.record(device.user, s, e) for e in _list(events)[:200] if isinstance(e, dict)]}
+
+
+@endpoint
+def gate_ask(device, event_id=None, house=None, visitor_name=None, visitor_phone=None, vehicle_no=None, kind=None, society=None):
+	"""Ask a house about a visitor without a pass. The house's residents get a notice; `residents_told` 0 means nobody there has the
+	app, so the guard decides. Then ask `gate_answers` until the status is no longer Waiting (it turns to "No answer" by itself)."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	_need(device, "gate")
+	return gate.ask(device.user, gate.society_of_guard(device.user, society), event_id, house, visitor_name, visitor_phone, vehicle_no, kind)
+
+
+@endpoint
+def gate_answers(device, requests=None, society=None):
+	"""Where the questions in `requests` (their ids) stand: Waiting, Allowed, Refused or No answer."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	_need(device, "gate")
+	return {"requests": gate.answers(gate.society_of_guard(device.user, society), _list(requests))}

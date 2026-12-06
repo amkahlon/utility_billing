@@ -19,6 +19,7 @@ COMPLAINT_OFFICER = "tst.complaint.officer@example.com"
 COMPLAINT_SUPERVISOR = "tst.complaint.supervisor@example.com"
 FIELD_STAFF = "tst.field.staff@example.com"
 FIELD_STAFF_2 = "tst.field.staff2@example.com"
+GATE_GUARD = "tst.gate.guard@example.com"
 
 USERS = {
 	BILLING_MANAGER: ["Billing Manager"],
@@ -36,6 +37,7 @@ USERS = {
 	COMPLAINT_SUPERVISOR: ["Complaint Supervisor"],
 	FIELD_STAFF: ["Field Staff"],
 	FIELD_STAFF_2: ["Field Staff"],
+	GATE_GUARD: ["Gate Guard"],
 }
 
 
