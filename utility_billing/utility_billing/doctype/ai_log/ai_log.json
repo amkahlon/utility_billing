@@ -34,7 +34,7 @@
    "fieldname": "feature",
    "fieldtype": "Select",
    "label": "Feature",
-   "options": "Insights\nAsk\nAnomaly\nTriage\nPhoto check",
+   "options": "Insights\nAsk\nAnomaly\nTriage\nPhoto check\nBill assistant",
    "in_list_view": 1,
    "in_standard_filter": 1
   },

@@ -11,6 +11,7 @@
   "enable_anomaly",
   "enable_triage",
   "enable_photo_check",
+  "enable_bill_assistant",
   "cb1",
   "send_names",
   "monthly_call_limit",
@@ -23,6 +24,7 @@
   "monthly_cost_limit",
   "warn_at_percent",
   "daily_calls_per_user",
+  "resident_daily_questions",
   "max_tokens_per_call",
   "log_retention_months",
   "licence_html"
@@ -74,6 +76,13 @@
    "label": "Second Look at Meter Photos",
    "default": "0",
    "description": "In the reading review, reads the meter from the photo of a typed or unsure reading. It never changes the reading."
+  },
+  {
+   "fieldname": "enable_bill_assistant",
+   "fieldtype": "Check",
+   "label": "Bill Assistant for Residents",
+   "default": "0",
+   "description": "In the resident app and portal: answers a resident's questions about their own bills, readings and payments, in English or Urdu. It never changes anything."
   },
   {
    "fieldname": "cb1",
@@ -147,6 +156,14 @@
    "fieldtype": "Int",
    "label": "Daily Calls per User",
    "description": "Empty: no limit per user."
+  },
+  {
+   "fieldname": "resident_daily_questions",
+   "fieldtype": "Int",
+   "label": "Questions per Resident per Day",
+   "non_negative": 1,
+   "depends_on": "enable_bill_assistant",
+   "description": "Empty: 10."
   },
   {
    "fieldname": "max_tokens_per_call",

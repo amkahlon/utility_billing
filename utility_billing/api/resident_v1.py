@@ -1048,3 +1048,28 @@ def gate_log(phone, house=None):
 	                      fields=["name", "kind", "visitor_name", "vehicle_no", "time_in", "time_out", "entry_type"], order_by="time_in desc", limit=100)
 	return {"entries": [{"id": r.name, "kind": r.kind, "name": r.visitor_name, "vehicle": r.vehicle_no, "in": str(r.time_in), "out": str(r.time_out or ""),
 	                     "let_in_by": r.entry_type} for r in rows]}
+
+
+# ---------------------------------------------------------------- the bill assistant (1.6.0; FS-AI-02)
+@endpoint
+def bill_assistant(phone, house=None):
+	"""Whether the house's society offers the bill assistant (`on`), and how many questions this resident has left today."""
+	from utility_billing.utility_billing import ai_resident  # noqa: PLC0415
+
+	_conns, society = _house_society(phone, house)
+	on = ai_resident.is_on(society)
+	return {"on": on, "left_today": ai_resident.left_today(society, phone.resident) if on else 0, "question_max": ai_resident.QUESTION_MAX}
+
+
+@endpoint
+def ask_bill(phone, house=None, question=None):
+	"""Ask about the house's own bills, readings, payments and charges, in English, Urdu or Roman Urdu. Answers {answer, refused,
+	left_today}: `refused` true means the assistant couldn't answer reliably and `answer` says to ask the office. Off, or today's
+	questions used up: 417 with the reason."""
+	from utility_billing.utility_billing import ai, ai_resident  # noqa: PLC0415
+
+	conns, society = _house_society(phone, house)
+	try:
+		return ai_resident.ask(society, phone.resident, conns, question)
+	except ai.AIError as e:
+		frappe.throw(str(e))
