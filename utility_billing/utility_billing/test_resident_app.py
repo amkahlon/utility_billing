@@ -53,7 +53,7 @@ class UnitTestResidentRules(UnitTestCase):
 		self.assertFalse(notify_engine.accepts("App", {"notify_app": 1, "app_installed": 0}))
 		self.assertNotIn("outage.notice", resident_notices.MUTABLE)
 		self.assertIn("reminder.due", resident_notices.MUTABLE)
-		self.assertEqual(api.VERSION, "1.6.1")
+		self.assertEqual(api.VERSION, "1.7.0")
 
 
 class ResidentCase(BillingCase):
@@ -255,7 +255,9 @@ class IntegrationTestHouseAndBills(ResidentCase):
 		bill = frappe.get_doc("Utility Bill", self.bill_name)
 		self.assertEqual((acc["reference_no"], acc["bill"]["id"], acc["bill"]["payable_by_due_date"], acc["bill"]["paid"], acc["owed_now"]),
 		                 (self.ref, bill.name, bill.payable_within_due, False, 1104))
-		self.assertEqual(acc["bill"]["payable_today"], bill_print.payable_on(bill))
+		# v1.7: what is payable now (Rs 1,104 is left of the bill), not the bill's printed amount
+		self.assertEqual((acc["bill"]["payable_today"], acc["due_now"]), (1104, {"amount": 1104, "why": "changed", "down_payment": 0}))
+		self.assertGreater(bill_print.payable_on(bill), 1104)
 		self.assertTrue(acc["last_payment"]["receipt"])
 		self.assertEqual([b["id"] for b in self.call(api.bills, token, account=self.conn)["bills"]], [bill.name])
 		pdf = base64.b64decode(self.call(api.bill_pdf, token, bill=bill.name)["content_b64"])
@@ -263,7 +265,7 @@ class IntegrationTestHouseAndBills(ResidentCase):
 		(rec,) = self.call(api.receipts, token, account=self.conn)["receipts"]
 		self.assertTrue(base64.b64decode(self.call(api.receipt_pdf, token, receipt=rec["id"])["content_b64"]).startswith(b"%PDF"))
 		pay = self.call(api.pay_info, token, bill=bill.name)
-		self.assertEqual((pay["reference_no"], pay["qr"], pay["amount_today"]), (self.ref, self.ref, bill_print.payable_on(bill)))
+		self.assertEqual((pay["reference_no"], pay["qr"], pay["amount_today"], pay["down_payment"]), (self.ref, self.ref, 1104, 0))
 		# another house's bill and account are refused (SEC-01)
 		other = frappe.get_doc({"doctype": "Connection", "society": SOC, "consumer": frappe.get_doc({"doctype": "Consumer", "consumer_name": "Neighbour"}).insert().name,
 		                        "property": frappe.get_doc({"doctype": "Property", "society": SOC, "property_no": "N 2309"}).insert().name,

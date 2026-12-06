@@ -298,6 +298,8 @@ def ensure_roles_and_workflows():
 		if not frappe.db.exists("Role", row["name"]):
 			doc = {k: v for k, v in row.items() if k not in ("modified", "docstatus")}
 			frappe.get_doc(doc).insert(ignore_permissions=True)
+			if not row.get("desk_access"):  # a role for the apps only (Board Member): the platform's default is desk access
+				frappe.db.set_value("Role", row["name"], "desk_access", 0)
 	workflows = json.load(open(os.path.join(folder, "workflows.json")))
 	# On a new site this runs before the app's fixtures are loaded, so the states and actions the workflows name aren't there yet
 	# (found by the first CI run, 2026-11-18: the install failed on a fresh site). The fixtures fill in their styles afterwards.

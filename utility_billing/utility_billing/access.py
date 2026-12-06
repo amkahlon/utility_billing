@@ -236,6 +236,8 @@ def mask_rows(rows, user=None):
 def _pending(doctype):
 	if not frappe.db.table_exists(doctype) or not frappe.get_meta(doctype).has_field("workflow_state"):
 		return []
+	if not frappe.has_permission(doctype, "read"):  # v1.7: what a user can't read they can't approve (an error before, for an Accounts Officer)
+		return []
 	fields = ["name", "modified", "owner"] + [f for f in ("society", "requested_by", "requested_on") if frappe.get_meta(doctype).has_field(f)]
 	title = frappe.get_meta(doctype).title_field
 	if title:

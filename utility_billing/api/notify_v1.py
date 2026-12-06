@@ -87,6 +87,7 @@ def payment_notification(client, transaction_id, amount, reference_no=None, paid
 			                    "remarks": _("Notified by {0}").format(client.name) + (f"; {cstr(payer_name)[:60]}" if payer_name else "")})
 			r.flags.api_client = client.name
 			r.flags.ignore_permissions = True
+			r.flags.money_taken = True  # v1.7: the bank or wallet has already taken it
 			r.insert()
 			r.submit()
 			return {"status": POSTED, "receipt": r.name, "reference_no": ref, "amount": amount,

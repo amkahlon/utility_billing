@@ -38,10 +38,13 @@ from frappe.utils.password import check_password
 from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 ROLE = "Meter Reader"
 FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
 GUARD_ROLE = "Gate Guard"  # v1.6: the gate's guards, who check passes and keep the gate log
+BOARD_ROLE = "Board Member"  # v1.7: reads the figures, Insights and board packs on the phone; approves nothing, has no desk
+# v1.7 (FS-MGT-01): who gets the manage tab. Part of the base product, no licence module (user, 2026-12-06: "Part of base")
+MANAGE_ROLES = ("General Manager", "Billing Manager", "Management", "Accounts Officer", "Society Admin", BOARD_ROLE)
 JOBS_REFRESH_MINUTES = 5  # how often the app asks for its jobs while it has a signal (also with pushes, as a fallback)
 FEEDS = {"Present Reading": "present_reading", "Export Reading": "present_export_reading", "Maximum Demand (kW)": "mdi_kw"}
 CATEGORIES = {"Single Phase": "SINGLE_PHASE", "Three Phase": "THREE_PHASE", "LT TOU": "LT_TOU", "Bidirectional": "BIDIRECTIONAL",
@@ -208,7 +211,8 @@ def tabs_of(user) -> dict:
 
 	return {"readings": ROLE in roles and licensing.module_on(licensing.METER_APP),
 	        "jobs": FIELD_ROLE in roles and licensing.module_on(licensing.COMPLAINTS),
-	        "gate": GUARD_ROLE in roles and gate.any_on()}
+	        "gate": GUARD_ROLE in roles and gate.any_on(),
+	        "manage": bool(roles & set(MANAGE_ROLES))}  # v1.7: an app that doesn't know the key ignores it
 
 
 def _require_access(user, not_staff) -> dict:
@@ -217,7 +221,7 @@ def _require_access(user, not_staff) -> dict:
 	from utility_billing.utility_billing import licensing  # noqa: PLC0415
 
 	roles = set(frappe.get_roles(user))
-	if not roles & {ROLE, FIELD_ROLE, GUARD_ROLE}:
+	if not roles & {ROLE, FIELD_ROLE, GUARD_ROLE, *MANAGE_ROLES}:
 		_refuse(not_staff)
 	tabs = tabs_of(user)
 	if not any(tabs.values()):
@@ -238,7 +242,8 @@ def _require_module():
 def _need(device, tab):
 	"""A method of one tab, called by a user without it (the app hides the tab, so this is a stale or foreign call)."""
 	if not (device.get("tabs") or {}).get(tab):
-		frappe.throw({"readings": _("This user doesn't read meters."), "gate": _("This user doesn't work at the gate.")}.get(
+		frappe.throw({"readings": _("This user doesn't read meters."), "gate": _("This user doesn't work at the gate."),
+		              "manage": _("This user has no management role.")}.get(
 			tab, _("This user doesn't work field jobs.")), frappe.PermissionError)
 
 
@@ -277,8 +282,11 @@ def endpoint(fn):
 
 
 @frappe.whitelist(allow_guest=True, methods=["POST"])
-def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None):
-	"""Sign a meter reader in on one phone. Wrong passwords count towards the site's lock-out, as on the sign-in page."""
+def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None, otp=None):
+	"""Sign a meter reader in on one phone. Wrong passwords count towards the site's lock-out, as on the sign-in page.
+
+	v1.7 (FS-MGT-08): a user with the manage tab whose role has two-factor sign-in on at the desk also sends `otp`, the code from
+	their authenticator app. Without it the answer is {"otp_needed": true} and no token; the app asks for the code and calls again."""
 	usr, device_id = cstr(usr).strip(), cstr(device_id).strip()[:64]
 	if not usr or not pwd or not device_id:
 		frappe.throw(_("Send the user ID, the password and the phone's ID."))
@@ -291,13 +299,17 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 	except frappe.AuthenticationError:
 		tracker.add_failure_attempt()
 		frappe.throw(_("Wrong user ID or password."), frappe.AuthenticationError)
-	tracker.add_success_attempt()
 	if not cint(frappe.db.get_value("User", user, "enabled")):
 		_refuse(_("This user isn't a meter reader."))
 	tabs = _require_access(user, _("This user isn't a meter reader or field staff."))
 	existing = frappe.db.get_value("Reader Phone", {"user": user, "device_id": device_id}, ["name", "status"], as_dict=True)
 	if existing and existing.status == "Revoked":
 		_refuse(_("This phone has been blocked. Ask your supervisor."))
+	if tabs.get("manage") and second_factor_on(user):
+		if not cstr(otp).strip():
+			return {"otp_needed": True, "method": "OTP App", "api_version": VERSION}
+		check_code(user, otp, tracker)
+	tracker.add_success_attempt()  # after the code (v1.7): a right password alone doesn't clear the count of wrong codes
 	token = frappe.generate_hash(length=48)
 	days = settings().token_days or 30
 	values = {"device_name": cstr(device_name)[:140] or None, "app_version": cstr(app_version)[:40] or None, "status": "Active",
@@ -308,6 +320,27 @@ def login(usr=None, pwd=None, device_id=None, device_name=None, app_version=None
 		frappe.get_doc({"doctype": "Reader Phone", "user": user, "device_id": device_id, **values}).insert(ignore_permissions=True)
 	return {"token": token, "user": user, "full_name": frappe.db.get_value("User", user, "full_name"), "expires_on": str(values["expires_on"]),
 	        "server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "tabs": tabs}
+
+
+def second_factor_on(user) -> bool:
+	"""Two-factor sign-in is on at the desk for one of the user's roles (FS-ACC-09), so the phone asks for the code too."""
+	from frappe import twofactor  # noqa: PLC0415
+
+	return bool(cint(frappe.db.get_single_value("System Settings", "enable_two_factor_auth")) and twofactor.two_factor_is_enabled_for_(user))
+
+
+def check_code(user, otp, tracker=None):
+	"""The authenticator app's code for the user, right now (one step either side for a slow clock). A wrong code counts towards
+	the lock-out like a wrong password. A user who never set the authenticator up does that at the desk first."""
+	import pyotp  # noqa: PLC0415
+	from frappe import twofactor  # noqa: PLC0415
+
+	if not twofactor.get_default(user + "_otplogin"):
+		_refuse(_("Set up your authenticator app first: sign in to Smart UMS in a browser once, then sign in here."))
+	if not pyotp.TOTP(twofactor.get_otpsecret_for_(user)).verify(re.sub(r"\D", "", cstr(otp)), valid_window=1):
+		if tracker:
+			tracker.add_failure_attempt()
+		frappe.throw(_("Wrong code. Use the 6 digits your authenticator app shows now."), frappe.AuthenticationError)
 
 
 @endpoint

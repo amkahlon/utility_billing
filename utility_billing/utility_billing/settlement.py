@@ -262,6 +262,7 @@ def post_unrecorded(doc):
 			r = frappe.get_doc({"doctype": "Payment Receipt", "reference_no": row.reference_no.strip(), "payment_channel": "Bank / Channel",
 			                    "payment_date": row.paid_on, "amount": row.amount, "mode": doc.mode, "channel_txn_id": row.txn_id,
 			                    "remarks": _("From settlement file {0}").format(doc.name)})
+			r.flags.money_taken = True  # v1.7: the bank has already taken it
 			r.insert()
 			r.submit()
 			row.receipt, row.recorded_amount, row.result, row.action_taken = r.name, flt(row.amount), "Matched", "Posted"
@@ -306,6 +307,7 @@ def match_suspense(s, connection):
 		frappe.throw(_("Posting the payment needs an Accounts Officer."), frappe.PermissionError)
 	r = frappe.get_doc({"doctype": "Payment Receipt", "reference_no": c.reference_no, "payment_channel": "Bank / Channel", "payment_date": s.payment_date,
 	                    "amount": s.amount, "mode": s.mode, "channel_txn_id": s.channel_txn_id, "remarks": _("From suspense {0}").format(s.name)})
+	r.flags.money_taken = True  # v1.7: the bank has already taken it
 	r.insert()
 	r.submit()
 	s.status, s.matched_connection, s.payment_receipt = "Matched", connection, r.name

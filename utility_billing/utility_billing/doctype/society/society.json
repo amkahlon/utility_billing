@@ -430,12 +430,13 @@
    "fieldtype": "Check",
    "label": "Residents May Pay Another Amount",
    "default": "0",
-   "depends_on": "enable_online_payment",
-   "description": "Off: only the amount due is taken."
+   "hidden": 1,
+   "description": "Not used since v1.7: only the amount due is taken."
   },
   {
    "fieldname": "online_minimum",
    "fieldtype": "Currency",
+   "hidden": 1,
    "label": "Smallest Online Payment",
    "depends_on": "eval:doc.enable_online_payment && doc.online_other_amount",
    "non_negative": 1
@@ -832,8 +833,10 @@
   },
   {
    "default": "1",
+   "description": "Not used since v1.7: no society takes part payments (account.part_payments). Kept, hidden, for the unit tests of the ledger.",
    "fieldname": "allow_part_payment",
    "fieldtype": "Check",
+   "hidden": 1,
    "label": "Allow Part Payments"
   },
   {
@@ -1470,7 +1473,7 @@
  "image_field": "logo",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-05 23:30:00.000000",
+ "modified": "2026-12-06 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Society",

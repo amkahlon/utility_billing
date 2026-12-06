@@ -240,28 +240,24 @@ def fee_for(gw, amount) -> float:
 
 
 def options(society, amount_due) -> dict:
-	soc = frappe.get_cached_doc("Society", society)
-	return {"on": bool(gateways(society)), "amount_due": flt(amount_due, 2), "other_amount": bool(cint(soc.get("online_other_amount"))),
-	        "minimum": flt(soc.get("online_minimum")),
+	# v1.7: only the amount due is taken; the two keys stay for apps made before it
+	return {"on": bool(gateways(society)), "amount_due": flt(amount_due, 2), "other_amount": False, "minimum": 0.0,
 	        "methods": [{"method": m, "fee": fee_for(gw, amount_due), "fee_added": gw.fee_handling == ADDED_FEE, "fee_percent": flt(gw.fee_percent),
 	                     "fee_fixed": flt(gw.fee_fixed), "fee_cap": flt(gw.fee_cap), "test": gw.environment != "Live"} for m, gw in gateways(society).items()]}
 
 
 # ---------------------------------------------------------------- a try at paying
-def start(resident, society, reference_no, bill, amount_due, method, amount=None, source="App"):
+def start(resident, society, reference_no, bill, amount_due, method, amount=None, source="App", down_payment=0):
 	"""Open an Online Payment and say where to send the resident. `reference_no` is the account's reference number, or a billing
-	account's number; the caller has checked it is the resident's."""
+	account's number; the caller has checked it is the resident's. The amount is the amount due, or the down payment of an
+	installment plan that waits for it."""
 	gw = gateways(society).get(method)
 	if not gw:
 		frappe.throw(_("{0} isn't offered for this society.").format(_(method or "This method")))
-	soc = frappe.get_cached_doc("Society", society)
 	amount_due = flt(amount_due, 2)
 	amount = amount_due if amount in (None, "") else flt(amount, 2)
-	if amount != amount_due:
-		if not cint(soc.get("online_other_amount")):
-			frappe.throw(_("Pay the amount due, {0}.").format(fmt_money(amount_due, currency="PKR")))
-		if amount < flt(soc.get("online_minimum")):
-			frappe.throw(_("The smallest payment is {0}.").format(fmt_money(soc.online_minimum, currency="PKR")))
+	if amount != amount_due and not (flt(down_payment) > 0 and amount == flt(down_payment, 2)):  # v1.7: full payment only (user, 2026-12-06)
+		frappe.throw(_("Pay the amount due, {0}.").format(fmt_money(amount_due, currency="PKR")))
 	if amount <= 0:
 		frappe.throw(_("Nothing is due on this bill."))
 	from utility_billing.utility_billing import account, billaccounts  # noqa: PLC0415
@@ -311,6 +307,7 @@ def _post_receipt(pay, provider_ref):
 	                    "remarks": _("Paid online by {0} ({1})").format(pay.method, pay.name)})
 	r.flags.api_client = "Online payment"  # no desk user: the provider's signed confirmation is the authority
 	r.flags.ignore_permissions = True
+	r.flags.money_taken = True  # v1.7: the provider has charged it; a charge added since the payment was opened can't refuse it
 	r.insert()
 	r.submit()
 	return r

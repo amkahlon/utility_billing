@@ -46,6 +46,25 @@
 		"Approved": "منظور", "Refused": "نامنظور", "Cancelled": "منسوخ", "Done": "مکمل", "Active": "فعال", "Used": "استعمال شدہ", "Expired": "ختم", "Linked": "منسلک",
 		"Pending": "زیرِ غور", "Add": "شامل کریں", "Close": "بند کریں", "Open": "کھولیں", "Powered by": "تیار کردہ", "Paid by": "ذریعہ ادائیگی",
 		"Mon": "پیر", "Tue": "منگل", "Wed": "بدھ", "Thu": "جمعرات", "Fri": "جمعہ", "Sat": "ہفتہ", "Sun": "اتوار",
+		// v1.7: full payment only, installments on request
+		"Installments": "اقساط",
+		"Arrears": "بقایاجات",
+		"Ask to pay in installments": "اقساط میں ادائیگی کی درخواست کریں",
+		"Let the office decide": "دفتر طے کرے",
+		"Months": "مہینے",
+		"Note for the office": "دفتر کے لیے نوٹ",
+		"Part payments aren't accepted. You can ask to pay the arrears in monthly installments; the current bill is paid in full.": "جزوی ادائیگی قبول نہیں کی جاتی۔ آپ بقایاجات ماہانہ اقساط میں ادا کرنے کی درخواست کر سکتے ہیں؛ موجودہ بل پورا ادا کیا جاتا ہے۔",
+		"Part payments aren't accepted. If you can't pay in full, ask for installments under Bills.": "جزوی ادائیگی قبول نہیں کی جاتی۔ اگر آپ پوری رقم ادا نہیں کر سکتے تو بل کے صفحے پر اقساط کی درخواست کریں۔",
+		"You have asked to pay in installments. The office will answer.": "آپ نے اقساط میں ادائیگی کی درخواست کی ہے۔ دفتر جواب دے گا۔",
+		"The office offers": "دفتر کی پیشکش",
+		"Down payment of the installment plan": "اقساط کے منصوبے کی پیشگی رقم",
+		"Down payment received. The office will approve the plan.": "پیشگی رقم موصول ہو گئی۔ دفتر منصوبہ منظور کرے گا۔",
+		"Pay the down payment": "پیشگی رقم ادا کریں",
+		"One installment is added to each bill. Pay each bill in full by its due date to keep the plan.": "ہر بل میں ایک قسط شامل کی جاتی ہے۔ منصوبہ برقرار رکھنے کے لیے ہر بل آخری تاریخ تک پورا ادا کریں۔",
+		"Under your installment plan. The rest of the arrears isn't due yet.": "آپ کے اقساط کے منصوبے کے مطابق۔ باقی بقایاجات ابھی واجب الادا نہیں۔",
+		"Payable now. It differs from the bill because of charges or payments since the bill was made.": "ابھی قابلِ ادائیگی۔ بل بننے کے بعد کے واجبات یا ادائیگیوں کی وجہ سے یہ بل سے مختلف ہے۔",
+		"Amount due": "واجب الادا رقم",
+		"What to pay": "کیا ادا کرنا ہے",
 	};
 	const t = (s) => (S.lang === "ur" && UR[s]) || s;
 	const money = (n) => "Rs " + Number(n || 0).toLocaleString("en-PK", { maximumFractionDigits: 2 });
@@ -250,7 +269,10 @@
 			const b = a.bill;
 			out.push(h("div", { class: "card" },
 				h("div", { class: "row" }, h("strong", {}, a.utility), b ? tagOf(b.paid ? "Paid" : "Due") : null),
-				b ? [h("div", { class: "big" }, money(b.paid ? 0 : b.payable_today)), row(t("Due date"), day(b.due_date)), row(t("After the due date"), money(b.payable_after_due_date)),
+				b ? [h("div", { class: "big" }, money(b.paid ? 0 : b.payable_today)),
+					a.due_now && a.due_now.why === "plan" ? h("p", { class: "soft" }, t("Under your installment plan. The rest of the arrears isn't due yet.")) : null,
+					a.due_now && a.due_now.why === "changed" ? h("p", { class: "soft" }, t("Payable now. It differs from the bill because of charges or payments since the bill was made.")) : null,
+					row(t("Due date"), day(b.due_date)), row(t("After the due date"), money(b.payable_after_due_date)),
 					row(t("Reference"), ltr(a.reference_no)), a.last_payment ? row(t("Last payment"), `${money(a.last_payment.amount)} · ${day(a.last_payment.date)}`) : null,
 					h("div", { class: "btns" }, b.paid ? null : h("button", { class: "btn main", onclick: () => go("pay", { bill: b.id }) }, t("Pay online")),
 						h("button", { class: "btn", onclick: (e) => act(e.target, null, async () => { const p = await api("bill_pdf", { bill: b.id }); openPdf(p.content_b64, p.file_name); }) }, t("View bill")))]
@@ -274,11 +296,14 @@
 	VIEWS.bills = { async draw() {
 		const mine = house();
 		if (!mine) return go("home");
-		const home = await api("home", { house: mine.house });
+		const [home, inst] = await Promise.all([api("home", { house: mine.house }), api("installments", { house: mine.house }).catch(() => ({ accounts: [] }))]);
 		const out = [housePicker(), h("h1", {}, t("Bills"))];
 		for (const a of home.accounts) {
 			const [b, r] = await Promise.all([api("bills", { account: a.account }), api("receipts", { account: a.account })]);
-			out.push(h("h2", {}, `${a.utility} · `, ltr(a.reference_no)), h("p", { class: "soft" }, t("Bills of the last 12 months")));
+			out.push(h("h2", {}, `${a.utility} · `, ltr(a.reference_no)));
+			const plan = planCard(inst.accounts.find((p) => p.account === a.account), mine, a);
+			if (plan) out.push(plan);
+			out.push(h("p", { class: "soft" }, t("Bills of the last 12 months")));
 			if (!b.bills.length) out.push(h("p", { class: "soft" }, t("Nothing here yet.")));
 			for (const x of b.bills) out.push(h("div", { class: "card" }, h("div", { class: "row" }, h("strong", {}, String(x.month).slice(0, 7)), h("span", {}, money(x.payable_by_due_date))),
 				row(t("Due date"), day(x.due_date)), h("div", { class: "btns" },
@@ -292,6 +317,37 @@
 		show(out);
 	}, tab: "bills" };
 
+	// v1.7: installments. Part payments aren't taken; a resident who can't pay the arrears in full asks here, and the office
+	// answers with a plan (its down payment, then one installment on each bill).
+	function planCard(p, mine, a) {
+		if (!p) return null;
+		const box = h("div", { class: "card" }, h("strong", {}, t("Installments")));
+		const add = (...kids) => box.append(...kids.flat(3).filter(Boolean));  // a field is a pair of elements; a missing part is null
+		if (p.plan && p.plan.status === "Active") {
+			add(h("p", {}, `${p.plan.installments} × ${money(p.plan.installment_amount)}`), h("p", { class: "soft" }, t("One installment is added to each bill. Pay each bill in full by its due date to keep the plan.")));
+			for (const s of p.plan.schedule) add(row(`${s.number}. ${String(s.month).slice(0, 7)}`, `${money(s.amount)} · ${t(s.status)}`));
+		} else if (p.plan) {
+			add(h("p", {}, `${t("The office offers")}: ${p.plan.installments} × ${money(p.plan.installment_amount)}`));
+			if (p.plan.down_payment > 0) add(row(t("Down payment of the installment plan"), money(p.plan.down_payment)),
+				p.plan.down_payment_paid ? msg(t("Down payment received. The office will approve the plan."), "ok")
+					: a.bill ? h("div", { class: "btns" }, h("button", { class: "btn main", onclick: () => go("pay", { bill: a.bill.id }) }, t("Pay the down payment"))) : null);
+		} else if (p.request && p.request.status === "Open") {
+			add(h("p", { class: "soft" }, t("You have asked to pay in installments. The office will answer.")));
+		} else if (p.can_ask) {
+			if (p.request && p.request.status === "Declined" && p.request.reply) add(msg(p.request.reply, "warn"));
+			const months = h("select", {}, h("option", { value: "" }, t("Let the office decide")), [2, 3, 4, 6, 9, 12].map((n) => h("option", { value: n }, String(n))));
+			const note = h("textarea", { maxlength: 500 });
+			const id = uid("WEBI");
+			add(row(t("Arrears"), money(p.owed_arrears)), h("p", { class: "soft" }, t("Part payments aren't accepted. You can ask to pay the arrears in monthly installments; the current bill is paid in full.")),
+				field("Months", months), field("Note for the office", note),
+				h("button", { class: "btn main wide", type: "button", onclick: (e) => act(e.target, box, async () => {
+					await api("installment_request", { house: mine.house, account: p.account, months: months.value || undefined, note: note.value, app_id: id, source: "Portal" });
+					go("bills");
+				}) }, t("Ask to pay in installments")));
+		} else return null;
+		return box;
+	}
+
 	// ------------------------------------------------------------ paying (WEB-05)
 	VIEWS.pay = { tab: "bills", async draw({ bill }) {
 		const [o, info] = await Promise.all([api("pay_options", { bill }), api("pay_info", { bill })]);
@@ -301,27 +357,29 @@
 		if (o.on && o.methods.length && o.amount_due > 0) {
 			let chosen = o.methods[0];
 			const sum = h("div");
-			const amount = h("input", { inputmode: "decimal", value: o.amount_due });
+			// v1.7: only the amount due is taken; the one other amount is the down payment of an installment plan that waits for it
+			let base = o.amount_due;
+			const what = o.down_payment > 0 ? h("select", { onchange: (e) => { base = e.target.selectedIndex ? o.down_payment : o.amount_due; drawSum(); } },
+				h("option", {}, `${t("Amount due")} · ${money(o.amount_due)}`), h("option", {}, `${t("Down payment of the installment plan")} · ${money(o.down_payment)}`)) : null;
 			const drawSum = () => {
-				const base = o.other_amount ? Number(amount.value) || 0 : o.amount_due;
 				sum.replaceChildren(row(t("Amount"), money(base)), chosen.fee_added && base === o.amount_due ? row(t("Convenience fee"), money(chosen.fee)) : null,
-					chosen.fee_added && base === o.amount_due ? row(t("Total"), money(base + chosen.fee)) : null, chosen.test ? h("p", { class: "soft" }, t("Test payment")) : null);
+					chosen.fee_added && base === o.amount_due ? row(t("Total"), money(base + chosen.fee)) : null, chosen.test ? h("p", { class: "soft" }, t("Test payment")) : null,
+					h("p", { class: "soft" }, t("Part payments aren't accepted. If you can't pay in full, ask for installments under Bills.")));
 			};
 			const pick = h("select", { onchange: (e) => { chosen = o.methods[e.target.selectedIndex]; drawSum(); } }, o.methods.map((m) => h("option", {}, t(m.method))));
-			amount.addEventListener("input", drawSum);
 			drawSum();
 			const btn = h("button", { class: "btn main wide", type: "button", onclick: () => {
 				const win = window.open("", "_blank");  // opened on the click itself, or the browser blocks it
 				act(btn, box, async () => {
 					let s;
-					try { s = await api("pay_start", { bill, method: chosen.method, source: "Portal", amount: o.other_amount ? amount.value : undefined }); } catch (e) { win && win.close(); throw e; }
+					try { s = await api("pay_start", { bill, method: chosen.method, source: "Portal", amount: base === o.amount_due ? undefined : base }); } catch (e) { win && win.close(); throw e; }
 					// v1.6.1: one address for every provider. For a provider that takes a form it is this site's relay page, which shows
 					// the society and sends the form. (Before, a blocked new tab sent a form provider a plain address, which it refuses.)
 					(win || window).location = s.open_url || s.url;
 					watch(s.payment, box);
 				});
 			} }, t("Continue to payment"));
-			out.push(h("div", { class: "card" }, h("strong", {}, t("Pay online")), field("Choose how to pay", pick), o.other_amount ? field("Another amount", amount) : null, sum, btn));
+			out.push(h("div", { class: "card" }, h("strong", {}, t("Pay online")), field("Choose how to pay", pick), what ? field("What to pay", what) : null, sum, btn));
 		} else out.push(msg(t(o.amount_due > 0 ? "Online payment isn't offered by your society. Use the ways below." : "Nothing is due on this bill."), o.amount_due > 0 ? "" : "ok"));
 		const qr = await api("pay_qr", { bill }).catch(() => null);
 		if (qr && qr.image) out.push(h("div", { class: "card" }, h("strong", {}, t("Scan to pay")), h("img", { class: "qr", src: qr.image, alt: "QR" })));

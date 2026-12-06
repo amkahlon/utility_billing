@@ -430,8 +430,11 @@ def check_time_limits(now=None, society=None) -> dict:
 			continue
 		late = duration(minutes_between(c.due_by, now))
 		for level in range(cint(c.escalation_level) + 1, reached + 1):
-			told = alert(c, escalation_targets(c, level), _("Overdue by {0}: complaint {1}, {2}, {3} ({4})").format(
-				late, c.name, c.type_name, where_text(c), _(c.priority)))
+			subject = _("Overdue by {0}: complaint {1}, {2}, {3} ({4})").format(late, c.name, c.type_name, where_text(c), _(c.priority))
+			told = alert(c, escalation_targets(c, level), subject)
+			from utility_billing.utility_billing import mgmt_alerts  # noqa: PLC0415
+
+			mgmt_alerts.complaint_escalated(c, level, subject, told)  # v1.7: managers who asked to be told (FS-MGT-05)
 			c.log("Escalated", _("To {0}: {1}.").format(_(LEVEL_NAMES[level]), ", ".join(told) if told else _("nobody is set for this department")),
 			      internal=1, by="Administrator")
 		c.escalation_level, c.escalated_on = reached, now
