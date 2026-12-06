@@ -166,6 +166,8 @@ scheduler_events = {
 		"utility_billing.utility_billing.outages.tick",
 		# v1.4: each society's dashboard figures worked out again after a change, so nobody waits for them
 		"utility_billing.utility_billing.dashboard.keep_warm",
+		# v1.6: online payments nobody finished expire after 30 minutes (PAY-07)
+		"utility_billing.utility_billing.onlinepay.expire",
 	],
 	"daily": [
 		"utility_billing.utility_billing.account.apply_surcharges",

@@ -1,0 +1,305 @@
+{
+ "actions": [],
+ "creation": "2026-12-06 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "status",
+  "society",
+  "reference_no",
+  "connection",
+  "billing_account",
+  "bill",
+  "resident",
+  "source",
+  "cb_1",
+  "method",
+  "gateway",
+  "amount",
+  "fee",
+  "total",
+  "started_on",
+  "expires_on",
+  "result_section",
+  "provider_ref",
+  "confirmed_on",
+  "receipt",
+  "suspense",
+  "cb_2",
+  "message",
+  "refund_section",
+  "refund_ref",
+  "refund_reason",
+  "cb_3",
+  "refunded_by",
+  "refunded_on",
+  "refund_remarks"
+ ],
+ "fields": [
+  {
+   "fieldname": "status",
+   "fieldtype": "Select",
+   "label": "Status",
+   "options": "Started\nPaid\nFailed\nCancelled\nExpired\nHeld\nRefunded",
+   "default": "Started",
+   "read_only": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "label": "Society",
+   "options": "Society",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "reference_no",
+   "fieldtype": "Data",
+   "label": "Reference Number",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "connection",
+   "fieldtype": "Link",
+   "label": "Account",
+   "options": "Connection",
+   "read_only": 1
+  },
+  {
+   "fieldname": "billing_account",
+   "fieldtype": "Link",
+   "label": "Billing Account",
+   "options": "Billing Account",
+   "read_only": 1
+  },
+  {
+   "fieldname": "bill",
+   "fieldtype": "Data",
+   "label": "Bill",
+   "read_only": 1
+  },
+  {
+   "fieldname": "resident",
+   "fieldtype": "Link",
+   "label": "Resident",
+   "options": "Resident",
+   "read_only": 1
+  },
+  {
+   "fieldname": "source",
+   "fieldtype": "Select",
+   "label": "Paid From",
+   "options": "App\nPortal",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "method",
+   "fieldtype": "Select",
+   "label": "Method",
+   "options": "Card\nEasypaisa\nJazzCash",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "gateway",
+   "fieldtype": "Link",
+   "label": "Gateway",
+   "options": "Payment Gateway",
+   "read_only": 1
+  },
+  {
+   "fieldname": "amount",
+   "fieldtype": "Currency",
+   "label": "Amount",
+   "read_only": 1,
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "fee",
+   "fieldtype": "Currency",
+   "label": "Convenience Fee",
+   "read_only": 1
+  },
+  {
+   "fieldname": "total",
+   "fieldtype": "Currency",
+   "label": "Total Charged",
+   "read_only": 1
+  },
+  {
+   "fieldname": "started_on",
+   "fieldtype": "Datetime",
+   "label": "Started",
+   "read_only": 1
+  },
+  {
+   "fieldname": "expires_on",
+   "fieldtype": "Datetime",
+   "label": "Expires",
+   "read_only": 1
+  },
+  {
+   "fieldname": "result_section",
+   "fieldtype": "Section Break",
+   "label": "Result"
+  },
+  {
+   "fieldname": "provider_ref",
+   "fieldtype": "Data",
+   "label": "Provider's Reference",
+   "read_only": 1
+  },
+  {
+   "fieldname": "confirmed_on",
+   "fieldtype": "Datetime",
+   "label": "Confirmed",
+   "read_only": 1
+  },
+  {
+   "fieldname": "receipt",
+   "fieldtype": "Link",
+   "label": "Receipt",
+   "options": "Payment Receipt",
+   "read_only": 1
+  },
+  {
+   "fieldname": "suspense",
+   "fieldtype": "Link",
+   "label": "Suspense Payment",
+   "options": "Suspense Payment",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "message",
+   "fieldtype": "Small Text",
+   "label": "What Happened",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_section",
+   "fieldtype": "Section Break",
+   "label": "Refund"
+  },
+  {
+   "fieldname": "refund_ref",
+   "fieldtype": "Data",
+   "label": "Refund Reference",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_reason",
+   "fieldtype": "Link",
+   "label": "Reason",
+   "options": "Reason Code",
+   "read_only": 1
+  },
+  {
+   "fieldname": "cb_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "refunded_by",
+   "fieldtype": "Link",
+   "label": "Refunded By",
+   "options": "User",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refunded_on",
+   "fieldtype": "Datetime",
+   "label": "Refunded On",
+   "read_only": 1
+  },
+  {
+   "fieldname": "refund_remarks",
+   "fieldtype": "Small Text",
+   "label": "Remarks",
+   "read_only": 1
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-06 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Online Payment",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "write": 1,
+   "delete": 1
+  },
+  {
+   "role": "Society Admin",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "General Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Auditor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Management",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Complaint Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "format:OP-{YY}-{#######}",
+ "title_field": "reference_no",
+ "track_changes": 1,
+ "in_create": 1
+}

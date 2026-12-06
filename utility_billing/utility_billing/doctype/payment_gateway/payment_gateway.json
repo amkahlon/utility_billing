@@ -1,0 +1,253 @@
+{
+ "actions": [],
+ "creation": "2026-12-06 10:00:00.000000",
+ "doctype": "DocType",
+ "engine": "InnoDB",
+ "field_order": [
+  "gateway_title",
+  "society",
+  "provider",
+  "enabled",
+  "environment",
+  "cb_1",
+  "offer_card",
+  "offer_easypaisa",
+  "offer_jazzcash",
+  "merchant_section",
+  "merchant_id",
+  "merchant_password",
+  "cb_2",
+  "secret_key",
+  "page_url",
+  "refund_url",
+  "fee_section",
+  "fee_handling",
+  "fee_percent",
+  "cb_3",
+  "fee_fixed",
+  "fee_cap",
+  "notify_section",
+  "notify_url"
+ ],
+ "fields": [
+  {
+   "fieldname": "gateway_title",
+   "fieldtype": "Data",
+   "label": "Name",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "For example: Bank Alfalah cards, Easypaisa."
+  },
+  {
+   "fieldname": "society",
+   "fieldtype": "Link",
+   "label": "Society",
+   "options": "Society",
+   "reqd": 1,
+   "in_list_view": 1,
+   "in_standard_filter": 1
+  },
+  {
+   "fieldname": "provider",
+   "fieldtype": "Select",
+   "label": "Provider",
+   "options": "Sandbox\nCard gateway\nEasypaisa\nJazzCash",
+   "reqd": 1,
+   "in_list_view": 1,
+   "description": "Sandbox is a stand-in payment page on this site, for trying the flow. It never takes money."
+  },
+  {
+   "fieldname": "enabled",
+   "fieldtype": "Check",
+   "label": "In Use",
+   "default": "0",
+   "in_list_view": 1
+  },
+  {
+   "fieldname": "environment",
+   "fieldtype": "Select",
+   "label": "Environment",
+   "options": "Sandbox\nLive",
+   "default": "Sandbox",
+   "reqd": 1,
+   "description": "Live needs the society's own merchant account with the provider."
+  },
+  {
+   "fieldname": "cb_1",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "offer_card",
+   "fieldtype": "Check",
+   "label": "Debit and Credit Cards",
+   "default": "0"
+  },
+  {
+   "fieldname": "offer_easypaisa",
+   "fieldtype": "Check",
+   "label": "Easypaisa",
+   "default": "0"
+  },
+  {
+   "fieldname": "offer_jazzcash",
+   "fieldtype": "Check",
+   "label": "JazzCash",
+   "default": "0"
+  },
+  {
+   "fieldname": "merchant_section",
+   "fieldtype": "Section Break",
+   "label": "Merchant Account"
+  },
+  {
+   "fieldname": "merchant_id",
+   "fieldtype": "Data",
+   "label": "Merchant or Store ID"
+  },
+  {
+   "fieldname": "merchant_password",
+   "fieldtype": "Password",
+   "label": "Merchant Password",
+   "description": "Only where the provider asks for one."
+  },
+  {
+   "fieldname": "cb_2",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "secret_key",
+   "fieldtype": "Password",
+   "label": "Secret Key",
+   "description": "The key the provider signs each confirmation with. Stored encrypted; never shown again."
+  },
+  {
+   "fieldname": "page_url",
+   "fieldtype": "Data",
+   "label": "Provider's Payment Page",
+   "description": "The address the provider gave for its payment page. Empty for Sandbox."
+  },
+  {
+   "fieldname": "refund_url",
+   "fieldtype": "Data",
+   "label": "Provider's Refund Address",
+   "description": "Empty: a refund is made in the provider's merchant portal and then recorded here."
+  },
+  {
+   "fieldname": "fee_section",
+   "fieldtype": "Section Break",
+   "label": "Fee"
+  },
+  {
+   "fieldname": "fee_handling",
+   "fieldtype": "Select",
+   "label": "Who Pays the Provider's Fee",
+   "options": "The society\nThe resident, as a convenience fee",
+   "default": "The society",
+   "reqd": 1,
+   "description": "A convenience fee is shown to the resident before they confirm."
+  },
+  {
+   "fieldname": "fee_percent",
+   "fieldtype": "Percent",
+   "label": "Fee (%)",
+   "depends_on": "eval:doc.fee_handling != 'The society'"
+  },
+  {
+   "fieldname": "cb_3",
+   "fieldtype": "Column Break"
+  },
+  {
+   "fieldname": "fee_fixed",
+   "fieldtype": "Currency",
+   "label": "Fixed Fee",
+   "depends_on": "eval:doc.fee_handling != 'The society'",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "fee_cap",
+   "fieldtype": "Currency",
+   "label": "Highest Fee",
+   "depends_on": "eval:doc.fee_handling != 'The society'",
+   "non_negative": 1
+  },
+  {
+   "fieldname": "notify_section",
+   "fieldtype": "Section Break",
+   "label": "Address to Give the Provider"
+  },
+  {
+   "fieldname": "notify_url",
+   "fieldtype": "Small Text",
+   "label": "Confirmation Address",
+   "read_only": 1,
+   "is_virtual": 1,
+   "description": "The provider sends each payment's result to this address."
+  }
+ ],
+ "links": [],
+ "modified": "2026-12-06 10:00:00.000000",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Payment Gateway",
+ "owner": "Administrator",
+ "permissions": [
+  {
+   "role": "System Manager",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1,
+   "delete": 1,
+   "email": 1,
+   "share": 1
+  },
+  {
+   "role": "Society Admin",
+   "read": 1,
+   "write": 1,
+   "create": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Accounts Officer",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "General Manager",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  },
+  {
+   "role": "Billing Auditor",
+   "read": 1,
+   "report": 1,
+   "export": 1,
+   "print": 1
+  }
+ ],
+ "row_format": "Dynamic",
+ "sort_field": "modified",
+ "sort_order": "DESC",
+ "states": [],
+ "autoname": "format:PGW-{####}",
+ "title_field": "gateway_title",
+ "show_title_field_in_link": 1,
+ "search_fields": "gateway_title,provider",
+ "track_changes": 1
+}

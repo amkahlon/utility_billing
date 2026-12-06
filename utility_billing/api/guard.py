@@ -17,6 +17,8 @@ SCOPES = {"account.read": "scope_account_read", "bill.read": "scope_bill_read", 
           "payment.reverse": "scope_payment_reverse", "events": "scope_events",
           "reading.write": "scope_reading_write"}
 
+PAYMENT_CHANNELS = ("1Link", "Kuickpay", "Raast", "Wallet", "Bank")  # clients that only bring payments in
+
 # Every method the API offers, for the OpenAPI document (v1.openapi) and the docs page: name -> spec.
 REGISTRY: dict[str, dict] = {}
 
@@ -47,7 +49,7 @@ def check_society(client, society):
 	if allowed is not None and society not in allowed:
 		raise frappe.PermissionError(_("This client may not see that society's accounts."))
 	# FS-CFG-01 (v1.5): the society's own switch for the payment channels and for other systems
-	switch = "enable_payment_channels" if client.get("channel") in ("1Link", "Kuickpay") else "enable_customer_api"
+	switch = "enable_payment_channels" if client.get("channel") in PAYMENT_CHANNELS else "enable_customer_api"
 	if society and not cint(frappe.get_cached_value("Society", society, switch)):
 		raise frappe.PermissionError(_("This service is switched off for that society."))
 

@@ -128,7 +128,9 @@ GROUPS = [
 	             ("DocType", "Billing Account"), ("DocType", "Service Agreement")]),
 	("Payments", [("Page", "ub-cash", "Cash Counter"), ("DocType", "Cashier Day"), ("DocType", "Payment Receipt"), ("DocType", "Fee Charge"),
 	              ("DocType", "Account Adjustment"), ("DocType", "Refund"), ("DocType", "Settlement File"),
-	              ("DocType", "Suspense Payment"), ("DocType", "Customer Ledger Entry")]),
+	              ("DocType", "Suspense Payment"), ("DocType", "Customer Ledger Entry"),
+	              # online payment (v1.6): each try a resident made, and the society's own merchant accounts
+	              ("DocType", "Online Payment", "Online Payments"), ("DocType", "Payment Gateway", "Payment Gateways")]),
 	("Messages", [("DocType", "Message Log"), ("DocType", "Broadcast"), ("DocType", "Notification Template"), ("DocType", "Messaging Provider")]),
 	("Service Requests", [("DocType", "Service Request"), ("DocType", "Service Request Type")]),
 	# complaint management (increment 87): shown only where the licence has Complaints and Field Jobs

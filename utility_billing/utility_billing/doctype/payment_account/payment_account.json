@@ -16,7 +16,7 @@
    "fieldtype": "Select",
    "in_list_view": 1,
    "label": "Payment Mode",
-   "options": "Cash\nCheque\nPay Order\nCard\nBank Transfer\n1Link\nKuickpay\nQR",
+   "options": "Cash\nCheque\nPay Order\nCard\nBank Transfer\n1Link\nKuickpay\nQR\nWallet\nRaast",
    "reqd": 1
   },
   {

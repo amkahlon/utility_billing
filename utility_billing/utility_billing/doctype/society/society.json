@@ -45,6 +45,9 @@
   "enable_payment_channels",
   "enable_customer_api",
   "enable_sms",
+  "enable_online_payment",
+  "online_other_amount",
+  "online_minimum",
   "reference_section",
   "reference_serial_digits",
   "cb_reference",
@@ -411,6 +414,28 @@
    "fieldtype": "Check",
    "label": "SMS to Consumers",
    "description": "Off: no SMS is queued for this society's consumers; the other channels of each event rule still go."
+  },
+  {
+   "fieldname": "enable_online_payment",
+   "fieldtype": "Check",
+   "label": "Online Payment in the App and Portal",
+   "default": "0",
+   "description": "On: residents pay by card or wallet through the society's own merchant accounts (Payment Gateways)."
+  },
+  {
+   "fieldname": "online_other_amount",
+   "fieldtype": "Check",
+   "label": "Residents May Pay Another Amount",
+   "default": "0",
+   "depends_on": "enable_online_payment",
+   "description": "Off: only the amount due is taken."
+  },
+  {
+   "fieldname": "online_minimum",
+   "fieldtype": "Currency",
+   "label": "Smallest Online Payment",
+   "depends_on": "eval:doc.enable_online_payment && doc.online_other_amount",
+   "non_negative": 1
   },
   {
    "fieldname": "reference_section",

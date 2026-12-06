@@ -24,7 +24,7 @@ from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 
-VERSION = "1.0.0"
+VERSION = "1.6.0"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -828,3 +828,65 @@ def update_profile(phone, full_name=None, language=None, muted=None, new_mobile=
 	if values:
 		frappe.db.set_value("Resident", r.name, values)
 	return _profile_of(phone)
+
+
+# ---------------------------------------------------------------- online payment (v1.6, PAY-01 to 08)
+def _pay_target(phone, bill):
+	"""(society, reference number, the amount the bill asks for today, the bill's name) of a bill of the resident's houses."""
+	from utility_billing.utility_billing import bill_print  # noqa: PLC0415
+
+	if frappe.db.exists("Combined Bill", bill):
+		cb = _my_combined(phone, bill)
+		doc = frappe.get_doc("Combined Bill", cb.name)
+		ref = frappe.db.get_value("Billing Account", doc.billing_account, "account_no")
+	else:
+		b = _my_bill(phone, bill)
+		doc = frappe.get_doc("Utility Bill", b.name)
+		ref = frappe.db.get_value("Connection", doc.connection, "reference_no")
+	from utility_billing.api import v1  # noqa: PLC0415
+
+	owed = flt(v1.enquiry_for(doc.billing_account if doc.doctype == "Combined Bill" else doc.connection)["amount_due"], 2)
+	# what is owed now, never more than the bill asks for today: a part payment already made is taken off
+	return doc.society, ref, max(min(flt(bill_print.payable_on(doc), 2), owed) if owed > 0 else 0, 0), doc.name
+
+
+@endpoint
+def pay_options(phone, bill=None):
+	"""PAY-01, 02, 08: the methods the society offers for this bill, the amount due and each method's fee, shown before confirming."""
+	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
+
+	society, ref, due, name = _pay_target(phone, bill)
+	return dict(onlinepay.options(society, due), bill=name, reference_no=ref)
+
+
+@endpoint
+def pay_start(phone, bill=None, method=None, amount=None, source=None):
+	"""PAY-03, 04: open a payment and get the provider's own page to open (`url`; with `http` POST, send `fields` as a form).
+	The card is typed only there. Then ask `pay_status` until it is no longer in process."""
+	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
+
+	society, ref, due, name = _pay_target(phone, bill)
+	return onlinepay.start(phone.resident, society, ref, name, due, method, amount=amount, source=source or "App")
+
+
+def _my_payment(phone, payment):
+	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
+
+	name = frappe.db.get_value("Online Payment", {"name": payment, "resident": phone.resident})
+	if not name:
+		raise frappe.PermissionError(_("This payment isn't yours."))
+	return onlinepay.view(frappe.get_doc("Online Payment", name))
+
+
+@endpoint
+def pay_status(phone, payment=None):
+	"""PAY-05, 07: in process until the provider confirms; then paid with its receipt, or why it didn't go through."""
+	return _my_payment(phone, payment)
+
+
+@endpoint
+def pay_history(phone):
+	"""The resident's own online payments of the last 12 months, newest first."""
+	names = frappe.get_all("Online Payment", filters={"resident": phone.resident, "creation": [">=", add_months(nowdate(), -BILL_MONTHS)]},
+	                       order_by="creation desc", pluck="name", limit=50)
+	return [_my_payment(phone, n) for n in names]

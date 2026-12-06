@@ -3695,6 +3695,88 @@ def t_office_ai_off(d: Desk):
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
 
 
+@case("QA-121", "v1.6 (PAY-01, 03 to 07): a resident pays the amount due online through the society's gateway; it counts on the provider's confirmation, once; a failed try leaves the bill unpaid")
+def t_online_payment(d: Desk):
+	import re
+	from datetime import date
+	from urllib.parse import parse_qs, urlparse
+
+	import requests as _rq
+
+	api, rs = f"{URL}/api/method/utility_billing.api.resident_v1", "utility_billing.utility_billing.residents"
+	soc = S["society"]
+	before = d.get("Licence Settings", "Licence Settings")
+	others = [r for r in licence_rows(before) if r.get("module") != "Resident App"]
+
+	def app(name, token=None, /, **data):
+		return _rq.post(f"{api}.{name}", headers={"Host": SITE, **({"X-Resident-Token": token} if token else {})}, data=data)
+
+	def ok(r, what):
+		eq(r.status_code, 200, f"{what} ({r.text[:300]})")
+		return r.json()["message"]
+
+	def press(started, result):
+		"""The provider's page as the phone's browser opens it, and one of its buttons."""
+		q = parse_qs(urlparse(started["url"]).query)
+		page = _rq.get(f"{URL}/pay-sandbox", params={"p": q["p"][0], "t": q["t"][0]}, headers={"Host": SITE})
+		eq((page.status_code, "no money is taken" in page.text, started["reference_no"] in page.text), (200, True, True), "the provider's page shows the reference")
+		return _rq.post(f"{URL}/api/method/utility_billing.api.pay_v1.sandbox", headers={"Host": SITE},
+		                data={"payment": q["p"][0], "token": q["t"][0], "result": result})
+
+	gw = None
+	try:
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=[*others, {"module": "Resident App", "plan": "Subscribed", "from_date": "2026-01-01"}]))
+		bills = d.call("frappe.client.get_list", doctype="Utility Bill", filters=json.dumps({"society": soc, "docstatus": 1, "status": ["!=", "Superseded"]}),
+		               fields=json.dumps(["name", "connection"]), order_by="billing_month desc, issue_date desc", limit_page_length=1)
+		bill, conn = bills[0]["name"], bills[0]["connection"]
+		ref = d.get("Connection", conn)["reference_no"]
+		asked = ok(app("ask_desk", reference_no=ref, full_name="Payer QA", mobile_no=f"0302{RUN}333", cnic_last4="4321", pin="6283",
+		               device_id=f"QA121-{RUN}", agreed=1), "asked the desk")
+		if asked["houses"][0]["status"] == "Pending":
+			USERS["cmp"].call(f"{rs}.approve", name=asked["houses"][0]["id"])
+		token = asked["token"]
+		# off until the society switches it on and has a gateway (PAY-04)
+		eq(ok(app("pay_options", token, bill=bill), "options while off")["on"], False, "online payment is off by default")
+		d.save_doc(dict(d.get("Society", soc), enable_online_payment=1))
+		gw = d.save_doc({"doctype": "Payment Gateway", "gateway_title": f"QA{RUN} Sandbox", "society": soc, "provider": "Sandbox", "enabled": 1,
+		                 "offer_card": 1, "offer_easypaisa": 1, "secret_key": f"qa-{RUN}-secret"})["name"]
+		o = ok(app("pay_options", token, bill=bill), "options")
+		eq((o["on"], [m["method"] for m in o["methods"]], o["reference_no"]), (True, ["Card", "Easypaisa"], ref), "the society's methods")
+		if not o["amount_due"]:  # the suite's account is paid up: a fee gives it something to pay
+			eq(app("pay_start", token, bill=bill, method="Card").status_code, 417, "nothing is due, so nothing starts")
+			fee_type = _list(d, "Fee Type", [["society", "=", soc], ["enabled", "=", 1]])[0]["name"]
+			d.save_doc({"doctype": "Fee Charge", "connection": conn, "fee_type": fee_type, "amount": 350, "posting_date": date.today().isoformat()}, action="Submit")
+			o = ok(app("pay_options", token, bill=bill), "options with the fee")
+		due = o["amount_due"]
+		eq(due > 0, True, "something is due")
+		# a failed try leaves the bill unpaid (PAY-07)
+		a = ok(app("pay_start", token, bill=bill, method="Easypaisa"), "a try")
+		eq((a["status"], a["amount"]), ("Started", due), "the amount due, in process")
+		eq(press(a, "failed").json()["message"]["status"], "Failed", "the provider says it failed")
+		st = ok(app("pay_status", token, payment=a["payment"]), "status")
+		eq((st["paid"], "unpaid" in (st["message"] or "")), (False, True), "the bill is still unpaid")
+		eq(ok(app("pay_options", token, bill=bill), "options again")["amount_due"], due, "nothing was credited")
+		# a wrong page token is refused
+		bad = _rq.post(f"{URL}/api/method/utility_billing.api.pay_v1.sandbox", headers={"Host": SITE}, data={"payment": a["payment"], "token": "x" * 32, "result": "paid"})
+		eq(bad.status_code, 403, "a made-up page token is refused")
+		# the paid try becomes a receipt, once (PAY-05, 06, 07)
+		b = ok(app("pay_start", token, bill=bill, method="Card"), "another try")
+		eq(ok(app("pay_status", token, payment=b["payment"]), "status")["in_process"], True, "in process until the provider confirms")
+		eq(press(b, "paid").json()["message"]["status"], "Paid", "the provider confirms")
+		st = ok(app("pay_status", token, payment=b["payment"]), "status")
+		eq((st["paid"], bool(st["receipt"])), (True, True), "paid, with its receipt")
+		r = d.get("Payment Receipt", st["receipt"])
+		eq((r["docstatus"], r["amount"], r["mode"], r["payment_channel"]), (1, due, "Card", "Bank / Channel"), "a receipt like any channel payment")
+		eq(len(_list(d, "Payment Receipt", [["channel_txn_id", "=", r["channel_txn_id"]]], ("name",))), 1, "one receipt")
+		eq(ok(app("pay_options", token, bill=bill), "options after")["amount_due"], 0, "nothing is due any more")
+		eq(d.get("Online Payment", b["payment"])["status"], "Paid", "the office sees the payment")
+	finally:
+		if gw:
+			d.save_doc(dict(d.get("Payment Gateway", gw), enabled=0))
+		d.save_doc(dict(d.get("Society", soc), enable_online_payment=0))
+		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
+
+
 # ---------------------------------------------------------------- runner
 def main():
 	global RUN

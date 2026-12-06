@@ -41,7 +41,7 @@
    "fieldname": "channel",
    "fieldtype": "Select",
    "label": "Kind",
-   "options": "API\n1Link\nKuickpay",
+   "options": "API\n1Link\nKuickpay\nRaast\nWallet\nBank",
    "default": "API",
    "in_list_view": 1,
    "description": "1Link and Kuickpay use the bill inquiry and payment services in their own message format; API uses the documented v1 methods."
@@ -146,7 +146,7 @@
    "fieldname": "payment_mode",
    "fieldtype": "Select",
    "label": "Paid By",
-   "options": "Bank Transfer\n1Link\nKuickpay\nQR\nCard",
+   "options": "Bank Transfer\n1Link\nKuickpay\nQR\nCard\nWallet\nRaast",
    "default": "Bank Transfer"
   },
   {
