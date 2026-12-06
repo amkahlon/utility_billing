@@ -3880,6 +3880,20 @@ def t_facility_and_gate(d: Desk):
 		d.save_doc(dict(d.get("Licence Settings", "Licence Settings"), ai_modules=licence_rows(before)))
 
 
+@case("QA-123", "v1.6 (WEB-01, 06): the residents' portal is served without a sign-in, names no platform, and a signed-out caller gets nothing from the API")
+def t_portal_page(d: Desk):
+	import requests as _rq
+
+	page = _rq.get(f"{URL}/portal", headers={"Host": SITE})
+	eq((page.status_code, "ub_portal.js?v=" in page.text, "frappe" in page.text.lower(), "erpnext" in page.text.lower()), (200, True, False, False),
+	   "the page, its script and no platform name")
+	js = _rq.get(f"{URL}/assets/utility_billing/js/ub_portal.js", headers={"Host": SITE})
+	eq((js.status_code, 'credentials: "omit"' in js.text), (200, True), "the script is served and sends no cookies")
+	api = f"{URL}/api/method/utility_billing.api.resident_v1"
+	eq(_rq.post(f"{api}.houses", headers={"Host": SITE}).status_code in (401, 403), True, "no token, no data")
+	eq(_rq.post(f"{api}.pay_qr", headers={"Host": SITE, "X-Resident-Token": "not-a-token"}, data={"bill": "X"}).status_code in (401, 403), True, "a wrong token is refused")
+
+
 # ---------------------------------------------------------------- runner
 def main():
 	global RUN

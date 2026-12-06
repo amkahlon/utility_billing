@@ -1073,3 +1073,38 @@ def ask_bill(phone, house=None, question=None):
 		return ai_resident.ask(society, phone.resident, conns, question)
 	except ai.AIError as e:
 		frappe.throw(str(e))
+
+
+# ---------------------------------------------------------------- QR pictures for the web portal (1.6.0; WEB-02, 04)
+@endpoint
+def pay_qr(phone, bill=None):
+	"""The bill's payment QR as a picture (a data URI), for the portal, which can't draw one itself. The app draws `pay_info`'s `qr`."""
+	from utility_billing.utility_billing import bill_print  # noqa: PLC0415
+
+	text = _qr_text_of(phone, bill)
+	return {"bill": bill, "image": bill_print.qr_data_uri(text) if text else None}
+
+
+def _qr_text_of(phone, bill):
+	from utility_billing.utility_billing import bill_print, emvqr  # noqa: PLC0415
+
+	society, ref, _due, name = _pay_target(phone, bill)
+	doc = frappe.get_doc("Combined Bill" if frappe.db.exists("Combined Bill", name) else "Utility Bill", name)
+	soc = frappe.get_cached_doc("Society", society)
+	today = bill_print.payable_on(doc)
+	if soc.get("qr_content") == "Bank or wallet merchant QR" and (soc.get("merchant_qr") or "").strip():
+		return emvqr.for_bill(soc.merchant_qr, today, ref)
+	if soc.get("qr_content") == "Payment link":
+		return bill_print.qr_text(soc, frappe._dict(doc.as_dict(), payable_within_due=today), ref)
+	return ref
+
+
+@endpoint
+def gate_pass_qr(phone, gate_pass=None):
+	"""A gate pass's QR as a picture (a data URI), for the portal."""
+	from utility_billing.utility_billing import bill_print, gate  # noqa: PLC0415
+
+	p = frappe.db.get_value("Gate Pass", gate_pass, ["name", "connection", "society", "code"], as_dict=True)
+	if not p or p.connection not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This pass isn't of your house."))
+	return {"gate_pass": p.name, "image": bill_print.qr_data_uri(gate.qr_text(p))}
