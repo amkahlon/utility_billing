@@ -1,0 +1,43 @@
+{
+ "add_total_row": 0,
+ "add_translate_data": 0,
+ "columns": [],
+ "creation": "2026-12-06 06:17:42.824101",
+ "disable_prepared_report_automation": 1,
+ "disabled": 0,
+ "docstatus": 0,
+ "doctype": "Report",
+ "doctype_to_sync": [],
+ "filters": [],
+ "idx": 0,
+ "is_standard": "Yes",
+ "letter_head": null,
+ "modified": "2026-12-06 06:19:04.478021",
+ "modified_by": "Administrator",
+ "module": "Utility Billing",
+ "name": "Gate Log",
+ "owner": "Administrator",
+ "prepared_report": 0,
+ "ref_doctype": "Gate Entry",
+ "report_name": "Gate Log",
+ "report_type": "Script Report",
+ "roles": [
+  {
+   "role": "Management"
+  },
+  {
+   "role": "Billing Auditor"
+  },
+  {
+   "role": "General Manager"
+  },
+  {
+   "role": "Billing Manager"
+  },
+  {
+   "role": "Society Admin"
+  }
+ ],
+ "snapshot_report": 0,
+ "timeout": 0
+}

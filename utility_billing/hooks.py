@@ -193,6 +193,9 @@ scheduler_events = {
 		"utility_billing.utility_billing.complaints.daily",
 		# Jobs for asset maintenance that falls due (v1.5, FS-AST-03)
 		"utility_billing.utility_billing.maintenance.daily",
+		# v1.6: booking reminders; gate passes end and the gate log older than the society's months is deleted (FAC-06, GATE-06)
+		"utility_billing.utility_billing.facilities.daily",
+		"utility_billing.utility_billing.gate.daily",
 	],
 }
 

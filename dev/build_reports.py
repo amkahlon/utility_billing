@@ -141,7 +141,11 @@ GROUPS = [
 	                ("DocType", "Store Part Movement", "Parts Received and Issued")]),
 	# the resident app (increment 91): residents, their houses (the desk's approvals) and phones
 	("Resident App", [("DocType", "Resident House", "House Links"), ("DocType", "Resident", "Residents"), ("DocType", "Resident Phone", "Residents' Phones"),
-	                  ("DocType", "Resident Notice", "Notices to Residents")]),
+	                  ("DocType", "Resident Notice", "Notices to Residents"),
+	                  # v1.6: facility booking and the gate, switched on per society
+	                  ("DocType", "Facility Booking", "Facility Bookings"), ("DocType", "Facility", "Facilities"),
+	                  ("DocType", "Gate Pass", "Gate Passes"), ("DocType", "Gate Entry", "Gate Log"), ("DocType", "Gate Request", "Questions from the Gate"),
+	                  ("DocType", "Blocked Visitor", "Blocked Visitors")]),
 	("Corrections", [("DocType", "Bill Revision"), ("DocType", "Due Date Extension"), ("DocType", "Bill Dispute"), ("DocType", "Court Hold"), ("DocType", "Bulk Adjustment"),
 	               ("DocType", "Installment Plan"), ("DocType", "Write Off")]),
 	("Recovery", [("Page", "ub-recovery", "Defaulters and Recovery"), ("DocType", "Recovery Case"), ("DocType", "Recovery Run"),

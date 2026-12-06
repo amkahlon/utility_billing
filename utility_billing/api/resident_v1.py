@@ -890,3 +890,161 @@ def pay_history(phone):
 	names = frappe.get_all("Online Payment", filters={"resident": phone.resident, "creation": [">=", add_months(nowdate(), -BILL_MONTHS)]},
 	                       order_by="creation desc", pluck="name", limit=50)
 	return [_my_payment(phone, n) for n in names]
+
+
+# ---------------------------------------------------------------- facility booking (1.6.0; FAC-01 to 06)
+def _house_society(phone, house):
+	"""(the house's accounts, its society) of a house of the resident."""
+	conns = _house_conns(phone, house)
+	return conns, frappe.db.get_value("Connection", conns[0], "society")
+
+
+def _app_id(app_id) -> str:
+	app_id = cstr(app_id).strip()[:64]
+	if len(app_id) < 8:
+		frappe.throw(_("Send the record's own ID from the phone."))
+	return app_id
+
+
+@endpoint
+def facilities(phone, house=None):
+	"""The facilities the house's society offers, with their hours, rules, fee and deposit. `on` false: the society hasn't switched
+	facility booking on, and the app hides it."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	_conns, society = _house_society(phone, house)
+	return {"on": F.is_on(society), "facilities": F.offered(society)}
+
+
+@endpoint
+def facility_slots(phone, house=None, facility=None, date=None):
+	"""A day's slots of a facility with how many bookings each still takes (`free` 0: taken or past). `open` false with a `reason`
+	when the day can't be booked at all."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	_conns, society = _house_society(phone, house)
+	F.require_on(society)
+	if frappe.db.get_value("Facility", facility, "society") != society:
+		frappe.throw(_("Choose a facility of your society."))
+	return F.free_slots(facility, date or nowdate())
+
+
+@endpoint
+def book_facility(phone, house=None, facility=None, date=None, from_time=None, slots=1, guests=0, purpose=None, app_id=None, source=None):
+	"""Book `slots` slots in a row from `from_time` (HH:MM). Answers the booking: Requested where the office approves, else
+	Approved with its fee and deposit charged to the house's account. The same app_id again answers with the first booking."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	app_id = _app_id(app_id)
+	done = frappe.db.get_value("Facility Booking", {"app_id": app_id, "resident": phone.resident}, "name")
+	if done:
+		return {**F.out(done), "duplicate": True}
+	conns, society = _house_society(phone, house)
+	F.require_on(society)
+	if frappe.db.get_value("Facility", facility, "society") != society:
+		frappe.throw(_("Choose a facility of your society."))
+	b = as_system(F.book, facility, conns[0], date, from_time, slots=cint(slots) or 1, guests=guests, purpose=purpose, resident=phone.resident,
+	              source=source or "App", app_id=app_id)
+	return F.out(b.name)
+
+
+def _my_booking(phone, name):
+	b = frappe.db.get_value("Facility Booking", name, ["name", "connection"], as_dict=True)
+	if not b or b.connection not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This booking isn't of your house."))
+	return b.name
+
+
+@endpoint
+def bookings(phone):
+	"""The bookings of the resident's houses of the last 12 months and ahead, newest first."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	names = frappe.get_all("Facility Booking", filters={"connection": ["in", sorted(R.visible_connections(phone.resident)) or ["-"]],
+	                                                    "booking_date": [">=", add_months(nowdate(), -BILL_MONTHS)]},
+	                       order_by="booking_date desc, from_time desc", pluck="name", limit=100)
+	return {"bookings": [F.out(n) for n in names]}
+
+
+@endpoint
+def cancel_booking(phone, booking=None, reason=None):
+	"""Cancel a booking before its time. Inside the facility's free time the fee comes off the account; later it stays."""
+	from utility_billing.utility_billing import facilities as F  # noqa: PLC0415
+
+	name = _my_booking(phone, booking)
+	as_system(lambda: F.cancel_booking(frappe.get_doc("Facility Booking", name), cstr(reason).strip()[:300] or _("Cancelled by the resident."), by_resident=True))
+	return F.out(name)
+
+
+# ---------------------------------------------------------------- gate passes (1.6.0; GATE-01, 02, 04)
+@endpoint
+def gate_passes(phone, house=None):
+	"""The house's passes that still work, then those of the last 30 days. `on` false: the society has no gate passes."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	conns, society = _house_society(phone, house)
+	if not gate.is_on(society):
+		return {"on": False, "passes": [], "kinds": list(gate.KINDS)}
+	rows = frappe.get_all("Gate Pass", filters={"connection": ["in", conns], "valid_to": [">=", add_months(nowdate(), -1)]}, fields=["*"],
+	                      order_by="valid_from desc", limit=100)
+	rows.sort(key=lambda p: p.status != gate.ACTIVE)  # the ones that still work first
+	return {"on": True, "passes": [gate.pass_out(p) for p in rows], "kinds": list(gate.KINDS)}
+
+
+@endpoint
+def new_gate_pass(phone, house=None, kind=None, name=None, mobile=None, vehicle=None, valid_from=None, valid_to=None, recurring=0, days=None,
+                  note=None, app_id=None, source=None):
+	"""A pass for a visitor, a delivery or a service worker (`kind`). One-time: from `valid_from` (now when empty) to `valid_to`
+	(12 hours later when empty), at most 7 days. `recurring` 1: on `days` (a list of Mon..Sun; empty for every day) until `valid_to`,
+	at most a year. Answers the pass with its `code` and `qr` text. The same app_id again answers with the first pass."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	app_id = _app_id(app_id)
+	done = frappe.db.get_value("Gate Pass", {"app_id": app_id, "resident": phone.resident}, "name")
+	if done:
+		return {**gate.pass_out(frappe.get_doc("Gate Pass", done)), "duplicate": True}
+	conns, society = _house_society(phone, house)
+	gate.require_on(society)
+	days = frappe.parse_json(days) if isinstance(days, str) and days.strip().startswith("[") else days
+	p = as_system(gate.create_pass, conns[0], kind, name, visitor_phone=mobile, vehicle_no=vehicle, valid_from=valid_from, valid_to=valid_to,
+	              recurring=recurring, weekdays=days, resident=phone.resident, source=source or "App", app_id=app_id, note=note)
+	return gate.pass_out(p)
+
+
+@endpoint
+def cancel_gate_pass(phone, gate_pass=None):
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	p = frappe.db.get_value("Gate Pass", gate_pass, ["name", "connection"], as_dict=True)
+	if not p or p.connection not in R.visible_connections(phone.resident):
+		raise frappe.PermissionError(_("This pass isn't of your house."))
+	return gate.pass_out(as_system(lambda: gate.cancel_pass(frappe.get_doc("Gate Pass", p.name))))
+
+
+@endpoint
+def gate_questions(phone):
+	"""The guard's questions about visitors without a pass that still wait for this resident's houses, newest first."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	names = frappe.get_all("Gate Request", filters={"connection": ["in", sorted(R.visible_connections(phone.resident)) or ["-"]], "status": gate.WAITING},
+	                       order_by="asked_on desc", pluck="name", limit=20)
+	return {"questions": [q for q in (gate.request_out(n) for n in names) if q["status"] == gate.WAITING], "answer_minutes": gate.ANSWER_MINUTES}
+
+
+@endpoint
+def gate_answer(phone, question=None, allow=None):
+	"""Let the visitor in (`allow` 1) or refuse (0). The first answer of the house counts; a later one gets what was answered."""
+	from utility_billing.utility_billing import gate  # noqa: PLC0415
+
+	return gate.answer(question, phone.resident, R.visible_connections(phone.resident), allow)
+
+
+@endpoint
+def gate_log(phone, house=None):
+	"""Who came to the house in the last 30 days, newest first (GATE-06)."""
+	conns, _society = _house_society(phone, house)
+	prop = frappe.db.get_value("Connection", conns[0], "property")
+	rows = frappe.get_all("Gate Entry", filters={**({"property": prop} if prop else {"connection": ["in", conns]}), "time_in": [">=", add_months(nowdate(), -1)]},
+	                      fields=["name", "kind", "visitor_name", "vehicle_no", "time_in", "time_out", "entry_type"], order_by="time_in desc", limit=100)
+	return {"entries": [{"id": r.name, "kind": r.kind, "name": r.visitor_name, "vehicle": r.vehicle_no, "in": str(r.time_in), "out": str(r.time_out or ""),
+	                     "let_in_by": r.entry_type} for r in rows]}

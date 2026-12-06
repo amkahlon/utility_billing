@@ -19,7 +19,8 @@ TITLES = {
 	"reminder.due": "Payment reminder", "bill.overdue": "Bill overdue", "disconnection.notice": "Important notice",
 	"connection.disconnected": "Supply disconnected", "connection.reconnected": "Supply restored", "reading.taken": "Meter read",
 	"request.updated": "Request update", "complaint.updated": "Complaint update", "outage.notice": "Outage notice",
-	"recovery.notice": "Important notice", "payment.failed": "Online payment", "account": "Your app account", "announcement": "Society announcement",
+	"recovery.notice": "Important notice", "payment.failed": "Online payment", "booking.updated": "Facility booking", "gate.arrival": "Visitor at the gate",
+	"gate.ask": "Visitor at the gate", "account": "Your app account", "announcement": "Society announcement",
 }
 MUTABLE = ("reminder.due", "reading.taken", "announcement")  # NTF-05: what a resident may turn off; never emergencies or outages
 PUSH_BODY = "Open the app to see it."

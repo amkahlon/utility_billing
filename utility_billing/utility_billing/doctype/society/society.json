@@ -48,6 +48,9 @@
   "enable_online_payment",
   "online_other_amount",
   "online_minimum",
+  "enable_facility_booking",
+  "enable_gate_passes",
+  "gate_log_months",
   "reference_section",
   "reference_serial_digits",
   "cb_reference",
@@ -436,6 +439,29 @@
    "label": "Smallest Online Payment",
    "depends_on": "eval:doc.enable_online_payment && doc.online_other_amount",
    "non_negative": 1
+  },
+  {
+   "fieldname": "enable_facility_booking",
+   "fieldtype": "Check",
+   "label": "Facility Booking",
+   "default": "0",
+   "description": "On: residents book the society's halls, courts and other facilities in the app and portal. Part of the Resident App module."
+  },
+  {
+   "fieldname": "enable_gate_passes",
+   "fieldtype": "Check",
+   "label": "Gate Passes",
+   "default": "0",
+   "description": "On: residents make passes for visitors, and the gate records who comes and goes. Part of the Resident App module."
+  },
+  {
+   "fieldname": "gate_log_months",
+   "fieldtype": "Int",
+   "label": "Keep the Gate Log (months)",
+   "default": "12",
+   "depends_on": "enable_gate_passes",
+   "non_negative": 1,
+   "description": "Older entries are deleted each night."
   },
   {
    "fieldname": "reference_section",
