@@ -298,9 +298,16 @@ def ensure_roles_and_workflows():
 		if not frappe.db.exists("Role", row["name"]):
 			doc = {k: v for k, v in row.items() if k not in ("modified", "docstatus")}
 			frappe.get_doc(doc).insert(ignore_permissions=True)
-			if not row.get("desk_access"):  # a role for the apps only (Board Member): the platform's default is desk access
+		# A role for the apps only (Board Member) has no desk. The platform's default is desk access, and on a new site or an
+		# upgrade the platform itself makes the role first (a DocType's permission row names it), so "created where missing" never
+		# sees it (found by CI on the v1.7 merge). So the desk is taken away once per site, whoever made the role; after that what
+		# the society sets on the Role screen stays.
+		key = f"ub_app_only_role:{row['name']}"  # read from the table: the cache of defaults can be stale
+		if not row.get("desk_access") and not frappe.db.exists("DefaultValue", {"parent": "__global", "defkey": key}):
+			if frappe.db.get_value("Role", row["name"], "desk_access"):
 				frappe.db.set_value("Role", row["name"], "desk_access", 0)
-	workflows = json.load(open(os.path.join(folder, "workflows.json")))
+			frappe.db.set_global(key, "1")
+	workflows =json.load(open(os.path.join(folder, "workflows.json")))
 	# On a new site this runs before the app's fixtures are loaded, so the states and actions the workflows name aren't there yet
 	# (found by the first CI run, 2026-11-18: the install failed on a fresh site). The fixtures fill in their styles afterwards.
 	for row in workflows:

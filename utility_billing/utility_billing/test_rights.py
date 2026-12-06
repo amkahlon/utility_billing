@@ -44,6 +44,18 @@ class IntegrationTestRights(BillingCase):
 		rights.ensure_defaults()  # an action the app no longer has is removed
 		self.assertFalse(frappe.db.exists("Action Right", "old.action"))
 
+	def test_a_role_for_the_apps_only_loses_its_desk_once(self):
+		"""v1.7: the platform makes Board Member itself, with a desk, before the app looks (CI on the v1.7 merge)."""
+		key = "ub_app_only_role:Board Member"
+		frappe.db.delete("DefaultValue", {"parent": "__global", "defkey": key})
+		frappe.db.set_value("Role", "Board Member", "desk_access", 1)
+		install.ensure_roles_and_workflows()
+		self.assertEqual(frappe.db.get_value("Role", "Board Member", "desk_access"), 0)
+		self.assertTrue(frappe.db.exists("DefaultValue", {"parent": "__global", "defkey": key}))
+		frappe.db.set_value("Role", "Board Member", "desk_access", 1)  # the society's own choice afterwards stays
+		install.ensure_roles_and_workflows()
+		self.assertEqual(frappe.db.get_value("Role", "Board Member", "desk_access"), 1)
+
 	def test_what_the_society_ticks_decides_who_may_act(self):
 		frappe.set_user(CASHIER)
 		self.assertTrue(rights.can("cash.counter"))
