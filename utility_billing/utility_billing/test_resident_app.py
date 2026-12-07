@@ -54,7 +54,7 @@ class UnitTestResidentRules(UnitTestCase):
 		self.assertFalse(notify_engine.accepts("App", {"notify_app": 1, "app_installed": 0}))
 		self.assertNotIn("outage.notice", resident_notices.MUTABLE)
 		self.assertIn("reminder.due", resident_notices.MUTABLE)
-		self.assertEqual(api.VERSION, "1.8.0")
+		self.assertEqual(api.VERSION, "1.8.1")
 
 
 class ResidentCase(BillingCase):
