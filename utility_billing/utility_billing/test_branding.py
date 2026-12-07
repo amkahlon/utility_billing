@@ -61,6 +61,23 @@ class IntegrationTestSignInPage(UnitTestCase):
 		self.assertIn('<a href="/portal">', html)
 
 
+class IntegrationTestSidebarFile(UnitTestCase):
+	def test_the_sites_menu_is_the_menu_file(self):
+		"""v1.7.1: v1.7 added Installment Request and Board Packs to the menu file without moving its "modified", so a migrate kept
+		every site's old menu (found on staging). A change to the file must move its date; this compares the site with the file."""
+		import json  # noqa: PLC0415
+
+		from utility_billing import menu  # noqa: PLC0415
+
+		path = frappe.get_app_path("utility_billing", "utility_billing", "sidebar", "utility_management_system", "utility_management_system.json")
+		data = json.load(open(path, encoding="utf-8"))
+		on_file = [(i.get("label"), i.get("link_to")) for i in sorted(data["items"], key=lambda i: i.get("idx") or 0)]
+		on_site = [(i.label, i.link_to) for i in frappe.get_doc("Sidebar", menu.SIDEBAR).items]
+		self.assertEqual(on_site, on_file)
+		self.assertIn(("Installment Request", "Installment Request"), on_site)
+		self.assertIn(("Board Packs", "Board Pack"), on_site)
+
+
 class IntegrationTestSidebarLabel(UnitTestCase):
 	def test_the_sidebar_header_says_smart_ums(self):
 		from utility_billing import boot, menu  # noqa: PLC0415
