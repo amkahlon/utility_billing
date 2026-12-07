@@ -115,6 +115,22 @@ class IntegrationTestFullPayment(BillingCase):
 		self.assertEqual(account.payable_now(self.conn), 0)
 		self.assertGreater(account.balance(self.conn), 0)  # the rest of the plan isn't due yet
 
+	def test_the_office_submits_after_the_resident_paid_the_down_payment(self):
+		"""v1.7.2 (staging, 2026-12-07): the office saves the offer, the resident pays the down payment from the app, and only then
+		is the plan submitted and approved. The amount under the plan still includes the down payment that is no longer owed."""
+		with today():
+			with self.assertRaises(frappe.ValidationError):  # before a down payment, never more than what is owed
+				self.plan(amount_to_split=10_104 + 1)
+			plan = self.plan()
+			self.pay(2_000, TODAY)
+			plan.reload()
+			plan.remarks = "Edited after the down payment"
+			plan.save()  # still a draft: may be edited
+			act(plan, "Submit for Approval", BILLING_OFFICER)
+			act(plan, "Approve", BILLING_MANAGER)
+		plan.reload()
+		self.assertEqual((plan.docstatus, plan.plan_status), (1, "Active"))
+
 	# ---- the consumer asks
 	def test_a_consumer_asks_and_the_request_follows_the_plan(self):
 		self.assertIsNone(planrequests.why_not(self.conn))

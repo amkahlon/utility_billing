@@ -35,8 +35,11 @@ class InstallmentPlan(Document):
 		n = cint(self.installments)
 		if self.amount_to_split <= 0:
 			frappe.throw(_("Enter the amount under the plan."))
-		if self.amount_to_split > self.owed_now + 0.005:
-			frappe.throw(_("The account owes Rs {0} in arrears, surcharge and fees; the plan can't be for more than that.").format(f"{self.owed_now:,.2f}"))
+		# The down payment, once received, is part of the plan but no longer owed (v1.7.2, found on staging: an offer saved, the
+		# resident paid the down payment from the app, and the office could no longer submit the plan for approval).
+		received = flt(self.down_payment) if not self.is_new() and flt(self.down_payment) > 0 and plans.down_payment_received(self) else 0
+		if self.amount_to_split > self.owed_now + received + 0.005:
+			frappe.throw(_("The account owes Rs {0} in arrears, surcharge and fees; the plan can't be for more than that.").format(f"{self.owed_now + received:,.2f}"))
 		if not 2 <= n <= cint(soc.max_installments):
 			frappe.throw(_("A plan has from 2 to {0} installments.").format(soc.max_installments))
 		least = round(self.amount_to_split * flt(soc.min_down_payment_percent) / 100, 2)
