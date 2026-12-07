@@ -301,10 +301,23 @@ def check_reconnection(sr):
 			sr.connection, f"{owed:,.2f}"))
 
 
+def dues(connection) -> float:
+	"""Everything the account still owes (v1.7.7; user, 2026-12-07: "No dues certificate includes all pending arrears, installment or
+	deferred amount, i mean total receivables otherwise mark dues are not clear"): the ledger balance, which includes the installments
+	still to come, plus the amounts on hold, which are kept off the ledger."""
+	from utility_billing.utility_billing import held as holds  # noqa: PLC0415  ("held" here is the security deposit's)
+
+	return round(account.balance(connection) + holds.held_of(connection), 2)
+
+
 def check_no_dues(sr):
-	owed = account.balance(sr.connection)
+	from utility_billing.utility_billing import held as holds  # noqa: PLC0415
+
+	owed = dues(sr.connection)
 	if owed > 0.005:
-		frappe.throw(_("Account {0} owes Rs {1}; a no-dues certificate needs a zero balance.").format(sr.connection, f"{owed:,.2f}"))
+		on_hold = flt(holds.held_of(sr.connection))
+		frappe.throw(_("Account {0} owes Rs {1}{2}; a no-dues certificate needs everything cleared, installments still to come and amounts on hold included.").format(
+			sr.connection, f"{owed:,.2f}", _(" (Rs {0} of it on hold)").format(f"{on_hold:,.2f}") if on_hold > 0.005 else ""))
 
 
 def complete(sr):

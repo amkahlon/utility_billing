@@ -295,6 +295,17 @@ class IntegrationTestCourtHold(BillingCase):
 		                 (1_000, round(on_20th["Owed on all accounts"] + 1_000, 2)))
 		self.assertNotIn("On hold (not payable)", st("2026-11-30"))
 
+	def test_no_dues_counts_the_amount_on_hold(self):
+		"""v1.7.7: the ledger is cleared but Rs 1,000 is on hold: dues are not clear, so no no-dues certificate."""
+		from utility_billing.utility_billing import servicereq  # noqa: PLC0415
+
+		with today("2026-11-10"):
+			self.approved(self.hold(1_000))
+			self.pay(account.balance(self.conn), "2026-11-10")
+		self.assertEqual((account.balance(self.conn), servicereq.dues(self.conn)), (0, 1_000))
+		with self.assertRaisesRegex(frappe.ValidationError, "1,000.00 of it on hold"):
+			servicereq.check_no_dues(frappe._dict(connection=self.conn))
+
 	def test_what_is_refused(self):
 		with today("2026-11-10"):
 			self.assertRaises(frappe.ValidationError, self.hold, 30_000)  # more than is owed
