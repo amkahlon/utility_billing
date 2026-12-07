@@ -3465,7 +3465,7 @@ def t_court_hold(d: Desk):
 	after = enquiry()
 	eq((round(float(after["balance"]), 2), after["bill"]), (round(owed - 2500, 2), new["name"]), "payment channels ask for the revised bill")
 	_reader, text = get_pdf(cashier, "download_bill", name=new["name"])
-	eq(("Less: held by court order" in text, "Held by court order, not payable" in text), (True, True), "the revised bill prints the hold")
+	eq(("Less: amount on hold" in text, "On hold, not payable" in text), (True, True), "the revised bill prints the hold")
 	total = rows_of(run_report(gm, "Arrears Ageing", society=s, as_of=date.today().isoformat()))[-1]
 	eq((float(total["held"]), round(float(total["receivable"]), 2)), (2500.0, round(float(total["total"]) + 2500, 2)),
 	   "the arrears ageing adds the held amount to the total receivable")
