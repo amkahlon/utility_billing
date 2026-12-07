@@ -96,6 +96,8 @@ def template_for(society, event, channel, language):
 		# emulator run, 2026-12-03)
 		rest = text[len("Dear {consumer}, "):]
 		text = rest[:1].upper() + rest[1:]
+	if channel == engine.PUSH:
+		text = text.replace(" Bill: {link}", "")  # the app opens the bill itself; the link's token isn't shown on screen (v1.7.3)
 	return engine.EVENTS[event][0], text
 
 
@@ -243,7 +245,10 @@ def _fallback(failed):
 		# the message that failed is already filled in, so the next channel carries the same text
 		subject = failed.subject or (engine.EVENTS[failed.event][0] if ch == "Email" else None)
 		ref = (failed.reference_doctype, failed.reference_name) if failed.reference_doctype else None
-		return _new_log(failed.society, failed.event, ch, cons, failed.connection, subject, failed.body, bool(cint(failed.critical)), ref,
+		body = failed.body
+		if failed.channel == engine.PUSH and failed.bill_link and failed.bill_link not in (body or ""):
+			body = f"{body} Bill: {failed.bill_link}"  # the app's notice had no link (v1.7.3); an SMS or e-mail needs it
+		return _new_log(failed.society, failed.event, ch, cons, failed.connection, subject, body, bool(cint(failed.critical)), ref,
 		                fallback_of=failed.name, broadcast=failed.broadcast, bill_link=failed.bill_link).name
 	return None
 

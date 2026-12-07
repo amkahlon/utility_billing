@@ -346,8 +346,25 @@ class IntegrationTestNotices(ResidentCase):
 
 	def test_a_new_bill_reaches_the_app_and_its_opening_is_recorded(self):
 		out = self.sign_up()
-		(name,) = notify.notify("bill.issued", self.conn, {"amount": "1", "amount_after_due": "2", "bill_month": "Sep", "due_date": "x", "link": "x"},
+		link = "https://example.test/bill?token=SECRET-1"
+		(name,) = notify.notify("bill.issued", self.conn, {"amount": "1", "amount_after_due": "2", "bill_month": "Sep", "due_date": "x", "link": link},
 		                        reference=("Utility Bill", self.bill_name))
+		# v1.7.3: the app opens the bill from the notice, so its text has no link and the token isn't shown on screen
+		log = frappe.get_doc("Message Log", name)
+		self.assertEqual(log.channel, "App")
+		self.assertNotIn("SECRET-1", log.body)
+		self.assertNotIn("Bill:", log.body)
+		self.assertEqual(log.bill_link, link)
+		# if the app can't take it, the SMS that follows still carries the link
+		sms = frappe.get_doc("Message Log", notify._fallback(log))
+		self.assertEqual(sms.channel, "SMS")
+		self.assertTrue(sms.body.endswith(f"Bill: {link}"), sms.body)
+		sms.delete(ignore_permissions=True)
+		# the revised bill's notice too (found on staging, 2026-12-07)
+		(rev,) = notify.notify("bill.revised", self.conn, {"amount": "5", "bill_month": "Sep", "due_date": "x", "link": link},
+		                       reference=("Utility Bill", self.bill_name))
+		self.assertNotIn("SECRET-1", frappe.db.get_value("Message Log", rev, "body"))
+		frappe.delete_doc("Message Log", rev, ignore_permissions=True)
 		notify.send_log(name)
 		n = frappe.db.get_value("Resident Notice", {"resident": out["resident"]["id"], "reference_name": self.bill_name}, ["name", "read_on"], as_dict=True)
 		self.assertIsNone(n.read_on)
