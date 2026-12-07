@@ -61,7 +61,7 @@ def board_only(user=None) -> bool:
 
 def _not_board(what):
 	if board_only():
-		frappe.throw(_("A board member reads the figures, Insights and the board packs; {0} is for the managers.").format(what), frappe.PermissionError)
+		frappe.throw(_("A board member reads the figures, Insights and the board packs. This part of the app ({0}) is for the managers.").format(what), frappe.PermissionError)
 
 
 def _societies() -> list:
