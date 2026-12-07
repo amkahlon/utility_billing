@@ -329,13 +329,18 @@ def build_bill(run, connection, override=None) -> dict:
 	consumer_id = part.get("consumer") or conn.consumer
 	consumer = (group.consumers.get(consumer_id) if group else None) or frappe.db.get_value(
 		"Consumer", consumer_id, ["tax_status", "tax_exempt"], as_dict=True) or {}
-	plan_name = installment = installment_no = None
-	if "installment" in override:  # a revised bill keeps the installment of the bill it replaces
+	plan_name = installment = installment_no = deferred = None
+	if "installment" in override:  # a revised bill keeps the installment of the bill it replaces, and what that bill left not yet due
 		plan_name, installment, installment_no = override.get("installment_plan"), override["installment"], override.get("installment_no")
+		deferred = override.get("plan_deferred")
 	else:
 		found = plans.installment_for(connection, month)
 		if found:
 			plan_name, installment, installment_no = found[0], flt(found[1].amount), found[1].number
+		else:
+			plan_name = plans.active_plan(connection)  # a plan whose first installment comes on a later bill
+		if plan_name:
+			deferred = plans.deferred_after(plan_name, installment_no)
 	fraction, fraction_note = None, ""
 	disconnected_on = None if keep_fixed else conn.get("disconnected_on")  # "Continue": the disconnection doesn't cut the month short
 	if frappe.utils.cint(society.prorate_part_months) and (conn.connection_date or disconnected_on):
@@ -369,7 +374,7 @@ def build_bill(run, connection, override=None) -> dict:
 		           "fixed_amount": society.surcharge_fixed_amount, "cap": society.surcharge_cap},
 		bill_rounding=society.rounding_rule or engine.NEAREST,
 		taxes=taxes_for(run.society, month, category, consumer, utility=run.utility), fraction=fraction, fraction_note=fraction_note,
-		installment=engine.D(installment) if installment else None, segments=segments,
+		installment=engine.D(installment) if installment else None, deferred=engine.D(deferred) if deferred is not None else None, segments=segments,
 		extra_lines=[engine.Line("", _("Solar export credit"), energy.group if energy else "Electricity", (energy.order if energy else 10) + 1,
 		                         engine.FIXED, nm.export_units, nm.buyback_rate, -engine.rnd(nm.buyback_credit, society.rounding_rule or engine.NEAREST),
 		                         _("{0} exported units × {1}").format(engine.fmt(nm.export_units), engine.fmt(nm.buyback_rate)))]
@@ -400,7 +405,8 @@ def build_bill(run, connection, override=None) -> dict:
 		          for t in result.taxes],
 		"tax_amount": flt(result.tax_added),
 		"installment_due": flt(result.installment) if result.installment is not None else 0, "installment_no": installment_no or 0,
-		"installment_plan": plan_name if result.installment is not None else None,
+		"installment_plan": plan_name if result.installment is not None or result.deferred is not None else None,
+		"plan_deferred": flt(result.deferred) if result.deferred is not None else 0,
 		"current_amount": flt(result.current), "arrears": flt(result.arrears),
 		"payable_within_due": flt(result.payable_within_due), "surcharge_amount": flt(result.surcharge),
 		"payable_after_due": flt(result.payable_after_due), "outstanding_amount": 0, "court_held": court_held,
@@ -723,7 +729,7 @@ def _post_group(doc, names):
 		arrears = flt(account.arrears_for_new_bill(bill.connection, account.balances_of(last)))
 		if arrears != flt(bill.arrears):
 			bill.arrears = arrears
-			bill.payable_within_due = flt(bill.current_amount) + (flt(bill.installment_due) if flt(bill.installment_due) else arrears)
+			bill.payable_within_due = flt(bill.current_amount) + _arrears_due(bill, arrears)
 			bill.payable_after_due = bill.payable_within_due + flt(bill.surcharge_amount)
 		bill.status, bill.docstatus = "Posted", 1
 		bill.outstanding_amount = bill.payable_within_due
@@ -740,6 +746,13 @@ def _post_group(doc, names):
 		frappe.db.sql(f"update `tab{table}` set docstatus = 1 where parenttype = 'Utility Bill' and parent in %s", (names,))
 
 
+def _arrears_due(bill, arrears) -> float:
+	"""The arrears a bill asks for at posting: all of them, or under an installment plan all but the installments still to come."""
+	if bill.get("installment_plan"):
+		return max(round(flt(arrears) - flt(bill.get("plan_deferred")), 2), 0)
+	return arrears
+
+
 def _post_one(name):
 	"""Post one bill of a run the long way: the document is saved, so everything set up on it runs."""
 	bill = frappe.get_doc("Utility Bill", name)
@@ -750,7 +763,7 @@ def _post_one(name):
 	arrears = flt(account.arrears_for_new_bill(bill.connection, account.balances_of(last)))
 	if arrears != flt(bill.arrears):
 		bill.arrears = arrears
-		bill.payable_within_due = flt(bill.current_amount) + (flt(bill.installment_due) if flt(bill.installment_due) else arrears)
+		bill.payable_within_due = flt(bill.current_amount) + _arrears_due(bill, arrears)
 		bill.payable_after_due = bill.payable_within_due + flt(bill.surcharge_amount)
 	bill.status = "Posted"
 	bill.outstanding_amount = bill.payable_within_due

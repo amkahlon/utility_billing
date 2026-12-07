@@ -258,7 +258,7 @@ _BLOCK_DOCTYPES = [
 	"Property", "Connection", "Utility Bill", "Meter Reading", "Payment Receipt", "Customer Ledger Entry", "Account Adjustment", "Bill Dispute",
 	"Bill Revision", "Court Hold", "Due Date Extension", "Fee Charge", "Former Occupant Balance", "Held Amount", "Installment Plan", "Legacy Bill",
 	"Message Log", "Phone Reading Session", "RA Finding", "Recovery Case", "Recovery Notice", "Refund", "Security Deposit", "Service Agreement",
-	"Service Request", "Write Off", "Meter", "Suspense Payment",
+	"Service Request", "Write Off", "Withdraw Installment Plan", "Withdraw Deferred Amount", "Meter", "Suspense Payment",
 ]
 permission_query_conditions = {dt: "utility_billing.utility_billing.access.block_query" for dt in _BLOCK_DOCTYPES}
 has_permission = {dt: "utility_billing.utility_billing.access.block_permission" for dt in _BLOCK_DOCTYPES}

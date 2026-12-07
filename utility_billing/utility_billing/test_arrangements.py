@@ -115,85 +115,54 @@ class IntegrationTestArrangements(BillingCase):
 				self.plan()
 			self.assertIn("already an open plan", str(cm.exception))
 
-	def waiting_plan(self, **kw):
-		"""v1.7.2: approved before anything is paid."""
+	def unpaid_plan(self, **kw):
+		"""Approved with nothing paid (v1.7.4: a plan runs from its approval)."""
 		plan = self.plan(**kw)
 		act(plan, "Submit for Approval", BILLING_OFFICER)
 		act(plan, "Approve", BILLING_MANAGER)
 		plan.reload()
 		return plan
 
-	def test_an_approved_plan_waits_for_its_down_payment_and_the_payment_starts_it(self):
-		"""v1.7.2 (user, 2026-12-07): approve first, then pay. Owed 32,364; 8,104 is under the plan, so the revised bill asks for
-		24,260: the down payment of 2,000 and the month's 22,260."""
+	def test_an_approved_plan_runs_at_once_and_the_bill_keeps_its_due_date(self):
+		"""v1.7.4 (user, 2026-12-07): "installment transaction has nothing to do with due date". Owed 32,364; 8,104 is under the
+		plan, so the revised bill asks for 24,260 (the down payment of 2,000 and the month's 22,260) by the bill's own due date."""
+		from utility_billing.utility_billing import held  # noqa: PLC0415
+
 		with today():
-			plan = self.waiting_plan()
-			self.assertEqual((plan.docstatus, plan.plan_status, str(plan.offer_expires_on)), (1, "Awaiting down payment", "2026-11-17"))  # the society's 7 days
+			plan = self.unpaid_plan()
+			self.assertEqual((plan.docstatus, plan.plan_status), (1, "Active"))
 			new = frappe.get_doc("Utility Bill", plan.revised_bill)
-			self.assertEqual((new.installment_plan, new.plan_deferred, new.payable_within_due, new.revises), (plan.name, 8_104, 24_260, self.october_bill.name))
+			self.assertEqual((new.installment_plan, new.plan_deferred, new.payable_within_due, new.revises, str(new.due_date)),
+			                 (plan.name, 8_104, 24_260, self.october_bill.name, "2026-11-15"))
+			self.assertEqual(new.reissue_reason, f"Installment plan {plan.name}")
 			self.assertEqual(account.enquiry(self.conn)["amount_due"], 24_260)
-			self.assertIsNone(plans.active_plan(self.conn))  # not running yet: a bill made now would carry no installment
-			self.pay(1_999, TODAY, txn="DP1")
-			plan.reload()
-			self.assertEqual(plan.plan_status, "Awaiting down payment")  # not enough
-			self.pay(1, TODAY, txn="DP2")
-		plan.reload()
-		self.assertEqual((plan.docstatus, plan.plan_status, plan.offer_expires_on, plan.revised_bill), (1, "Active", None, new.name))
-		self.assertEqual(plans.active_plan(self.conn), plan.name)
-		self.assertEqual(account.enquiry(self.conn)["amount_due"], 22_260)
-		nov = self.november()
-		self.assertEqual((nov.installment_due, nov.installment_no), (2_026, 1))
-
-	def test_a_payment_made_before_the_plan_is_not_its_down_payment(self):
-		"""The QA helper, 2026-12-07: a payment made earlier the same day, before the plan was drafted, started the plan on approval."""
-		with today():
-			self.pay(2_000, TODAY, txn="BEFORE")
-			plan = self.waiting_plan(amount_to_split=8_104)
-			self.assertEqual(plan.plan_status, "Awaiting down payment")
-			self.assertIn("pay this bill by", frappe.db.get_value("Utility Bill", plan.revised_bill, "reissue_reason"))
-			from utility_billing.utility_billing import held  # noqa: PLC0415
-
+			self.assertEqual(plans.active_plan(self.conn), plan.name)
 			with self.assertRaises(frappe.ValidationError) as cm:
 				held.hold_plan(self.conn, 100)
 			self.assertIn("installment plan", str(cm.exception))
-			self.pay(account.payable_now(self.conn), TODAY, txn="AFTER")
-		plan.reload()
-		self.assertEqual(plan.plan_status, "Active")
+		self.assertFalse(frappe.get_meta("Installment Plan").has_field("offer_expires_on"))
+		self.assertFalse(frappe.get_meta("Society").has_field("plan_offer_days"))
 
-	def test_an_offer_not_paid_in_time_expires_and_everything_is_due_again(self):
-		frappe.db.set_value("Society", SOC, "plan_offer_days", 3)
+	def test_nothing_paid_the_plan_carries_on_and_the_unpaid_amount_is_arrears_on_the_next_bill(self):
+		"""User, 2026-12-07: "unpaid amount with surcharge becomes arrear in the next billing cycle. installment plan will remain
+		implemented as per approval. so the 1st installment will be charged in the upcoming billing run"."""
 		with today():
-			plan = self.waiting_plan()
-		self.assertEqual(str(plan.offer_expires_on), "2026-11-13")
-		self.assertEqual(plans.offers_daily("2026-11-13", SOC), (0, 0))  # the last day to pay
-		self.assertEqual(plans.offers_daily("2026-11-14", SOC), (0, 1))
+			plan = self.unpaid_plan()
+		nov = self.november()
 		plan.reload()
-		self.assertEqual((plan.docstatus, plan.plan_status, {r.status for r in plan.schedule}), (1, "Expired", {"Cancelled"}))
+		self.assertEqual((plan.plan_status, [r.status for r in plan.schedule]), ("Active", ["Billed", "Scheduled", "Scheduled", "Scheduled"]))
+		self.assertEqual((nov.installment_due, nov.installment_no, nov.installment_plan), (2_026, 1, plan.name))
 		info = account.enquiry(self.conn)
-		bill = frappe.db.get_value("Utility Bill", info["bill"], ["plan_deferred", "installment_plan", "reissue_reason"], as_dict=True)
-		self.assertEqual((info["amount_due"], bill.plan_deferred, bill.installment_plan), (32_364, 0, None))
-		self.assertIn("expired", bill.reissue_reason)
-		self.assertEqual(plans.offers_daily("2026-11-20", SOC), (0, 0))  # once
-		with today("2026-11-14"):
-			self.plan()  # the office may make another
+		# everything owed is asked for except the three installments still to come (6,078)
+		self.assertEqual((info["bill"], info["amount_due"]), (nov.name, info["balance"] - 6_078))
+		self.assertGreater(info["amount_due"], nov.current_amount + 2_026 + 24_000)  # October's 22,260 and the down payment are arrears now
 
-	def test_a_down_payment_the_receipts_hook_did_not_see_starts_the_plan_in_the_daily_job(self):
-		with today():
-			plan = self.waiting_plan()
-			with patch.object(plans, "payment_posted"):
-				self.pay(2_000, TODAY, txn="DP-LATE")
-			plan.reload()
-			self.assertEqual(plan.plan_status, "Awaiting down payment")
-			self.assertEqual(plans.offers_daily(TODAY, SOC), (1, 0))
-		plan.reload()
-		self.assertEqual(plan.plan_status, "Active")
-
-	def test_a_plan_with_no_down_payment_starts_on_approval(self):
+	def test_a_plan_with_no_down_payment_runs_on_approval(self):
 		frappe.db.set_value("Society", SOC, "min_down_payment_percent", 0)
 		frappe.clear_document_cache("Society", SOC)
 		with today():
-			plan = self.waiting_plan(down_payment=0)
-		self.assertEqual((plan.plan_status, plan.offer_expires_on), ("Active", None))
+			plan = self.unpaid_plan(down_payment=0)
+		self.assertEqual(plan.plan_status, "Active")
 
 	def test_a_billing_officer_cannot_approve_and_the_maker_cannot_either(self):
 		with today():
@@ -207,15 +176,32 @@ class IntegrationTestArrangements(BillingCase):
 
 	def test_each_bill_adds_one_installment_and_only_that_much_of_the_arrears_is_due(self):
 		plan = self.approved_plan()
+		self.pay(22_260, TODAY, txn="OCT")  # October's bill paid in full: only the plan's arrears are left
 		nov = self.november()
-		self.assertEqual((nov.installment_due, nov.installment_no, nov.installment_plan), (2_026, 1, plan.name))
+		self.assertEqual((nov.installment_due, nov.installment_no, nov.installment_plan, nov.arrears, nov.plan_deferred), (2_026, 1, plan.name, 8_104, 6_078))
 		self.assertEqual((nov.payable_within_due, nov.payable_after_due - nov.payable_within_due), (nov.current_amount + 2_026, nov.surcharge_amount))
 		self.assertGreater(nov.arrears, nov.installment_due)  # the rest of the arrears isn't due yet
 		row = frappe.get_doc("Installment Plan", plan.name).schedule[0]
 		self.assertEqual((row.status, row.bill), ("Billed", nov.name))
 		from utility_billing.utility_billing import bill_print
 
-		self.assertIn("Installment due with this bill", bill_print.bill_html(nov.name))
+		html = bill_print.bill_html(nov.name)
+		for text in ("Installment due with this bill", "Arrears under the installment plan (not yet due)", "6,078"):
+			self.assertIn(text, html)
+
+	def test_an_unpaid_bill_is_arrears_on_the_next_bill_beside_the_installment(self):
+		"""v1.7.4: October's 22,260 wasn't paid. November's bill asks for it as arrears, with the first installment; only the three
+		installments still to come (6,078) aren't due."""
+		plan = self.approved_plan()
+		nov = self.november()
+		self.assertEqual((nov.installment_due, nov.installment_plan, nov.arrears, nov.plan_deferred), (2_026, plan.name, 30_364, 6_078))
+		self.assertEqual(nov.payable_within_due, nov.current_amount + 22_260 + 2_026)
+		from utility_billing.utility_billing import bill_print  # noqa: PLC0415
+
+		html = bill_print.bill_html(nov.name)
+		for text in ("22,260", "Installment due with this bill", "6,078"):
+			self.assertIn(text, html)
+		self.assertEqual(account.enquiry(self.conn)["amount_due"], nov.payable_within_due)
 
 	def test_an_approved_plan_reissues_the_latest_bill_with_the_plans_arrears_not_yet_due(self):
 		"""Increment 37 (user, 2026-11-20): the October bill is reissued. Owed 22,260 + 1,104 + 9,000 - 2,000 (down payment) = 30,364;
@@ -253,7 +239,7 @@ class IntegrationTestArrangements(BillingCase):
 		self.pay(1_000, "2026-11-14", txn="PART")
 		self.assertEqual(account.enquiry(self.conn)["amount_due"], nov.payable_within_due - 1_000)
 
-	def test_a_paid_installment_is_marked_paid_and_a_missed_one_cancels_the_plan(self):
+	def test_a_paid_installment_is_marked_paid(self):
 		plan = self.approved_plan()
 		nov = self.november()
 		self.pay(nov.payable_within_due, str(nov.issue_date), txn="FULL")
@@ -262,16 +248,107 @@ class IntegrationTestArrangements(BillingCase):
 		self.assertEqual((rows[1], rows[2]), ("Paid", "Scheduled"))
 		self.assertEqual(plans.active_plan(self.conn), plan.name)
 
-	def test_a_missed_installment_cancels_the_plan_and_the_full_arrears_fall_due_again(self):
+	def test_a_missed_installment_is_marked_missed_and_the_plan_carries_on(self):
+		"""v1.7.4 (user, 2026-12-07): "An approved installment plan will not be auto cancelled on non-payment"."""
 		plan = self.approved_plan()
 		self.november()
 		self.assertEqual(plans.daily("2026-11-20", SOC), (0, 0))  # before the due date (28-11): nothing yet
 		self.assertEqual(plans.daily("2026-12-20", SOC), (0, 1))
 		plan.reload()
-		self.assertEqual(plan.plan_status, "Defaulted")
-		self.assertEqual([r.status for r in plan.schedule], ["Missed", "Cancelled", "Cancelled", "Cancelled"])
+		self.assertEqual((plan.plan_status, [r.status for r in plan.schedule]), ("Active", ["Missed", "Scheduled", "Scheduled", "Scheduled"]))
+		self.assertEqual(plans.active_plan(self.conn), plan.name)
+		self.assertEqual(plans.installment_for(self.conn, "2026-12-01")[1].number, 2)  # the next bill carries the second installment
+		self.assertEqual(plans.daily("2026-12-21", SOC), (0, 0))  # marked once
+
+	# ---- Withdraw Installment Plan (v1.7.4)
+	def withdrawal(self, plan, maker=BILLING_OFFICER, **kw):
+		frappe.set_user(maker)
+		try:
+			return frappe.get_doc({"doctype": "Withdraw Installment Plan", "installment_plan": plan.name,
+			                       "reason": "The consumer wants to clear the arrears now", **kw}).insert()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_withdrawing_a_plan_needs_a_checker_and_the_rest_is_due_on_a_revised_bill(self):
+		"""Owed 30,364 after the down payment; 8,104 was to come in four installments. Withdrawn, all of it is due on the bill, by the
+		bill's own due date."""
+		plan = self.approved_plan()
+		with today():
+			w = self.withdrawal(plan)
+			self.assertEqual((w.deferred_amount, w.installments_left, w.bill, str(w.due_date), w.workflow_state, w.source, w.connection),
+			                 (8_104, 4, plan.revised_bill, "2026-11-15", "Draft", "Office", self.conn))
+			with self.assertRaises(frappe.ValidationError) as cm:
+				self.withdrawal(plan)
+			self.assertIn("already open", str(cm.exception))
+			with self.assertRaises(frappe.ValidationError):
+				frappe.get_doc({"doctype": "Withdraw Installment Plan", "installment_plan": plan.name, "reason": "no"}).insert()
+			act(w, "Submit for Approval", BILLING_OFFICER)
+			self.assertEqual(plans.active_plan(self.conn), plan.name)  # nothing happens before approval
+			with self.assertRaises(Exception):
+				act(w, "Approve", BILLING_OFFICER)
+			act(w, "Approve", BILLING_MANAGER)
+		w.reload()
+		plan.reload()
+		self.assertEqual((w.docstatus, plan.docstatus, plan.plan_status, {r.status for r in plan.schedule}), (1, 1, "Withdrawn", {"Cancelled"}))
+		new = frappe.get_doc("Utility Bill", w.revised_bill)
+		self.assertEqual((new.revises, new.plan_deferred, new.installment_plan, new.payable_within_due, str(new.due_date), str(new.issue_date)),
+		                 (plan.revised_bill, 0, None, 30_364, "2026-11-15", TODAY))
+		self.assertIn("withdrawn", new.reissue_reason)
+		info = account.enquiry(self.conn)
+		self.assertEqual((info["bill"], info["amount_due"], info["balance"]), (new.name, 30_364, 30_364))  # the ledger is untouched
 		self.assertIsNone(plans.active_plan(self.conn))
-		self.assertIsNone(plans.installment_for(self.conn, "2026-12-01"))  # the next bill asks for all the arrears
+		with self.assertRaises(frappe.ValidationError) as cm:
+			self.withdrawal(plan)
+		self.assertIn("Only a running installment plan", str(cm.exception))
+		with self.assertRaises(frappe.ValidationError):
+			w.cancel()
+		nov = self.november()  # the next bill carries no installment and asks for all the arrears
+		self.assertEqual((nov.installment_due, nov.installment_plan), (0, None))
+		with today("2026-11-14"):
+			self.plan(amount_to_split=1_000, down_payment=200, installments=2, first_month="2026-12-01")  # a new plan may be made
+
+	def test_only_the_installments_still_to_come_are_withdrawn(self):
+		plan = self.approved_plan()
+		nov = self.november()
+		with today("2026-11-16"):
+			w = self.withdrawal(plan, maker=BILLING_MANAGER)
+			self.assertEqual((w.deferred_amount, w.installments_left, w.bill), (6_078, 3, nov.name))
+			act(w, "Submit for Approval", BILLING_MANAGER)
+			with self.assertRaises(Exception):
+				act(w, "Approve", BILLING_MANAGER)  # maker-checker
+			act(w, "Approve", GENERAL_MANAGER)
+		plan.reload()
+		self.assertEqual((plan.plan_status, [r.status for r in plan.schedule]), ("Withdrawn", ["Billed", "Cancelled", "Cancelled", "Cancelled"]))
+		info = account.enquiry(self.conn)
+		self.assertEqual(info["amount_due"], info["balance"])
+		self.assertEqual(plans.daily("2026-12-20", SOC), (0, 1))  # the installment already billed is still settled
+		plan.reload()
+		self.assertEqual((plan.plan_status, plan.schedule[0].status), ("Withdrawn", "Missed"))
+
+	def test_a_resident_ends_the_plan_from_the_app_and_it_is_applied_at_once(self):
+		"""User, 2026-12-07: "if a resident requests withdrawal from the app, System should auto withdraw remaining installment
+		amount ... and the revised due amount should be available for payment on resident app and to all other payment channels"."""
+		from utility_billing.api import v1  # noqa: PLC0415
+		from utility_billing.utility_billing import planrequests, withdrawals  # noqa: PLC0415
+
+		plan = self.approved_plan()
+		v = planrequests.view(self.conn)
+		self.assertEqual((v["plan"]["id"], v["plan"]["status"], v["plan"]["deferred"], v["plan"]["can_withdraw"], v["plan"]["pay_now"], v["plan"]["expires_on"], v["payable"]),
+		                 (plan.name, "Active", 8_104, True, 0, "", 22_260))
+		with today():
+			w = withdrawals.resident_withdraw_plan(self.conn, None, source="App", app_id="APP-WIP-0001")
+			again = withdrawals.resident_withdraw_plan(self.conn, None, source="App", app_id="APP-WIP-0001")
+			self.assertEqual(again.name, w.name)  # sent twice, applied once
+			with self.assertRaises(frappe.ValidationError) as cm:
+				withdrawals.resident_withdraw_plan(self.conn, None, source="App", app_id="APP-WIP-0002")
+			self.assertIn("no running installment plan", str(cm.exception))
+			self.assertEqual(v1.accepted_amounts(v1.enquiry_for(self.conn), TODAY), {30_364.0})  # the bank channels take the revised amount
+		w.reload()
+		self.assertEqual((w.docstatus, w.workflow_state, w.source, w.deferred_amount, bool(w.revised_bill)), (1, "Approved", "App", 8_104, True))
+		self.assertEqual(frappe.db.get_value("Installment Plan", plan.name, "plan_status"), "Withdrawn")
+		v = planrequests.view(self.conn)
+		self.assertEqual((v["plan"], v["payable"], account.payable_now(self.conn)), (None, 30_364, 30_364))
+		self.assertEqual(frappe.db.count("Withdraw Installment Plan", {"installment_plan": plan.name}), 1)
 
 	def test_an_extended_due_date_gives_more_time_to_pay_the_installment(self):
 		self.approved_plan()

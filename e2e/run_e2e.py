@@ -1704,19 +1704,32 @@ def t_arrangements(d: Desk):
 	saved = bo.save_doc(dict(plan))
 	eq((float(saved["installment_amount"]), [float(r["amount"]) for r in saved["schedule"]]), (50.0, [50.0] * 2), "schedule")
 	bo.workflow(saved, "Submit for Approval")
-	# Since v1.7 a transfer of Rs 4,900 against a larger amount due is a part payment; since v1.7.2 nothing is paid before the
-	# plan is approved. (The payment that starts it and the offer's expiry are covered by test_arrangements and test_full_payment.)
+	# Since v1.7 a transfer of Rs 4,900 against a larger amount due is a part payment; nothing is paid before the plan is approved.
 	expect_error(lambda: ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "4900",
 	                                  "mode": "Bank Transfer", "payment_date": today.isoformat(), "channel_txn_id": f"DP-{RUN}"}),
 	             "Part payments aren't accepted")
 	expect_error(lambda: bo.workflow(saved, "Approve"))  # the maker can't approve their own plan
 	bm.workflow(saved, "Approve")
 	active = d.get("Installment Plan", saved["name"])
-	eq((active["docstatus"], active["plan_status"], bool(active["offer_expires_on"])), (1, "Awaiting down payment", True), "approved, waiting for its first payment")
+	eq((active["docstatus"], active["plan_status"]), (1, "Active"), "approved: the plan runs at once (v1.7.4)")
 	rb = d.get("Utility Bill", active["revised_bill"])  # the latest bill reissued at approval with the plan's arrears not yet due
 	eq((rb["installment_plan"], float(rb["plan_deferred"]), rb["status"]), (saved["name"], 100.0, "Posted"), "the bill reissued for the plan")
-	if "pay this bill by" not in (rb.get("reissue_reason") or ""):
-		raise AssertionError(f"the revised bill doesn't say by when to pay: {rb.get('reissue_reason')}")
+	# while the plan runs no amount is put on hold (was QA-100's first step; the plan is withdrawn below)
+	expect_error(lambda: bo.save_doc({"doctype": "Court Hold", "connection": conn, "amount": "2500", "court_order": f"WP {RUN}/2026 (LHC)",
+	                                  "court_order_date": "2026-11-05", "remarks": "The court set the disputed amount aside"}), "installment plan")
+	# v1.7.4: Withdraw Installment Plan, with a maker and a checker; the rest is due on a revised bill with the same due date
+	wd = bo.save_doc({"doctype": "Withdraw Installment Plan", "installment_plan": saved["name"], "reason": "The consumer will pay the rest now"})
+	eq((float(wd["deferred_amount"]), int(wd["installments_left"]), wd["bill"], wd["due_date"]), (100.0, 2, rb["name"], rb["due_date"]), "what the withdrawal will do")
+	bo.workflow(wd, "Submit for Approval")
+	expect_error(lambda: bo.workflow(wd, "Approve"))
+	bm.workflow(wd, "Approve")
+	wd = d.get("Withdraw Installment Plan", wd["name"])
+	rb2 = d.get("Utility Bill", wd["revised_bill"])
+	eq((d.get("Installment Plan", saved["name"])["plan_status"], rb2["revises"], float(rb2["plan_deferred"]), rb2["due_date"],
+	    float(rb2["payable_within_due"]) - float(rb["payable_within_due"])), ("Withdrawn", rb["name"], 0.0, rb["due_date"], 100.0), "the plan withdrawn, the bill revised")
+	# v1.7.4: the Due Date Extension form shows the current due date as soon as the account is chosen
+	now_due = bm.call("utility_billing.utility_billing.corrections.current_due_date", connection=conn)
+	eq((now_due["bill"], now_due["due_date"] <= now_due["latest"]), (rb2["name"], True), "the form's current due date")
 
 	# write-off: the amount decides who approves (up to 1,000 a Billing Manager, above that a General Manager)
 	wo = {"doctype": "Write Off", "connection": conn, "amount": "500", "reason_code": "IRRECOV", "resolution_no": f"BR-{RUN}",
@@ -3430,7 +3443,6 @@ def t_court_hold(d: Desk):
 	ao, bo, bm, gm, cashier = USERS["ao"], USERS["bo"], USERS["bm"], USERS["gm"], USERS["cashier"]
 	hold = {"doctype": "Court Hold", "amount": "2500", "court_order": f"WP {RUN}/2026 (LHC)", "court_order_date": "2026-11-05",
 	        "remarks": "The court set the disputed amount aside"}
-	expect_error(lambda: bo.save_doc(dict(hold, connection=S["conn"]["name"])), "installment plan")  # QA-71's account has a plan
 	s, conn = S["nm_society"], S["nm_conn"]  # QA-91's solar account: its September bill is posted
 	ao.save_doc({"doctype": "Ledger Account", "account_code": acct("1252"), "account_name": "Held receivables (solar society)", "account_type": "Receivable"})
 	d.save_doc(dict(d.get("Society", s), held_receivables_account=acct("1252")))
@@ -3453,7 +3465,7 @@ def t_court_hold(d: Desk):
 	after = enquiry()
 	eq((round(float(after["balance"]), 2), after["bill"]), (round(owed - 2500, 2), new["name"]), "payment channels ask for the revised bill")
 	_reader, text = get_pdf(cashier, "download_bill", name=new["name"])
-	eq(("Less: held by court order" in text, "Held by court order, not payable" in text), (True, True), "the revised bill prints the hold")
+	eq(("Less: amount on hold" in text, "On hold, not payable" in text), (True, True), "the revised bill prints the hold")
 	total = rows_of(run_report(gm, "Arrears Ageing", society=s, as_of=date.today().isoformat()))[-1]
 	eq((float(total["held"]), round(float(total["receivable"]), 2)), (2500.0, round(float(total["total"]) + 2500, 2)),
 	   "the arrears ageing adds the held amount to the total receivable")

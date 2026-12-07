@@ -118,7 +118,7 @@ def revise_bill(rev):
 	data = billing.build_bill(run, old.connection, override={"units": units, "category": category, "arrears": flt(old.arrears),
 	                                                         "revises": old.name, "revision_no": cint(old.revision_no or 1) + 1,
 	                                                         "installment": flt(old.installment_due) or None, "installment_plan": old.installment_plan,
-	                                                         "installment_no": old.installment_no})
+	                                                         "installment_no": old.installment_no, "plan_deferred": plans.deferred_on(old)})
 	new = frappe.get_doc(data)
 	new.flags.from_bill_run = new.flags.ignore_permissions = new.flags.ignore_links = True  # it points to the version it replaces
 	new.insert()
@@ -213,8 +213,6 @@ def reissue_for_plan(plan, today):
 	yet due (user's decision, 2026-11-20). Each later bill then adds one installment, as before."""
 	deferred = round(sum(flt(r.amount) for r in plan.schedule if r.status == "Scheduled"), 2)
 	reason = _("Installment plan {0}").format(plan.name)
-	if plan.get("plan_status") == "Awaiting down payment" and plan.get("offer_expires_on"):  # v1.7.2: approved, not started yet
-		reason = _("Installment plan {0}: pay this bill by {1} to start it").format(plan.name, formatdate(plan.offer_expires_on))
 	new = reissue_latest(plan.connection, getdate(today), reason, plan=plan.name, plan_deferred=deferred)
 	if new:
 		plan.db_set("revised_bill", new.name)
@@ -234,6 +232,11 @@ def check_extension(ext):
 	if days <= 0:
 		frappe.throw(_("The new due date must be after the current one, {0}.").format(formatdate(old)))
 	soc = frappe.get_cached_doc("Society", bill.society)
+	# v1.7.4 (user, 2026-12-07): nobody extends past the end of the month the due date falls in, a General Manager included
+	# ("Limit for GM on due date extension is before the next month's billing date as per schedule"; then "End of the month").
+	latest = get_last_day(old)
+	if new > latest:
+		frappe.throw(_("A due date can be extended to the end of its month at most: {0}. The current due date is {1}.").format(formatdate(latest), formatdate(old)))
 	if not is_gm():
 		if days > cint(soc.max_extension_days):
 			frappe.throw(_("A Billing Manager can extend a due date by up to {0} days. Ask a General Manager for {1}.").format(soc.max_extension_days, days))
@@ -242,6 +245,23 @@ def check_extension(ext):
 		if used >= cint(soc.max_extensions_per_year):
 			frappe.throw(_("This account already had {0} extensions this year (the limit). Ask a General Manager.").format(used))
 	return bill, old, days
+
+
+@frappe.whitelist()
+def current_due_date(connection: str) -> dict:
+	"""For the Due Date Extension form (user, 2026-12-07: the "existing due is not shown to user but it must appear on the form"): the
+	account's latest bill, its due date now, and how far the person at the form may extend it."""
+	frappe.has_permission("Due Date Extension", "create", throw=True)
+	frappe.has_permission("Connection", "read", connection, throw=True)
+	name = latest_posted_bill(connection)
+	if not name:
+		return {}
+	bill = frappe.db.get_value("Utility Bill", name, ["name", "due_date", "extended_due_date", "society"], as_dict=True)
+	old = due_date_of(bill)
+	latest = get_last_day(old)
+	if not is_gm():
+		latest = min(latest, getdate(add_days(old, cint(frappe.db.get_value("Society", bill.society, "max_extension_days")))))
+	return {"bill": name, "due_date": str(old), "latest": str(latest)}
 
 
 def apply_extension(ext, bill, old, days):

@@ -1415,10 +1415,16 @@ def corrections_register(f):
 		data.append({"kind": "Write-off", "name": r.name, "date": r.d, "connection": r.connection, "consumer_name": r.consumer_name, "amount": -flt(r.amount),
 		             "detail": f"Board resolution {r.resolution_no}", "status": r.workflow_state, "by_user": r.requested_by, "reason": r.reason_code})
 	# court holds and what was decided on held amounts (increment 41; user, 2026-11-21: "add held amounts to the MIS reports too")
-	for r in sql("""select name, date(creation) d, connection, consumer_name, amount, court_order, bill, revised_bill, workflow_state, requested_by
+	for r in sql("""select name, date(creation) d, connection, consumer_name, amount, court_order, hold_type, bill, revised_bill, workflow_state, requested_by
 	               from `tabCourt Hold` where society = %(s)s and docstatus < 2 and date(creation) between %(a)s and %(b)s""", v):
-		data.append({"kind": "Court hold", "name": r.name, "date": r.d, "connection": r.connection, "consumer_name": r.consumer_name, "amount": -flt(r.amount),
-		             "detail": f"Held by court order {r.court_order}: {r.bill or 'no bill'} → {r.revised_bill or 'not yet revised'}",
+		data.append({"kind": "Hold by the society" if r.hold_type == "Society decision" else "Court hold", "name": r.name, "date": r.d, "connection": r.connection, "consumer_name": r.consumer_name, "amount": -flt(r.amount),
+		             "detail": f"Held by {'society decision' if r.hold_type == 'Society decision' else 'court order'} {r.court_order}: {r.bill or 'no bill'} → {r.revised_bill or 'not yet revised'}",
+		             "status": r.workflow_state, "by_user": r.requested_by, "reason": None})
+	# v1.7.4: plans withdrawn (a held amount withdrawn shows below, as the part of the Held Amount released)
+	for r in sql("""select name, date(creation) d, connection, consumer_name, deferred_amount, installment_plan, revised_bill, workflow_state, requested_by, source
+	               from `tabWithdraw Installment Plan` where society = %(s)s and docstatus < 2 and date(creation) between %(a)s and %(b)s""", v):
+		data.append({"kind": "Plan withdrawn", "name": r.name, "date": r.d, "connection": r.connection, "consumer_name": r.consumer_name, "amount": flt(r.deferred_amount),
+		             "detail": f"Installment plan {r.installment_plan} withdrawn ({(r.source or 'Office').lower()}): revised bill {r.revised_bill or 'not yet issued'}",
 		             "status": r.workflow_state, "by_user": r.requested_by, "reason": None})
 	for r in sql("""select name, date(decided_on) d, connection, consumer_name, amount, status, decided_by, decision_remarks from `tabHeld Amount`
 	               where society = %(s)s and status in ('Released', 'Written off') and date(decided_on) between %(a)s and %(b)s""", v):
@@ -1845,12 +1851,13 @@ PENDING = (("Tariff", "tariff_title", "General Manager"), ("Tariff Adjustment", 
            ("Bill Revision", "revision_title", "Billing Manager"), ("Bulk Adjustment", "adjustment_title", "General Manager"),
            ("Installment Plan", "plan_title", "Billing Manager"), ("Write Off", "writeoff_title", "General Manager"),
            ("Bill Template", "template_name", "Billing Manager"), ("Solar Rebate Pool", "pool_title", "General Manager"),
-           ("Migration Batch", "batch_title", "General Manager"), ("Court Hold", "hold_title", "Billing Manager"))
+           ("Migration Batch", "batch_title", "General Manager"), ("Court Hold", "hold_title", "Billing Manager"),
+           ("Withdraw Installment Plan", "withdrawal_title", "Billing Manager"), ("Withdraw Deferred Amount", "withdrawal_title", "Billing Manager"))
 
 
 @report("pending_approvals", "Pending Approvals", APPROVERS,
         [dict(fieldname="society", label="Society", fieldtype="Link", options="Society"),
-         dict(fieldname="transaction", label="Transaction", fieldtype="Select", options="\nTariff\nTariff Adjustment\nBill Run\nAccount Adjustment\nRefund\nBill Revision\nBulk Adjustment\nInstallment Plan\nWrite Off\nBill Template\nSolar Rebate Pool\nMigration Batch\nCourt Hold"),
+         dict(fieldname="transaction", label="Transaction", fieldtype="Select", options="\nTariff\nTariff Adjustment\nBill Run\nAccount Adjustment\nRefund\nBill Revision\nBulk Adjustment\nInstallment Plan\nWrite Off\nBill Template\nSolar Rebate Pool\nMigration Batch\nCourt Hold\nWithdraw Installment Plan\nWithdraw Deferred Amount"),
          dict(fieldname="older_than", label="Waiting More Than (days)", fieldtype="Int", default="0")],
         "Everything waiting for approval, by type and how long it has waited.", ref_doctype="Tariff")
 def pending_approvals(f):
@@ -2042,7 +2049,7 @@ def disco_reconciliation(f):
 
 
 # ================================================================ 21. audit log (RPT-42)
-AUDITED = ("Society", "Bill Template", "Solar Rebate Pool", "Migration Batch", "Migration Profile", "Tariff", "Tariff Adjustment", "Bill Run", "Account Adjustment", "Refund", "Bill Revision", "Bulk Adjustment", "Installment Plan", "Write Off", "Due Date Extension", "Bill Dispute", "Court Hold", "Held Amount", "Settlement File", "Suspense Payment", "Notification Template", "Messaging Provider", "Fee Type", "Charge Type", "Consumer Category",
+AUDITED = ("Society", "Bill Template", "Solar Rebate Pool", "Migration Batch", "Migration Profile", "Tariff", "Tariff Adjustment", "Bill Run", "Account Adjustment", "Refund", "Bill Revision", "Bulk Adjustment", "Installment Plan", "Write Off", "Due Date Extension", "Bill Dispute", "Court Hold", "Held Amount", "Withdraw Installment Plan", "Withdraw Deferred Amount", "Settlement File", "Suspense Payment", "Notification Template", "Messaging Provider", "Fee Type", "Charge Type", "Consumer Category",
            "Cash Counter", "Reason Code", "Ledger Account", "Journal Export Layout", "Consumer", "Property", "Connection", "Meter",
            "Reading Cycle", "Meter Reading", "Cashier Day", "KPI Definition")
 

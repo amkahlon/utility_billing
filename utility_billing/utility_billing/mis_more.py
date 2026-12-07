@@ -23,7 +23,7 @@ def _period(f):
 
 # ---------------------------------------------------------------- installment plans (RPT-25)
 @report("installment_plans", "Installment Plans", RECOVERY + ["Billing Officer"],
-        [PERIOD[0], dict(fieldname="plan_status", label="Status", fieldtype="Select", options="\nAwaiting down payment\nActive\nCompleted\nDefaulted\nCancelled\nExpired")],
+        [PERIOD[0], dict(fieldname="plan_status", label="Status", fieldtype="Select", options="\nActive\nCompleted\nWithdrawn\nDefaulted\nCancelled")],
         "Every approved plan: amount, down payment, installments billed, paid and missed, and what is still to come.", ref_doctype="Installment Plan")
 def installment_plans(f):
 	s = society_of(f)
@@ -46,7 +46,7 @@ def installment_plans(f):
 	for d in data:
 		by[d["plan_status"]] += 1
 	summary = [{"value": by[k], "label": _(k), "datatype": "Int", "indicator": "Red" if k == "Defaulted" else "Blue"}
-	           for k in ("Active", "Completed", "Defaulted", "Cancelled")]
+	           for k in ("Active", "Completed", "Withdrawn", "Cancelled")]
 	return {"columns": [col("Plan", "name", "Link", 120, "Installment Plan"), col("Account", "connection", "Link", 110, "Connection"),
 	                    col("Consumer", "consumer_name", width=150), col("Status", "plan_status", width=100), col("Amount", "amount_to_split", "Currency", 110),
 	                    col("Down Payment", "down_payment", "Currency", 110), col("Installments", "installments", "Int", 100),

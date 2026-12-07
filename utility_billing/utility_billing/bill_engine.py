@@ -97,6 +97,7 @@ class BillResult:
 	taxes: list = field(default_factory=list)  # tax_engine.TaxLine, inclusive ones too
 	tax_added: Decimal = Decimal(0)
 	installment: Decimal | None = None  # an installment plan's installment due with this bill (FS-BIL-14)
+	deferred: Decimal | None = None  # under a plan: the arrears not yet due after this bill (the installments still to come; v1.7.4)
 
 
 def calculate(
@@ -113,6 +114,7 @@ def calculate(
 	fraction: Decimal | None = None,
 	fraction_note: str = "",
 	installment: Decimal | None = None,
+	deferred: Decimal | None = None,
 	segments: Iterable[dict] | None = None,
 	extra_lines: Iterable[Line] = (),
 ) -> BillResult:
@@ -214,6 +216,12 @@ def calculate(
 	if installment is not None:  # under a plan only the installment of the arrears is due now
 		result.installment = rnd(installment, NONE)
 		result.payable_within_due = result.current + result.installment
+	if deferred is not None:
+		# v1.7.4 (user, 2026-12-07: "unpaid amount with surcharge becomes arrear in the next billing cycle. installment plan will
+		# remain implemented as per approval"): everything owed is due except the installments still to come. With the earlier
+		# bills paid that is the current bill and this installment, as before.
+		result.deferred = rnd(deferred, NONE)
+		result.payable_within_due = result.current + max(result.arrears - result.deferred, Decimal(0))
 	# 7. Surcharge on the current bill only (FS-BIL-04), or, where the society chooses it, on the current bill and unpaid arrears
 	# (the Park View bills: the surcharge grows with every unpaid month; increment 22)
 	result.surcharge = surcharge_for(result.current, result.arrears, surcharge, bill_rounding)

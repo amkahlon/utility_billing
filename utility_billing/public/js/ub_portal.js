@@ -56,19 +56,23 @@
 		"Part payments aren't accepted. You can ask to pay the arrears in monthly installments; the current bill is paid in full.": "جزوی ادائیگی قبول نہیں کی جاتی۔ آپ بقایاجات ماہانہ اقساط میں ادا کرنے کی درخواست کر سکتے ہیں؛ موجودہ بل پورا ادا کیا جاتا ہے۔",
 		"Part payments aren't accepted. If you can't pay in full, ask for installments under Bills.": "جزوی ادائیگی قبول نہیں کی جاتی۔ اگر آپ پوری رقم ادا نہیں کر سکتے تو بل کے صفحے پر اقساط کی درخواست کریں۔",
 		"You have asked to pay in installments. The office will answer.": "آپ نے اقساط میں ادائیگی کی درخواست کی ہے۔ دفتر جواب دے گا۔",
-		"The office offers": "دفتر کی پیشکش",
-		"The office has approved": "دفتر نے منظور کیا",
-		"Pay now to start the plan": "منصوبہ شروع کرنے کے لیے ابھی ادا کریں",
-		"Pay by": "آخری تاریخ",
-		"Your bill has been revised. Pay it in full by this date; after that the offer expires.": "آپ کا بل نظرِ ثانی شدہ ہے۔ اس تاریخ تک پوری رقم ادا کریں؛ اس کے بعد پیشکش ختم ہو جائے گی۔",
 		"Pay now": "ابھی ادا کریں",
 		"Down payment of the installment plan": "اقساط کے منصوبے کی پیشگی رقم",
-		"Down payment received. The office will approve the plan.": "پیشگی رقم موصول ہو گئی۔ دفتر منصوبہ منظور کرے گا۔",
-		"Pay the down payment": "پیشگی رقم ادا کریں",
-		"One installment is added to each bill. Pay each bill in full by its due date to keep the plan.": "ہر بل میں ایک قسط شامل کی جاتی ہے۔ منصوبہ برقرار رکھنے کے لیے ہر بل آخری تاریخ تک پورا ادا کریں۔",
 		"Under your installment plan. The rest of the arrears isn't due yet.": "آپ کے اقساط کے منصوبے کے مطابق۔ باقی بقایاجات ابھی واجب الادا نہیں۔",
 		"Payable now. It differs from the bill because of charges or payments since the bill was made.": "ابھی قابلِ ادائیگی۔ بل بننے کے بعد کے واجبات یا ادائیگیوں کی وجہ سے یہ بل سے مختلف ہے۔",
 		"Amount due": "واجب الادا رقم",
+		// v1.7.4: a plan runs from approval; withdrawals
+		"One installment is added to each coming bill.": "ہر آنے والے بل میں ایک قسط شامل کی جاتی ہے۔",
+		"Still to come in installments": "اقساط میں باقی رقم",
+		"Pay the remaining installments now": "باقی اقساط ابھی ادا کریں",
+		"The installment plan ends and the remaining amount is added to your bill now. This can't be undone. Continue?": "اقساط کا منصوبہ ختم ہو جائے گا اور باقی رقم ابھی آپ کے بل میں شامل ہو جائے گی۔ یہ واپس نہیں ہو سکتا۔ جاری رکھیں؟",
+		"Amount on hold": "روکی گئی رقم",
+		"Not payable while it is on hold. You can add it to your bill to pay it now.": "جب تک یہ رقم روکی ہوئی ہے، قابلِ ادا نہیں۔ آپ اسے ابھی ادا کرنے کے لیے اپنے بل میں شامل کر سکتے ہیں۔",
+		"Held by the society": "سوسائٹی کے فیصلے سے روکی گئی",
+		"Held by court order": "عدالتی حکم سے روکی گئی",
+		"This amount is added to your bill now. This can't be undone. Continue?": "یہ رقم ابھی آپ کے بل میں شامل ہو جائے گی۔ یہ واپس نہیں ہو سکتا۔ جاری رکھیں؟",
+		"Add to my bill to pay now": "ابھی ادا کرنے کے لیے بل میں شامل کریں",
+		"Withdrawn": "واپس لیا گیا", "Scheduled": "طے شدہ", "Billed": "بل میں شامل", "Missed": "ادا نہیں ہوئی",
 		"What to pay": "کیا ادا کرنا ہے",
 	};
 	const t = (s) => (S.lang === "ur" && UR[s]) || s;
@@ -308,6 +312,8 @@
 			out.push(h("h2", {}, `${a.utility} · `, ltr(a.reference_no)));
 			const plan = planCard(inst.accounts.find((p) => p.account === a.account), mine, a);
 			if (plan) out.push(plan);
+			const onHold = heldCard(inst.accounts.find((p) => p.account === a.account), mine);
+			if (onHold) out.push(onHold);
 			out.push(h("p", { class: "soft" }, t("Bills of the last 12 months")));
 			if (!b.bills.length) out.push(h("p", { class: "soft" }, t("Nothing here yet.")));
 			for (const x of b.bills) out.push(h("div", { class: "card" }, h("div", { class: "row" }, h("strong", {}, String(x.month).slice(0, 7)), h("span", {}, money(x.payable_by_due_date))),
@@ -328,16 +334,21 @@
 		if (!p) return null;
 		const box = h("div", { class: "card" }, h("strong", {}, t("Installments")));
 		const add = (...kids) => box.append(...kids.flat(3).filter(Boolean));  // a field is a pair of elements; a missing part is null
-		if (p.plan && p.plan.status === "Active") {
-			add(h("p", {}, `${p.plan.installments} × ${money(p.plan.installment_amount)}`), h("p", { class: "soft" }, t("One installment is added to each bill. Pay each bill in full by its due date to keep the plan.")));
+		if (p.plan) {
+			// v1.7.4: a plan runs from its approval; the resident may end it and pay the rest now
+			add(h("p", {}, `${p.plan.installments} × ${money(p.plan.installment_amount)}`), h("p", { class: "soft" }, t("One installment is added to each coming bill.")));
 			for (const s of p.plan.schedule) add(row(`${s.number}. ${String(s.month).slice(0, 7)}`, `${money(s.amount)} · ${t(s.status)}`));
-		} else if (p.plan) {
-			// v1.7.2: an offer is shown once the office has approved it; paying the revised bill starts the plan
-			add(h("p", {}, `${t("The office has approved")}: ${p.plan.installments} × ${money(p.plan.installment_amount)}`),
-				row(t("Down payment of the installment plan"), money(p.plan.down_payment)), row(t("Pay now to start the plan"), money(p.plan.pay_now)),
-				p.plan.expires_on ? row(t("Pay by"), day(p.plan.expires_on)) : null,
-				h("p", { class: "soft" }, t("Your bill has been revised. Pay it in full by this date; after that the offer expires.")),
-				a.bill ? h("div", { class: "btns" }, h("button", { class: "btn main", onclick: () => go("pay", { bill: a.bill.id }) }, t("Pay now"))) : null);
+			if (p.plan.can_withdraw) {
+				const id = uid("WEBW");
+				add(row(t("Still to come in installments"), money(p.plan.deferred)),
+					h("button", { class: "btn wide", type: "button", onclick: (e) => {
+						if (!window.confirm(t("The installment plan ends and the remaining amount is added to your bill now. This can't be undone. Continue?"))) return;
+						act(e.target, box, async () => {
+							await api("plan_withdraw", { house: mine.house, account: p.account, app_id: id, source: "Portal" });
+							go("bills");
+						});
+					} }, t("Pay the remaining installments now")));
+			}
 		} else if (p.request && p.request.status === "Open") {
 			add(h("p", { class: "soft" }, t("You have asked to pay in installments. The office will answer.")));
 		} else if (p.can_ask) {
@@ -352,6 +363,25 @@
 					go("bills");
 				}) }, t("Ask to pay in installments")));
 		} else return null;
+		return box;
+	}
+
+	// v1.7.4: amounts on hold (by court order or by the society). The resident may add one to the bill to pay it now.
+	function heldCard(p, mine) {
+		if (!p || !(p.held || []).length) return null;
+		const box = h("div", { class: "card" }, h("strong", {}, t("Amount on hold")));
+		box.append(h("p", { class: "soft" }, t("Not payable while it is on hold. You can add it to your bill to pay it now.")));
+		for (const x of p.held) {
+			const id = uid("WEBH");
+			box.append(...[row(x.placed_by === "Society decision" ? t("Held by the society") : t("Held by court order"), money(x.amount))].flat(3).filter(Boolean),
+				h("button", { class: "btn wide", type: "button", onclick: (e) => {
+					if (!window.confirm(t("This amount is added to your bill now. This can't be undone. Continue?"))) return;
+					act(e.target, box, async () => {
+						await api("held_withdraw", { house: mine.house, account: p.account, held: x.id, app_id: id, source: "Portal" });
+						go("bills");
+					});
+				} }, t("Add to my bill to pay now")));
+		}
 		return box;
 	}
 

@@ -18,7 +18,7 @@ APPROVER_ROLES = ("Billing Manager", "General Manager", "Management")
 ADMINS = {"System Manager", "Society Admin"}
 APPROVAL_DOCTYPES = ("Tariff", "Tariff Adjustment", "Bill Run", "Account Adjustment", "Refund", "Bill Revision", "Bulk Adjustment",
                      "Installment Plan", "Write Off", "Security Deposit", "Bill Template", "Solar Rebate Pool",
-                     "Migration Batch", "Court Hold")
+                     "Migration Batch", "Court Hold", "Withdraw Installment Plan", "Withdraw Deferred Amount")
 
 
 # ---------------------------------------------------------------- where users work (FS-ACC-01)
@@ -106,6 +106,7 @@ BLOCK_FIELDS = {
 	"Installment Plan": "connection", "Legacy Bill": "connection", "Message Log": "connection", "Phone Reading Session": "connection",
 	"RA Finding": "connection", "Recovery Case": "connection", "Recovery Notice": "connection", "Refund": "connection",
 	"Security Deposit": "connection", "Service Agreement": "connection", "Service Request": "connection", "Write Off": "connection",
+	"Withdraw Installment Plan": "connection", "Withdraw Deferred Amount": "connection",
 	"Meter": "current_connection", "Suspense Payment": "matched_connection",
 }
 

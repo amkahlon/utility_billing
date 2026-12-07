@@ -11,6 +11,7 @@
   "consumer_name",
   "society",
   "cb1",
+  "hold_type",
   "court_order",
   "court_order_date",
   "amount",
@@ -78,7 +79,7 @@
    "options": "Connection",
    "reqd": 1,
    "in_standard_filter": 1,
-   "description": "The account whose amount the court has set aside."
+   "description": "The account whose amount is set aside."
   },
   {
    "fieldname": "consumer_name",
@@ -99,17 +100,27 @@
    "fieldtype": "Column Break"
   },
   {
+   "fieldname": "hold_type",
+   "fieldtype": "Select",
+   "label": "Held By",
+   "options": "Court order\nSociety decision",
+   "default": "Court order",
+   "reqd": 1,
+   "in_standard_filter": 1,
+   "description": "Who has set the amount aside: a court, or the society by its own decision."
+  },
+  {
    "fieldname": "court_order",
    "fieldtype": "Data",
-   "label": "Court Order Reference",
+   "label": "Order or Decision Reference",
    "reqd": 1,
    "in_list_view": 1,
-   "description": "The case or order number, for example WP 4471/2025 (LHC)."
+   "description": "The court's case or order number, for example WP 4471/2025 (LHC), or the reference of the society's decision."
   },
   {
    "fieldname": "court_order_date",
    "fieldtype": "Date",
-   "label": "Court Order Date"
+   "label": "Order or Decision Date"
   },
   {
    "fieldname": "amount",
@@ -117,7 +128,7 @@
    "label": "Amount to Hold",
    "reqd": 1,
    "in_list_view": 1,
-   "description": "The amount the court has set aside. It stays part of the receivable but is not payable until the hold is released."
+   "description": "The amount set aside. It stays part of the receivable but is not payable until it is released or withdrawn."
   },
   {
    "fieldname": "remarks",
@@ -320,7 +331,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-24 14:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Court Hold",

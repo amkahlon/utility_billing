@@ -13,6 +13,11 @@ account in the journals:
                correction or due date extension. it would also generate a revised bill") -> a Court Hold, approved like a bill
                revision: a "Held by court order" ledger entry takes the amount out of what is owed (journal: Held Receivables /
                Receivables), a Held Amount records it, and the latest bill is reissued as a revised bill without it.
+  withdrawal   (v1.7.4; user, 2026-12-07: "should also have a transaction 'withdraw Deferred Amount'. partial withdrawal should also
+               be allowed (for recovery purpose)", "revised bill will be issued") -> a Withdraw Deferred Amount: all or part of a
+               held amount comes back into the arrears (a "Hold released" entry, as for a release) and the latest bill is reissued
+               at once asking for it, keeping its due date. The rest stays held.
+A hold is placed by a court order or by the society's own decision (v1.7.4); both work the same way.
 A held amount "is part of total receivables but it is not part of payable amount unless its withdrawn" (user, 2026-11-20): bills print
 it for information and the receivables reports add it to what is owed.
 """
@@ -25,6 +30,11 @@ from utility_billing.utility_billing import account, gl, periods
 from utility_billing.utility_billing import account_engine as engine
 
 RELEASERS = {"Billing Manager", "General Manager", "System Manager"}
+COURT, SOCIETY = "Court order", "Society decision"  # who set the amount aside (v1.7.4: "by court orders or society itself")
+
+
+def placed_by(hold_type) -> str:
+	return _("the society's decision") if hold_type == SOCIETY else _("court order")
 WRITERS_OFF = {"General Manager", "System Manager"}
 
 
@@ -145,6 +155,55 @@ def write_off(doc, remarks):
 	return _decided(doc, remarks, "Written off", decision_journal=j.name)
 
 
+# ---------------------------------------------------------------- withdrawing a held amount (v1.7.4)
+def withdraw(ha, amount, reference, reason, today=None):
+	"""All or part of a held amount becomes payable now. The part withdrawn is recorded as its own Released held amount (so the
+	reports of an earlier day still show the whole amount held) and the latest bill is reissued with it, keeping its due date.
+	Returns the ledger entry, the released part, what stays held and the revised bill."""
+	from utility_billing.utility_billing import corrections, plans  # noqa: PLC0415
+
+	if ha.status != "Held":
+		frappe.throw(_("This amount was already {0}.").format(_(ha.status).lower()))
+	amount = flt(amount, 2)
+	if amount <= 0:
+		frappe.throw(_("Enter the amount to withdraw."))
+	if amount > flt(ha.amount) + 0.005:
+		frappe.throw(_("Rs {0} is held; no more than that can be withdrawn.").format(f"{flt(ha.amount):,.2f}"))
+	held_account(ha.society)  # its journal needs the account
+	today = getdate(today or nowdate())
+	remarks = f"{reference}: {(reason or '').strip()}"
+	left = round(flt(ha.amount) - amount, 2)
+	account.lock(ha.connection)
+	if left > 0.005:  # part: split it off, the rest stays held
+		part = frappe.copy_doc(ha)
+		part.update({"amount": amount, "split_from": ha.name, "status": "Held"})
+		part.insert(ignore_permissions=True)
+		ha.flags.deciding = True
+		ha.amount = left
+		try:
+			ha.save(ignore_permissions=True)
+		finally:
+			ha.flags.deciding = False
+	else:
+		part, left = ha, 0
+	deltas = engine.charge(account.balances(ha.connection), "arrears", amount, account.posting_order(ha.society))
+	e = account.post(ha.connection, "Hold released", deltas, "Held Amount", part.name, today, _("Deferred amount withdrawn, {0}").format(remarks)[:140])
+	_decided(part, remarks, "Released", ledger_entry=e.name)
+	kw = {}
+	plan = plans.active_plan(ha.connection)
+	if plan:  # a hold from go-live beside a running plan: the plan's installments still aren't due
+		kw = {"plan": plan, "plan_deferred": plans.deferred(frappe.get_doc("Installment Plan", plan))}
+	new = corrections.reissue_latest(ha.connection, today, _("Deferred amount withdrawn ({0})").format(reference), **kw)
+	return frappe._dict(entry=e.name, part=part.name, left=left, revised=new.name if new else None)
+
+
+def resident_view(connection) -> list:
+	"""The amounts on hold of an account, for the resident's app and the portal."""
+	return [{"id": r.name, "amount": flt(r.amount), "placed_by": r.hold_type or COURT, "reference": r.court_order or "", "held_on": str(r.held_on or "")}
+	        for r in frappe.get_all("Held Amount", filters={"connection": connection, "status": "Held"},
+	                                fields=["name", "amount", "hold_type", "court_order", "held_on"], order_by="held_on, name")]
+
+
 # ---------------------------------------------------------------- after go-live: a Court Hold (increment 36)
 def _standing_surcharge(bill):
 	"""The latest bill's surcharge entry when it still stands, else None."""
@@ -160,7 +219,7 @@ def hold_plan(connection, amount) -> frappe._dict:
 	from utility_billing.utility_billing import corrections, holders, plans  # noqa: PLC0415
 
 	if plans.plan_in_place(connection):
-		frappe.throw(_("Account {0} has an installment plan. Complete or cancel the plan before holding an amount by court order.").format(connection))
+		frappe.throw(_("Account {0} has an installment plan. Complete or withdraw the plan before holding an amount.").format(connection))
 	name = corrections.latest_posted_bill(connection)
 	bill = frappe.get_doc("Utility Bill", name) if name else None
 	before = account.balances(connection)
@@ -203,15 +262,15 @@ def place_hold(doc):
 	if p.surcharge_entry:
 		account.reverse_entry(p.surcharge_entry, "Court Hold", doc.name, today, _("Bill revised for court hold {0}").format(doc.name))
 	entry = account.post(doc.connection, "Held by court order", p.deltas, "Court Hold", doc.name, today,
-	                     _("Held by court order {0}").format(doc.court_order)[:140])
+	                     _("Held by {0} {1}").format(placed_by(doc.get("hold_type")), doc.court_order)[:140])
 	ha = frappe.get_doc({"doctype": "Held Amount", "connection": doc.connection, "consumer_name": doc.consumer_name, "society": doc.society,
 	                     "status": "Held", "amount": flt(doc.amount), "held_on": today, "court_order": doc.court_order,
-	                     "court_hold": doc.name, "hold_entry": entry.name}).insert(ignore_permissions=True)
+	                     "hold_type": doc.get("hold_type") or COURT, "court_hold": doc.name, "hold_entry": entry.name}).insert(ignore_permissions=True)
 	revised = None
 	if p.bill:  # the latest bill reissued without the held amount (corrections.reissue_bill); no plan is active (hold_plan refuses one)
 		from utility_billing.utility_billing import corrections  # noqa: PLC0415
 
-		revised = corrections.reissue_bill(p.bill, today, None, _("Court hold {0} ({1})").format(doc.name, doc.court_order),
+		revised = corrections.reissue_bill(p.bill, today, None, (_("Hold by the society {0} ({1})") if doc.get("hold_type") == SOCIETY else _("Court hold {0} ({1})")).format(doc.name, doc.court_order),
 		                                   court_hold=doc.name, held_deducted=doc.amount)
 	doc.db_set({"held_amount": ha.name, "ledger_entry": entry.name, "revised_bill": revised.name if revised else None,
 	            "surcharge_reversed": p.surcharge_reversed})

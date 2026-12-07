@@ -13,7 +13,7 @@ frappe.query_reports["Installment Plans"] = {
   "fieldname": "plan_status",
   "label": "Status",
   "fieldtype": "Select",
-  "options": "\nNot started\nActive\nCompleted\nDefaulted\nCancelled"
+  "options": "\nActive\nCompleted\nWithdrawn\nDefaulted\nCancelled"
  }
 ],
 };

@@ -5,7 +5,10 @@ bill", and the held amount "is part of total receivables but it is not part of p
 
 A Billing Officer or Billing Manager makes it, a Billing Manager or General Manager other than the maker approves it. On approval
 (held.place_hold) the amount leaves what the account owes, a Held Amount records it, and the latest bill is reissued as a revised bill
-without it, keeping its due date (only a due date extension changes one: user, 2026-11-21). Releasing or writing off the Held Amount is done on the Held Amount, as for the go-live holds."""
+without it, keeping its due date (only a due date extension changes one: user, 2026-11-21). Releasing or writing off the Held Amount is done on the Held Amount, as for the go-live holds.
+
+v1.7.4 (user, 2026-12-07: "by court orders or society itself"): the hold is by a court order or by the society's own decision
+(`hold_type`); both work the same. A Withdraw Deferred Amount brings all or part of it back for payment."""
 
 import frappe
 from frappe import _
@@ -23,11 +26,12 @@ class CourtHold(Document):
 			frappe.throw(_("Choose the account."))
 		self.court_order = (self.court_order or "").strip()
 		if not self.court_order:
-			frappe.throw(_("Enter the court order reference."))
+			frappe.throw(_("Enter the reference of the court's order or the society's decision."))
+		self.hold_type = self.hold_type or held.COURT
 		if flt(self.amount) <= 0:
-			frappe.throw(_("Enter the amount the court has set aside."))
+			frappe.throw(_("Enter the amount set aside."))
 		if len((self.remarks or "").strip()) < 5:
-			frappe.throw(_("Explain the court's order (at least 5 characters)."))
+			frappe.throw(_("Explain the order or decision (at least 5 characters)."))
 		other = frappe.db.get_value("Court Hold", {"connection": self.connection, "name": ["!=", self.name or ""], "docstatus": 0,
 		                                           "workflow_state": ["in", [approval.DRAFT, approval.PENDING, approval.REJECTED]]})
 		if other:
@@ -51,4 +55,4 @@ class CourtHold(Document):
 		approval.notify(self, APPROVER_ROLE)
 
 	def before_cancel(self):
-		frappe.throw(_("A court hold isn't undone. Release the Held Amount when the court decides the consumer pays, or write it off."))
+		frappe.throw(_("A hold isn't undone. Release or withdraw the Held Amount when the consumer is to pay it, or write it off."))
