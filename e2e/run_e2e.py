@@ -1714,6 +1714,9 @@ def t_arrangements(d: Desk):
 	eq((active["docstatus"], active["plan_status"]), (1, "Active"), "approved: the plan runs at once (v1.7.4)")
 	rb = d.get("Utility Bill", active["revised_bill"])  # the latest bill reissued at approval with the plan's arrears not yet due
 	eq((rb["installment_plan"], float(rb["plan_deferred"]), rb["status"]), (saved["name"], 100.0, "Posted"), "the bill reissued for the plan")
+	# while the plan runs no amount is put on hold (was QA-100's first step; the plan is withdrawn below)
+	expect_error(lambda: bo.save_doc({"doctype": "Court Hold", "connection": conn, "amount": "2500", "court_order": f"WP {RUN}/2026 (LHC)",
+	                                  "court_order_date": "2026-11-05", "remarks": "The court set the disputed amount aside"}), "installment plan")
 	# v1.7.4: Withdraw Installment Plan, with a maker and a checker; the rest is due on a revised bill with the same due date
 	wd = bo.save_doc({"doctype": "Withdraw Installment Plan", "installment_plan": saved["name"], "reason": "The consumer will pay the rest now"})
 	eq((float(wd["deferred_amount"]), int(wd["installments_left"]), wd["bill"], wd["due_date"]), (100.0, 2, rb["name"], rb["due_date"]), "what the withdrawal will do")
@@ -3440,7 +3443,6 @@ def t_court_hold(d: Desk):
 	ao, bo, bm, gm, cashier = USERS["ao"], USERS["bo"], USERS["bm"], USERS["gm"], USERS["cashier"]
 	hold = {"doctype": "Court Hold", "amount": "2500", "court_order": f"WP {RUN}/2026 (LHC)", "court_order_date": "2026-11-05",
 	        "remarks": "The court set the disputed amount aside"}
-	expect_error(lambda: bo.save_doc(dict(hold, connection=S["conn"]["name"])), "installment plan")  # QA-71's account has a plan
 	s, conn = S["nm_society"], S["nm_conn"]  # QA-91's solar account: its September bill is posted
 	ao.save_doc({"doctype": "Ledger Account", "account_code": acct("1252"), "account_name": "Held receivables (solar society)", "account_type": "Receivable"})
 	d.save_doc(dict(d.get("Society", s), held_receivables_account=acct("1252")))
