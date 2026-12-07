@@ -1704,18 +1704,19 @@ def t_arrangements(d: Desk):
 	saved = bo.save_doc(dict(plan))
 	eq((float(saved["installment_amount"]), [float(r["amount"]) for r in saved["schedule"]]), (50.0, [50.0] * 2), "schedule")
 	bo.workflow(saved, "Submit for Approval")
-	# The payments of earlier cases today count as the plan's down payment, so the plan starts on approval, and since v1.7 a
-	# transfer of Rs 4,900 against a larger amount due is a part payment. (v1.7.2: a plan approved before its down payment,
-	# the revised bill as the amount due, and the offer's expiry are covered by test_arrangements and test_full_payment.)
+	# Since v1.7 a transfer of Rs 4,900 against a larger amount due is a part payment; since v1.7.2 nothing is paid before the
+	# plan is approved. (The payment that starts it and the offer's expiry are covered by test_arrangements and test_full_payment.)
 	expect_error(lambda: ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "4900",
 	                                  "mode": "Bank Transfer", "payment_date": today.isoformat(), "channel_txn_id": f"DP-{RUN}"}),
 	             "Part payments aren't accepted")
 	expect_error(lambda: bo.workflow(saved, "Approve"))  # the maker can't approve their own plan
 	bm.workflow(saved, "Approve")
 	active = d.get("Installment Plan", saved["name"])
-	eq((active["docstatus"], active["plan_status"]), (1, "Active"), "plan active")
-	rb = d.get("Utility Bill", active["revised_bill"])  # increment 37: the latest bill reissued with the plan's arrears not yet due
+	eq((active["docstatus"], active["plan_status"], bool(active["offer_expires_on"])), (1, "Awaiting down payment", True), "approved, waiting for its first payment")
+	rb = d.get("Utility Bill", active["revised_bill"])  # the latest bill reissued at approval with the plan's arrears not yet due
 	eq((rb["installment_plan"], float(rb["plan_deferred"]), rb["status"]), (saved["name"], 100.0, "Posted"), "the bill reissued for the plan")
+	if "pay this bill by" not in (rb.get("reissue_reason") or ""):
+		raise AssertionError(f"the revised bill doesn't say by when to pay: {rb.get('reissue_reason')}")
 
 	# write-off: the amount decides who approves (up to 1,000 a Billing Manager, above that a General Manager)
 	wo = {"doctype": "Write Off", "connection": conn, "amount": "500", "reason_code": "IRRECOV", "resolution_no": f"BR-{RUN}",

@@ -212,7 +212,10 @@ def reissue_for_plan(plan, today):
 	"""An approved installment plan: the latest bill is reissued with the arrears under the plan (the installments still scheduled) not
 	yet due (user's decision, 2026-11-20). Each later bill then adds one installment, as before."""
 	deferred = round(sum(flt(r.amount) for r in plan.schedule if r.status == "Scheduled"), 2)
-	new = reissue_latest(plan.connection, getdate(today), _("Installment plan {0}").format(plan.name), plan=plan.name, plan_deferred=deferred)
+	reason = _("Installment plan {0}").format(plan.name)
+	if plan.get("plan_status") == "Awaiting down payment" and plan.get("offer_expires_on"):  # v1.7.2: approved, not started yet
+		reason = _("Installment plan {0}: pay this bill by {1} to start it").format(plan.name, formatdate(plan.offer_expires_on))
+	new = reissue_latest(plan.connection, getdate(today), reason, plan=plan.name, plan_deferred=deferred)
 	if new:
 		plan.db_set("revised_bill", new.name)
 	return new

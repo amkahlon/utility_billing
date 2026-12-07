@@ -80,8 +80,26 @@ def paid_since(connection, from_date, to_date=None) -> float:
 	return flt(row[0][0]) if row and row[0][0] else 0.0
 
 
+def paid_after(connection, moment) -> float:
+	"""Payments posted on the account after a moment (not reversed)."""
+	row = frappe.db.sql("""select -sum(amount) v from `tabCustomer Ledger Entry` where connection = %s and entry_type = 'Payment'
+	                       and ifnull(reversed_by, '') = '' and posted_on > %s""", (connection, moment))
+	return flt(row[0][0]) if row and row[0][0] else 0.0
+
+
 def down_payment_received(plan) -> bool:
-	return flt(plan.down_payment) <= 0 or paid_since(plan.connection, plan.created_on) >= flt(plan.down_payment) - 0.005
+	"""Whether the plan's down payment has been paid: payments posted after the plan was made (v1.7.2; the QA helper found that
+	counting by date took a payment made earlier the same day, before the plan existed, as its down payment)."""
+	if flt(plan.down_payment) <= 0:
+		return True
+	if not plan.get("creation"):
+		return False
+	return paid_after(plan.connection, plan.creation) >= flt(plan.down_payment) - 0.005
+
+
+def plan_in_place(connection):
+	"""A plan running, or approved and waiting for its first payment (v1.7.2): the account's arrears are under a plan."""
+	return active_plan(connection) or (waiting_plans(connection=connection) or [None])[0]
 
 
 # ---------------------------------------------------------------- approved, waiting for the down payment (v1.7.2)

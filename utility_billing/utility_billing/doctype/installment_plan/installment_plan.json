@@ -153,7 +153,7 @@
    "fieldtype": "Currency",
    "label": "Down Payment",
    "default": "0",
-   "description": "Must be paid before the plan is approved; the society sets a minimum percent."
+   "description": "Paid after the plan is approved, with the revised bill, by the date the society allows; the society sets a minimum percent."
   },
   {
    "fieldname": "installments",
@@ -294,7 +294,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-07 14:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Installment Plan",

@@ -144,6 +144,22 @@ class IntegrationTestArrangements(BillingCase):
 		nov = self.november()
 		self.assertEqual((nov.installment_due, nov.installment_no), (2_026, 1))
 
+	def test_a_payment_made_before_the_plan_is_not_its_down_payment(self):
+		"""The QA helper, 2026-12-07: a payment made earlier the same day, before the plan was drafted, started the plan on approval."""
+		with today():
+			self.pay(2_000, TODAY, txn="BEFORE")
+			plan = self.waiting_plan(amount_to_split=8_104)
+			self.assertEqual(plan.plan_status, "Awaiting down payment")
+			self.assertIn("pay this bill by", frappe.db.get_value("Utility Bill", plan.revised_bill, "reissue_reason"))
+			from utility_billing.utility_billing import held  # noqa: PLC0415
+
+			with self.assertRaises(frappe.ValidationError) as cm:
+				held.hold_plan(self.conn, 100)
+			self.assertIn("installment plan", str(cm.exception))
+			self.pay(account.payable_now(self.conn), TODAY, txn="AFTER")
+		plan.reload()
+		self.assertEqual(plan.plan_status, "Active")
+
 	def test_an_offer_not_paid_in_time_expires_and_everything_is_due_again(self):
 		frappe.db.set_value("Society", SOC, "plan_offer_days", 3)
 		with today():

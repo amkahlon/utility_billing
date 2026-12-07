@@ -159,8 +159,8 @@ def hold_plan(connection, amount) -> frappe._dict:
 	fees, then the current bill."""
 	from utility_billing.utility_billing import corrections, holders, plans  # noqa: PLC0415
 
-	if plans.active_plan(connection):
-		frappe.throw(_("Account {0} has an active installment plan. Complete or cancel the plan before holding an amount by court order.").format(connection))
+	if plans.plan_in_place(connection):
+		frappe.throw(_("Account {0} has an installment plan. Complete or cancel the plan before holding an amount by court order.").format(connection))
 	name = corrections.latest_posted_bill(connection)
 	bill = frappe.get_doc("Utility Bill", name) if name else None
 	before = account.balances(connection)
