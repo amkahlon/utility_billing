@@ -40,6 +40,7 @@ FORMS = (  # doctype route, a field to type in
 	("consumer", "consumer_name"), ("property", None), ("meter", None), ("migration-profile", "profile_name"),
 	("reason-code", None), ("tariff", None), ("connection", None), ("bill-run", None), ("payment-receipt", None), ("migration-batch", None),
 	("parallel-run-month", None),
+	("due-date-extension", None), ("court-hold", None), ("withdraw-installment-plan", None), ("withdraw-deferred-amount", None),  # v1.7.4
 )
 LISTS = ("utility-bill", "connection", "consumer", "meter-reading", "payment-receipt", "customer-ledger-entry", "bill-run", "tariff")
 REPORTS = ("Bill Register", "Arrears Ageing", "Collections", "Net Metering Register")

@@ -18,13 +18,19 @@ frappe.ui.form.on("Due Date Extension", {
 		frm.events.show_current(frm);
 	},
 
+	// one banner at a time: the one before is taken away (the visual check of v1.7.4 found two stacked)
+	banner(frm, text) {
+		frm.dashboard.clear_headline();
+		frm.dashboard.set_headline(text);
+	},
+
 	// v1.7.4 (user, 2026-12-07): the current due date is on the form as soon as the account is chosen, with how far it can go
 	show_current(frm) {
 		const plain = __("The latest bill is reissued as a revised bill with the new due date; the surcharge follows the new date.");
 		if (!frm.is_new()) return;
 		if (!frm.doc.connection) {
 			frm.set_value({ bill: null, old_due_date: null });
-			frm.dashboard.set_headline(plain);
+			frm.events.banner(frm, plain);
 			return;
 		}
 		const account = frm.doc.connection;
@@ -33,11 +39,11 @@ frappe.ui.form.on("Due Date Extension", {
 			const v = r.message || {};
 			frm.set_value({ bill: v.bill || null, old_due_date: v.due_date || null });
 			if (!v.bill) {
-				frm.dashboard.set_headline(__("This account has no posted bill, so there is no due date to extend."));
+				frm.events.banner(frm, __("This account has no posted bill, so there is no due date to extend."));
 				return;
 			}
 			const d = frappe.datetime.str_to_user;
-			frm.dashboard.set_headline(
+			frm.events.banner(frm, 
 				v.latest > v.due_date
 					? __("Current due date: {0} (bill {1}). You can extend it up to {2}.", [d(v.due_date), v.bill, d(v.latest)]) + " " + plain
 					: __("Current due date: {0} (bill {1}). It is the last day you can give: a due date isn't extended past the end of its month.", [d(v.due_date), v.bill])
