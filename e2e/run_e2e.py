@@ -3495,7 +3495,7 @@ def t_court_hold(d: Desk):
 	eq([(r["kind"], float(r["amount"]), r["status"]) for r in cr], [("Court hold", -2500.0, "Approved")], "the corrections register lists the court hold")
 	for name, field in (("Disconnection List", "held"), ("Security Deposits Held", "court_held")):
 		cols = {c["fieldname"]: c["label"] for c in run_report(gm, name, society=s)["columns"] if isinstance(c, dict)}
-		eq(cols.get(field), "Held by Court Order", f"{name} has a Held by Court Order column")
+		eq(cols.get(field), "On Hold", f"{name} has an On Hold column")  # v1.7.6: by a court order or the society
 
 
 @case("QA-101", "Increment 42: users land straight in the app, on their role's screen, and see the product's name, not the platform's")

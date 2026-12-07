@@ -107,7 +107,7 @@ window.UtilityBillingRecovery = class UtilityBillingRecovery {
 					: d.can_target ? `<a class="ub-target">${__("Set a target")}</a>` : __("No target set"), p.reached ? "green" : "")}
 			${kpi(__("On installment plans"), c.plans, c.missed_installments ? __("{0} missed an installment", [c.missed_installments]) : __("none missed"),
 				c.missed_installments ? "red" : "")}
-			${kpi(__("Held by court order"), this.big(c.held || 0),
+			${kpi(__("On hold"), this.big(c.held || 0),
 				__("{0} accounts · not payable, so not recovered", [c.held_accounts || 0]))}
 		</div>
 		<div class="ub-card">
@@ -147,7 +147,7 @@ window.UtilityBillingRecovery = class UtilityBillingRecovery {
 			.join("");
 		return `<div style="overflow-x:auto"><table class="ub-tbl"><thead><tr>
 			<th>${d.can_run ? '<input type="checkbox" class="ub-pick-all">' : ""}</th><th>${__("Consumer")}</th><th>${__("House")}</th><th class="num">${__("Arrears (Rs)")}</th>
-			<th class="num" title="${__("Held by court order: part of the receivable, not payable until released")}">${__("Held (Rs)")}</th>
+			<th class="num" title="${__("On hold (court order or society decision): part of the receivable, not payable until released")}">${__("Held (Rs)")}</th>
 			<th class="num">${__("Age")}</th><th>${__("Last payment")}</th><th>${__("Stage")}</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`;
 	}
 

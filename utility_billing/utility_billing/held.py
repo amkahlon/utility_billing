@@ -11,7 +11,8 @@ account in the journals:
   write-off    (General Manager) -> journal: Write-off Expense / Held Receivables; the account's ledger is untouched
   after go-live (increment 36; user's decision 2026-11-20: "on hold will be a separate transaction just like the installments or bill
                correction or due date extension. it would also generate a revised bill") -> a Court Hold, approved like a bill
-               revision: a "Held by court order" ledger entry takes the amount out of what is owed (journal: Held Receivables /
+               revision: a "Held by court order" ledger entry ("Held by society decision" for the society's own hold, v1.7.6)
+               takes the amount out of what is owed (journal: Held Receivables /
                Receivables), a Held Amount records it, and the latest bill is reissued as a revised bill without it.
   withdrawal   (v1.7.4; user, 2026-12-07: "should also have a transaction 'withdraw Deferred Amount'. partial withdrawal should also
                be allowed (for recovery purpose)", "revised bill will be issued") -> a Withdraw Deferred Amount: all or part of a
@@ -35,6 +36,16 @@ COURT, SOCIETY = "Court order", "Society decision"  # who set the amount aside (
 
 def placed_by(hold_type) -> str:
 	return _("the society's decision") if hold_type == SOCIETY else _("court order")
+
+
+# the ledger entry that takes a held amount out of what is owed (v1.7.6; user, 2026-12-07: "Yes, fix it": a society's hold read
+# "Held by court order" in the ledger)
+HOLD_ENTRY = {COURT: "Held by court order", SOCIETY: "Held by society decision"}
+HOLD_ENTRIES = tuple(HOLD_ENTRY.values())
+
+
+def hold_entry(hold_type) -> str:
+	return HOLD_ENTRY.get(hold_type or COURT, HOLD_ENTRY[COURT])
 WRITERS_OFF = {"General Manager", "System Manager"}
 
 
@@ -89,7 +100,7 @@ def _journal(society, posting_date, narration, lines, entry_count=1):
 
 
 def held_account(society):
-	return gl.need(gl.settings(society).held, _("amounts held by court order (Society {0} → Held Receivables Account)").format(society))
+	return gl.need(gl.settings(society).held, _("amounts on hold (Society {0} → Held Receivables Account)").format(society))
 
 
 # ---------------------------------------------------------------- at go-live
@@ -140,7 +151,7 @@ def release(doc, remarks):
 	account.lock(doc.connection)
 	deltas = engine.charge(account.balances(doc.connection), "arrears", doc.amount, account.posting_order(doc.society))
 	e = account.post(doc.connection, "Hold released", deltas, "Held Amount", doc.name, today,
-	                 _("Held by court order, released: {0}").format(remarks.strip())[:140])
+	                 _("Held by {0}, released: {1}").format(placed_by(doc.get("hold_type")), remarks.strip())[:140])
 	return _decided(doc, remarks, "Released", ledger_entry=e.name)
 
 
@@ -253,7 +264,8 @@ def fill_hold_preview(doc):
 
 
 def place_hold(doc):
-	"""On approval: reverse the latest bill's surcharge, take the amount out of what is owed (a "Held by court order" ledger entry; its
+	"""On approval: reverse the latest bill's surcharge, take the amount out of what is owed (a "Held by court order" or "Held by society decision"
+	ledger entry; its
 	journal, with the day's transactions: Held Receivables / Receivables), record it as a Held Amount and reissue the latest bill."""
 	held_account(doc.society)  # refuse now rather than when the day's journal is made
 	account.lock(doc.connection)
@@ -261,7 +273,7 @@ def place_hold(doc):
 	today = getdate(nowdate())
 	if p.surcharge_entry:
 		account.reverse_entry(p.surcharge_entry, "Court Hold", doc.name, today, _("Bill revised for court hold {0}").format(doc.name))
-	entry = account.post(doc.connection, "Held by court order", p.deltas, "Court Hold", doc.name, today,
+	entry = account.post(doc.connection, hold_entry(doc.get("hold_type")), p.deltas, "Court Hold", doc.name, today,
 	                     _("Held by {0} {1}").format(placed_by(doc.get("hold_type")), doc.court_order)[:140])
 	ha = frappe.get_doc({"doctype": "Held Amount", "connection": doc.connection, "consumer_name": doc.consumer_name, "society": doc.society,
 	                     "status": "Held", "amount": flt(doc.amount), "held_on": today, "court_order": doc.court_order,

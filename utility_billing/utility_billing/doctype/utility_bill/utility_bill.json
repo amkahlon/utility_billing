@@ -514,16 +514,16 @@
   {
    "fieldname": "court_section",
    "fieldtype": "Section Break",
-   "label": "Held by Court Order and Installment Plan",
+   "label": "On Hold and Installment Plan",
    "collapsible": 1,
    "depends_on": "eval:doc.court_held || doc.held_deducted || doc.plan_deferred || doc.other_since_issue"
   },
   {
    "fieldname": "court_held",
    "fieldtype": "Currency",
-   "label": "Held by Court Order (not payable)",
+   "label": "On Hold (not payable)",
    "read_only": 1,
-   "description": "What the account has held by court order when the bill was issued. Part of the receivable, not of the amount payable, so it is shown for information."
+   "description": "What the account has on hold (by a court order or the society's decision) when the bill was issued. Part of the receivable, not of the amount payable, so it is shown for information."
   },
   {
    "fieldname": "court_hold",
@@ -650,7 +650,7 @@
  "index_web_pages_for_search": 1,
  "is_submittable": 1,
  "links": [],
- "modified": "2026-11-18 10:00:00.000000",
+ "modified": "2026-12-07 14:30:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Utility Bill",
