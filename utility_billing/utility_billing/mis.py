@@ -404,7 +404,7 @@ def dashboard(f):
 		 "indicator": "Green" if cur["rate"] >= 90 else "Orange"},
 		{"value": owed, "label": _("Total owed by consumers"), "datatype": "Currency", "indicator": "Red"},
 		{"value": arrears, "label": _("Of which arrears, surcharge and fees"), "datatype": "Currency", "indicator": "Orange"},
-		{"value": court, "label": _("Held by court order (not payable)"), "datatype": "Currency", "indicator": "Grey"},
+		{"value": court, "label": _("On hold (not payable)"), "datatype": "Currency", "indicator": "Grey"},
 		{"value": round(owed + court, 2), "label": _("Total receivable (owed + held)"), "datatype": "Currency", "indicator": "Red"},
 		{"value": in_arrears, "label": _("Accounts in arrears"), "datatype": "Int", "indicator": "Orange"},
 		{"value": credit, "label": _("Credit held for consumers"), "datatype": "Currency", "indicator": "Blue"},
@@ -1064,7 +1064,7 @@ def arrears_ageing(f):
 	                                                        money("Total Receivable", "receivable")], "data": data, "chart": chart,
 	        "message": _("Age = days past the bill's due date (surcharge and fees from the day they were charged). Payments are taken to clear the oldest charges first, so what is still owed is aged from the newest charges.")
 	        + " " + _("Debt brought over at go-live is aged from the previous system's bills (each due on the date set on the Society, by default the 20th of its month); anything older than those bills counts as over 180 days.")
-	        + " " + _("Held by court order: set aside by a court, part of the receivable but not payable until released, so not aged. Total Receivable = Total Owed + Held.")}
+	        + " " + _("On hold: set aside by a court order or the society's decision, part of the receivable but not payable until released, so not aged. Total Receivable = Total Owed + Held.")}
 
 
 def held_rows(society, as_of, category=None, block=None):
@@ -1124,7 +1124,7 @@ def defaulters(f):
 	                    col("Next Stage Due", "next_stage", width=130), col("Case", "case_status", width=110),
 	                    col("Assigned To", "assigned_to", "Link", 150, "User"), col("On Hold", "hold", width=170)], "data": data,
 	        "message": _("Latest stage, case and hold come from Defaulters and Recovery. Stage rules and the defaulter amount and days are set on the Society.")
-	        + " " + _("Held by court order: part of the receivable but not payable until released, so it isn't counted in Total Owed or in choosing the defaulters. Total Receivable = Total Owed + Held.")}
+	        + " " + _("On hold (by a court order or the society's decision): part of the receivable but not payable until released, so it isn't counted in Total Owed or in choosing the defaulters. Total Receivable = Total Owed + Held.")}
 
 
 # ================================================================ 17a. held amounts register (increment 41)
@@ -1211,7 +1211,7 @@ def disconnection_list(f):
 	                    col("Approved By", "approved_by", "Link", 150, "User"), col("Connection Status", "connection_status", width=130)],
 	        "data": data,
 	        "message": _("An order marked Awaiting Approval has not been approved by a second user yet. Carrying out the disconnection in the field comes with the work-order workflow.")
-	        + " " + _("Held by court order: what the account has held today, not payable until released, so not part of what the order recovers.")}
+	        + " " + _("On hold: what the account has on hold today, not payable until released, so not part of what the order recovers.")}
 
 
 @report("recovery_vs_target", "Recovery against Target", RECOVERY,
@@ -1594,14 +1594,14 @@ def consumer_statement(f):
 	# held by court order at the end of the statement (increment 41): part of what the consumer owes in all, not payable
 	court = round(sum(held.held_as_of(None, f.get("to_date") or nowdate(), frappe.get_all("Connection", filters={"consumer": f.consumer}, pluck="name")).values()), 2)
 	if court:
-		summary += [{"value": court, "label": _("Held by court order (not payable)"), "datatype": "Currency", "indicator": "Grey"},
+		summary += [{"value": court, "label": _("On hold (not payable)"), "datatype": "Currency", "indicator": "Grey"},
 		            {"value": round(owed + court, 2), "label": _("Total receivable (owed + held)"), "datatype": "Currency", "indicator": "Red"}]
 	return {"columns": [col("Date", "posting_date", "Date", 100), col("Account", "connection", "Link", 130, "Connection"), col("Entry", "entry", width=150),
 	                    col("Document", "voucher", width=150), col("Remarks", "remarks", width=200), col("Amount", "amount", "Currency", 120),
 	                    col("Account Balance", "balance", "Currency", 130)],
 	        "data": data, "summary": summary,
 	        "message": _("Each account keeps its own balance; Owed on all accounts adds the last balance of each.")
-	        + (" " + _("Held by court order: taken out of the balance by a court hold, still owed but not payable until released.") if court else "")}
+	        + (" " + _("On hold: taken out of the balance by a hold (court order or society decision), still owed but not payable until released.") if court else "")}
 
 
 @report("deposits_held", "Security Deposits Held", FINANCE + ["Billing Officer"],

@@ -116,11 +116,12 @@ def lines_for(entry_name):
 		mode = frappe.db.get_value("Refund", e.voucher_no, "refund_mode")
 		paid_from = need(soc.payments.get(mode), _("{0} payments (Society {1} → Accounting)").format(_(mode), e.society))
 		return [(rec, amount, 0), (paid_from, 0, amount)]  # receivables debited (credit used up), cash or bank credited
-	if e.entry_type == "Hold released":  # an amount held by court order comes back into the receivables (increment 35)
-		held = need(soc.held, _("amounts held by court order (Society {0} → Held Receivables Account)").format(e.society))
+	if e.entry_type == "Hold released":  # an amount on hold comes back into the receivables (increment 35)
+		held = need(soc.held, _("amounts on hold (Society {0} → Held Receivables Account)").format(e.society))
 		return [(rec, amount, 0), (held, 0, amount)]
-	if e.entry_type == "Held by court order":  # a court hold takes an amount out of what is payable, into held receivables (increment 36)
-		held = need(soc.held, _("amounts held by court order (Society {0} → Held Receivables Account)").format(e.society))
+	if e.entry_type in ("Held by court order", "Held by society decision"):  # a hold takes an amount out of what is payable, into held
+		# receivables (increment 36; by the society's decision, v1.7.6)
+		held = need(soc.held, _("amounts on hold (Society {0} → Held Receivables Account)").format(e.society))
 		return [(held, -amount, 0), (rec, 0, -amount)]
 	if e.entry_type in ("Credit Note", "Debit Note"):
 		adj = need(soc.adjustments, _("credit and debit notes (Society {0} → Bill Adjustments and Waivers)").format(e.society))

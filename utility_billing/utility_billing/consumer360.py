@@ -225,7 +225,7 @@ def view(consumer: str, account: str | None = None):
 	                           fields=["parent", "occupant_role", "from_date", "to_date", "share_percent", "is_billed"], order_by="from_date desc")
 	open_items = []
 	for dt, label in (("Bill Dispute", "Dispute"), ("Recovery Case", "Recovery case"), ("Installment Plan", "Installment plan"),
-	                  ("Held Amount", "Held by court order")):
+	                  ("Held Amount", "On hold")):
 		meta = frappe.get_meta(dt)
 		filters = {"connection": ["in", names]}
 		if meta.has_field("status"):

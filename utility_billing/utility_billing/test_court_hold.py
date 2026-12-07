@@ -124,10 +124,23 @@ class IntegrationTestCourtHold(BillingCase):
 		ha = frappe.get_doc("Held Amount", doc.held_amount)
 		self.assertEqual((ha.hold_type, ha.court_order, ha.status), ("Society decision", "EC 14/2026", "Held"))
 		self.assertEqual((account.balance(self.conn), held.held_of(self.conn)), (22_364, 1_000))
+		# v1.7.6: the ledger says who held it; the journal is the same as for a court order
+		e = frappe.get_doc("Customer Ledger Entry", doc.ledger_entry)
+		self.assertEqual((e.entry_type, e.amount, e.remarks), ("Held by society decision", -1_000, "Held by the society's decision EC 14/2026"))
+		self.assertEqual(gl.lines_for(e.name), [(HELD, 1_000, 0), (REC, 0, 1_000)])
+		# the patch for holds posted before v1.7.6 relabels such an entry and leaves a court order's alone
+		from utility_billing.patches.v1_7 import society_hold_entries  # noqa: PLC0415
+
+		frappe.db.set_value("Customer Ledger Entry", e.name, "entry_type", "Held by court order", update_modified=False)
+		society_hold_entries.execute()
+		self.assertEqual(frappe.db.get_value("Customer Ledger Entry", e.name, "entry_type"), "Held by society decision")
 		new = frappe.get_doc("Utility Bill", doc.revised_bill)
 		self.assertIn("society", new.reissue_reason)
 		self.assertIn("On hold, not payable: Rs 1,000", bill_print.bill_html(new.name))
-		self.assertEqual(frappe.get_doc("Court Hold", self.approved(self.hold(100)).name).hold_type, "Court order")  # the default
+		court = frappe.get_doc("Court Hold", self.approved(self.hold(100)).name)
+		self.assertEqual(court.hold_type, "Court order")  # the default
+		society_hold_entries.execute()
+		self.assertEqual(frappe.db.get_value("Customer Ledger Entry", court.ledger_entry, "entry_type"), "Held by court order")
 
 	def withdrawal(self, held_amount, amount=None, maker=BILLING_OFFICER):
 		frappe.set_user(maker)
@@ -220,7 +233,7 @@ class IntegrationTestCourtHold(BillingCase):
 		self.assertEqual(round(total["total"], 2), 22_364)
 		dash = mis.dashboard(frappe._dict(society=SOC, month="2026-11-10"))
 		values = {s["label"]: s["value"] for s in dash["summary"]}
-		self.assertEqual(values["Held by court order (not payable)"], 1_000)
+		self.assertEqual(values["On hold (not payable)"], 1_000)
 		self.assertEqual(values["Total receivable (owed + held)"], round(values["Total owed by consumers"] + 1_000, 2))
 
 	def test_the_defaulters_report_shows_the_held_amount_beside_what_is_owed(self):
@@ -278,9 +291,9 @@ class IntegrationTestCourtHold(BillingCase):
 		consumer = frappe.db.get_value("Connection", self.conn, "consumer")
 		st = lambda to: {c["label"]: c["value"] for c in mis.consumer_statement(frappe._dict(consumer=consumer, to_date=to))["summary"]}  # noqa: E731
 		on_20th = st("2026-11-20")
-		self.assertEqual((on_20th["Held by court order (not payable)"], on_20th["Total receivable (owed + held)"]),
+		self.assertEqual((on_20th["On hold (not payable)"], on_20th["Total receivable (owed + held)"]),
 		                 (1_000, round(on_20th["Owed on all accounts"] + 1_000, 2)))
-		self.assertNotIn("Held by court order (not payable)", st("2026-11-30"))
+		self.assertNotIn("On hold (not payable)", st("2026-11-30"))
 
 	def test_what_is_refused(self):
 		with today("2026-11-10"):
