@@ -9,7 +9,7 @@ installment cancels the plan (see plans.py)."""
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import cint, flt, getdate, nowdate
+from frappe.utils import add_days, cint, flt, getdate, nowdate
 
 from utility_billing.utility_billing import approval, plans
 from utility_billing.utility_billing.readings import month_start
@@ -49,7 +49,7 @@ class InstallmentPlan(Document):
 			frappe.throw(_("The society asks for a down payment of at least {0}% (Rs {1}).").format(f"{flt(soc.min_down_payment_percent):g}", f"{least:,.0f}"))
 		other = frappe.db.get_value("Installment Plan", {"connection": self.connection, "name": ["!=", self.name], "docstatus": ["<", 2],
 		                                                 "workflow_state": ["in", ["Draft", "Pending Approval", "Approved"]],
-		                                                 "plan_status": ["in", ["Not started", "Active"]]})
+		                                                 "plan_status": ["in", list(plans.OPEN_STATES)]})
 		if other:
 			frappe.throw(_("{0} is already an open plan for this account.").format(other))
 		self.first_month = month_start(self.first_month)
@@ -62,10 +62,9 @@ class InstallmentPlan(Document):
 	def before_submit(self):
 		if approval.workflow_active(self.doctype) and self.workflow_state != approval.APPROVED:
 			frappe.throw(_("An installment plan is approved through its workflow, not submitted directly."))
-		if not plans.down_payment_received(self):
-			frappe.throw(_("The down payment of Rs {0} has not been received on account {1} since the plan was requested ({2}). Record the payment first.").format(
-				f"{flt(self.down_payment):,.0f}", self.connection, self.created_on))
-		if flt(self.amount_to_split) > plans.owed_arrears(self.connection) + flt(self.down_payment) + 0.005:
+		# v1.7.2 (user, 2026-12-07): the plan is approved first and the consumer pays afterwards, against the revised bill
+		received = flt(self.down_payment) if plans.down_payment_received(self) else 0
+		if flt(self.amount_to_split) > plans.owed_arrears(self.connection) + received + 0.005:
 			frappe.throw(_("The account no longer owes enough in arrears for this plan."))
 
 	def on_update(self):
@@ -84,10 +83,15 @@ class InstallmentPlan(Document):
 		planrequests.follow_plan(self)
 
 	def on_submit(self):
-		self.db_set("plan_status", "Active")
-		# the latest bill is reissued with the arrears under the plan not yet due (user's decision, 2026-11-20)
+		"""Approved (v1.7.2; user, 2026-12-07: "a revised bill will be available for consumer, all payment channels will accept
+		payment due as per approval"). The latest bill is reissued at once with the arrears under the plan not yet due, so it
+		asks for the down payment and the current bill, and every channel takes that amount. The plan starts when the down
+		payment is received; not received within the society's days, the offer expires (plans.offers_daily)."""
 		from utility_billing.utility_billing import corrections  # noqa: PLC0415
 
+		waiting = flt(self.down_payment) > 0 and not plans.down_payment_received(self)
+		self.db_set({"plan_status": plans.AWAITING if waiting else "Active",
+		             "offer_expires_on": add_days(nowdate(), plans.offer_days(self.society)) if waiting else None})
 		corrections.reissue_for_plan(self, nowdate())
 		approval.notify(self, DEFAULT_APPROVER)
 		self.follow_request()

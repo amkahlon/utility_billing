@@ -126,6 +126,9 @@ class PaymentReceipt(Document):
 		})
 		self.update_day()
 		self.note_short()
+		from utility_billing.utility_billing import plans  # noqa: PLC0415
+
+		plans.payment_posted(self.connection)  # v1.7.2: an approved plan starts when its down payment is in
 		if self.get("former_balance"):
 			from utility_billing.utility_billing import holders  # noqa: PLC0415
 

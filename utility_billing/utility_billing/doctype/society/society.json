@@ -156,6 +156,7 @@
   "arrangements_section",
   "max_installments",
   "min_down_payment_percent",
+  "plan_offer_days",
   "cb_arr",
   "write_off_account",
   "deposit_liability_account",
@@ -1113,6 +1114,14 @@
    "default": "10"
   },
   {
+   "fieldname": "plan_offer_days",
+   "fieldtype": "Int",
+   "label": "Days to Pay an Approved Plan's First Amount",
+   "default": "7",
+   "non_negative": 1,
+   "description": "After a plan is approved the consumer has this many days to pay the revised bill (the down payment and the current bill). After that the offer expires and the full amount is due again."
+  },
+  {
    "fieldname": "cb_arr",
    "fieldtype": "Column Break"
   },
@@ -1473,7 +1482,7 @@
  "image_field": "logo",
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-12-06 14:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Society",

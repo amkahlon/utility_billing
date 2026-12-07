@@ -80,7 +80,8 @@ def accounts(society, as_of=None, block=None, category=None, include_all=False) 
 	as_of = getdate(as_of or nowdate())
 	rules = rules_of(society)
 	cases, hist = open_cases(society), notice_history(society)
-	plan_accounts = set(frappe.get_all("Installment Plan", filters={"society": society, "docstatus": 1, "plan_status": "Active"}, pluck="connection"))
+	plan_accounts = set(frappe.get_all("Installment Plan", filters={"society": society, "docstatus": 1, "plan_status": ["in", ["Active", "Awaiting down payment"]]},
+	                                   pluck="connection"))
 	disputed = frappe.db.sql("""select connection, sum(disputed_amount) a from `tabBill Dispute` where society = %s and status = 'Open' group by connection""",
 	                         society, as_dict=True)
 	disputed = {d.connection: flt(d.a) for d in disputed}  # money in dispute is left out of recovery (FS-WF-10)

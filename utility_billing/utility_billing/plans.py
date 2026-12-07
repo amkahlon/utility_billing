@@ -17,6 +17,11 @@ from utility_billing.utility_billing import account
 from utility_billing.utility_billing.readings import month_start
 
 
+AWAITING, EXPIRED = "Awaiting down payment", "Expired"
+OPEN_STATES = ("Not started", AWAITING, "Active")  # a plan being arranged, waiting for its down payment, or running
+OFFER_DAYS = 7
+
+
 # ---------------------------------------------------------------- pure
 def schedule(amount, down_payment, n, first_month) -> list[tuple[int, object, Decimal]]:
 	"""[(number, billing month, amount)]: what is left after the down payment in n equal installments, the last one taking the
@@ -79,10 +84,79 @@ def down_payment_received(plan) -> bool:
 	return flt(plan.down_payment) <= 0 or paid_since(plan.connection, plan.created_on) >= flt(plan.down_payment) - 0.005
 
 
+# ---------------------------------------------------------------- approved, waiting for the down payment (v1.7.2)
+def offer_days(society) -> int:
+	"""The days a consumer has to pay an approved plan's first amount: the society's own figure."""
+	return cint(frappe.db.get_value("Society", society, "plan_offer_days")) or OFFER_DAYS
+
+
+def waiting_plans(connection=None, society=None) -> list[str]:
+	filters = {"docstatus": 1, "plan_status": AWAITING}
+	if connection:
+		filters["connection"] = connection
+	if society:
+		filters["society"] = society
+	return frappe.get_all("Installment Plan", filters=filters, pluck="name")
+
+
+def start(plan):
+	"""The down payment of an approved plan has been received: the plan runs. The bill reissued at approval already leaves the
+	plan's arrears out; if a bill run has made a newer bill since, that one is reissued for the plan."""
+	from utility_billing.utility_billing import corrections, planrequests  # noqa: PLC0415
+
+	plan.db_set({"plan_status": "Active", "offer_expires_on": None})
+	latest = corrections.latest_posted_bill(plan.connection)
+	if latest and frappe.db.get_value("Utility Bill", latest, "installment_plan") != plan.name:
+		corrections.reissue_for_plan(plan, nowdate())
+	plan.add_comment("Info", _("The down payment was received, so the plan has started."))
+	planrequests.follow_plan(plan)
+
+
+def expire(plan, today=None):
+	"""The down payment wasn't paid in time: the installments are cancelled, the bill is reissued asking for everything again,
+	and the consumer's request is closed (they may ask again)."""
+	from utility_billing.utility_billing import corrections, planrequests  # noqa: PLC0415
+
+	for row in frappe.get_all("Installment Row", filters={"parent": plan.name, "status": "Scheduled"}, pluck="name"):
+		frappe.db.set_value("Installment Row", row, "status", "Cancelled", update_modified=False)
+	plan.db_set("plan_status", EXPIRED)
+	plan.add_comment("Info", _("The down payment was not paid by {0}, so the offer has expired and the full amount is due again.").format(plan.offer_expires_on))
+	latest = corrections.latest_posted_bill(plan.connection)
+	if latest and frappe.db.get_value("Utility Bill", latest, "installment_plan") == plan.name:
+		corrections.reissue_latest(plan.connection, getdate(today or nowdate()), _("Installment offer {0} expired").format(plan.name))
+	planrequests.follow_plan(plan)
+
+
+def payment_posted(connection):
+	"""A payment was posted on the account: an approved plan waiting for its down payment starts when it has been received."""
+	for name in waiting_plans(connection=connection):
+		plan = frappe.get_doc("Installment Plan", name)
+		if down_payment_received(plan):
+			start(plan)
+
+
+def offers_daily(as_of=None, society=None) -> tuple[int, int]:
+	"""Approved plans waiting for their down payment: started when it is in (a payment the receipt's own hook didn't see), expired
+	after the society's days. Returns (started, expired)."""
+	as_of = getdate(as_of or nowdate())
+	started = expired = 0
+	for name in waiting_plans(society=society):
+		plan = frappe.get_doc("Installment Plan", name)
+		if down_payment_received(plan):
+			start(plan)
+			started += 1
+		elif plan.offer_expires_on and as_of > getdate(plan.offer_expires_on):
+			expire(plan, as_of)
+			expired += 1
+	return started, expired
+
+
 # ---------------------------------------------------------------- the daily check
 def daily(as_of=None, society=None):
-	"""An installment paid is marked Paid; one missed cancels the plan (FS-WF-05). Returns (marked paid, plans defaulted)."""
+	"""An installment paid is marked Paid; one missed cancels the plan (FS-WF-05). Returns (marked paid, plans defaulted).
+	Approved plans still waiting for their down payment are started or expired first (offers_daily)."""
 	as_of = getdate(as_of or nowdate())
+	offers_daily(as_of, society)
 	paid = defaulted = 0
 	filters = {"docstatus": 1, "plan_status": "Active"}
 	if society:

@@ -57,6 +57,11 @@
 		"Part payments aren't accepted. If you can't pay in full, ask for installments under Bills.": "جزوی ادائیگی قبول نہیں کی جاتی۔ اگر آپ پوری رقم ادا نہیں کر سکتے تو بل کے صفحے پر اقساط کی درخواست کریں۔",
 		"You have asked to pay in installments. The office will answer.": "آپ نے اقساط میں ادائیگی کی درخواست کی ہے۔ دفتر جواب دے گا۔",
 		"The office offers": "دفتر کی پیشکش",
+		"The office has approved": "دفتر نے منظور کیا",
+		"Pay now to start the plan": "منصوبہ شروع کرنے کے لیے ابھی ادا کریں",
+		"Pay by": "آخری تاریخ",
+		"Your bill has been revised. Pay it in full by this date; after that the offer expires.": "آپ کا بل نظرِ ثانی شدہ ہے۔ اس تاریخ تک پوری رقم ادا کریں؛ اس کے بعد پیشکش ختم ہو جائے گی۔",
+		"Pay now": "ابھی ادا کریں",
 		"Down payment of the installment plan": "اقساط کے منصوبے کی پیشگی رقم",
 		"Down payment received. The office will approve the plan.": "پیشگی رقم موصول ہو گئی۔ دفتر منصوبہ منظور کرے گا۔",
 		"Pay the down payment": "پیشگی رقم ادا کریں",
@@ -327,10 +332,12 @@
 			add(h("p", {}, `${p.plan.installments} × ${money(p.plan.installment_amount)}`), h("p", { class: "soft" }, t("One installment is added to each bill. Pay each bill in full by its due date to keep the plan.")));
 			for (const s of p.plan.schedule) add(row(`${s.number}. ${String(s.month).slice(0, 7)}`, `${money(s.amount)} · ${t(s.status)}`));
 		} else if (p.plan) {
-			add(h("p", {}, `${t("The office offers")}: ${p.plan.installments} × ${money(p.plan.installment_amount)}`));
-			if (p.plan.down_payment > 0) add(row(t("Down payment of the installment plan"), money(p.plan.down_payment)),
-				p.plan.down_payment_paid ? msg(t("Down payment received. The office will approve the plan."), "ok")
-					: a.bill ? h("div", { class: "btns" }, h("button", { class: "btn main", onclick: () => go("pay", { bill: a.bill.id }) }, t("Pay the down payment"))) : null);
+			// v1.7.2: an offer is shown once the office has approved it; paying the revised bill starts the plan
+			add(h("p", {}, `${t("The office has approved")}: ${p.plan.installments} × ${money(p.plan.installment_amount)}`),
+				row(t("Down payment of the installment plan"), money(p.plan.down_payment)), row(t("Pay now to start the plan"), money(p.plan.pay_now)),
+				p.plan.expires_on ? row(t("Pay by"), day(p.plan.expires_on)) : null,
+				h("p", { class: "soft" }, t("Your bill has been revised. Pay it in full by this date; after that the offer expires.")),
+				a.bill ? h("div", { class: "btns" }, h("button", { class: "btn main", onclick: () => go("pay", { bill: a.bill.id }) }, t("Pay now"))) : null);
 		} else if (p.request && p.request.status === "Open") {
 			add(h("p", { class: "soft" }, t("You have asked to pay in installments. The office will answer.")));
 		} else if (p.can_ask) {

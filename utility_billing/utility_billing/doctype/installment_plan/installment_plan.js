@@ -23,8 +23,10 @@ frappe.ui.form.on("Installment Plan", {
 		if (frm.doc.docstatus === 1) {
 			const s = frm.doc.plan_status;
 			frm.dashboard.set_headline_alert(
-				s === "Active" ? __("Active: each bill adds one installment; a missed one cancels the plan and the full arrears fall due.") : __("Plan status: {0}", [__(s)]),
-				s === "Active" ? "green" : s === "Defaulted" ? "red" : "gray"
+				s === "Active" ? __("Active: each bill adds one installment; a missed one cancels the plan and the full arrears fall due.")
+					: s === "Awaiting down payment" ? __("Approved. The bill has been revised; the plan starts when the consumer pays it, by {0}. After that the offer expires.", [frappe.datetime.str_to_user(frm.doc.offer_expires_on)])
+					: __("Plan status: {0}", [__(s)]),
+				s === "Active" ? "green" : s === "Awaiting down payment" ? "orange" : s === "Defaulted" || s === "Expired" ? "red" : "gray"
 			);
 		}
 	},

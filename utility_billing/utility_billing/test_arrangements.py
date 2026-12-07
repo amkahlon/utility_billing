@@ -115,20 +115,69 @@ class IntegrationTestArrangements(BillingCase):
 				self.plan()
 			self.assertIn("already an open plan", str(cm.exception))
 
-	def test_the_down_payment_must_be_received_before_approval(self):
-		with today():
-			plan = self.plan()
-			act(plan, "Submit for Approval", BILLING_OFFICER)
-			with self.assertRaises(Exception) as cm:
-				act(plan, "Approve", BILLING_MANAGER)
-			self.assertIn("down payment", str(cm.exception))
-			self.pay(1_999, TODAY, txn="DP1")
-			with self.assertRaises(Exception):
-				act(plan, "Approve", BILLING_MANAGER)  # not enough
-			self.pay(1, TODAY, txn="DP2")
-			act(plan, "Approve", BILLING_MANAGER)
+	def waiting_plan(self, **kw):
+		"""v1.7.2: approved before anything is paid."""
+		plan = self.plan(**kw)
+		act(plan, "Submit for Approval", BILLING_OFFICER)
+		act(plan, "Approve", BILLING_MANAGER)
 		plan.reload()
-		self.assertEqual((plan.docstatus, plan.plan_status), (1, "Active"))
+		return plan
+
+	def test_an_approved_plan_waits_for_its_down_payment_and_the_payment_starts_it(self):
+		"""v1.7.2 (user, 2026-12-07): approve first, then pay. Owed 32,364; 8,104 is under the plan, so the revised bill asks for
+		24,260: the down payment of 2,000 and the month's 22,260."""
+		with today():
+			plan = self.waiting_plan()
+			self.assertEqual((plan.docstatus, plan.plan_status, str(plan.offer_expires_on)), (1, "Awaiting down payment", "2026-11-17"))  # the society's 7 days
+			new = frappe.get_doc("Utility Bill", plan.revised_bill)
+			self.assertEqual((new.installment_plan, new.plan_deferred, new.payable_within_due, new.revises), (plan.name, 8_104, 24_260, self.october_bill.name))
+			self.assertEqual(account.enquiry(self.conn)["amount_due"], 24_260)
+			self.assertIsNone(plans.active_plan(self.conn))  # not running yet: a bill made now would carry no installment
+			self.pay(1_999, TODAY, txn="DP1")
+			plan.reload()
+			self.assertEqual(plan.plan_status, "Awaiting down payment")  # not enough
+			self.pay(1, TODAY, txn="DP2")
+		plan.reload()
+		self.assertEqual((plan.docstatus, plan.plan_status, plan.offer_expires_on, plan.revised_bill), (1, "Active", None, new.name))
+		self.assertEqual(plans.active_plan(self.conn), plan.name)
+		self.assertEqual(account.enquiry(self.conn)["amount_due"], 22_260)
+		nov = self.november()
+		self.assertEqual((nov.installment_due, nov.installment_no), (2_026, 1))
+
+	def test_an_offer_not_paid_in_time_expires_and_everything_is_due_again(self):
+		frappe.db.set_value("Society", SOC, "plan_offer_days", 3)
+		with today():
+			plan = self.waiting_plan()
+		self.assertEqual(str(plan.offer_expires_on), "2026-11-13")
+		self.assertEqual(plans.offers_daily("2026-11-13", SOC), (0, 0))  # the last day to pay
+		self.assertEqual(plans.offers_daily("2026-11-14", SOC), (0, 1))
+		plan.reload()
+		self.assertEqual((plan.docstatus, plan.plan_status, {r.status for r in plan.schedule}), (1, "Expired", {"Cancelled"}))
+		info = account.enquiry(self.conn)
+		bill = frappe.db.get_value("Utility Bill", info["bill"], ["plan_deferred", "installment_plan", "reissue_reason"], as_dict=True)
+		self.assertEqual((info["amount_due"], bill.plan_deferred, bill.installment_plan), (32_364, 0, None))
+		self.assertIn("expired", bill.reissue_reason)
+		self.assertEqual(plans.offers_daily("2026-11-20", SOC), (0, 0))  # once
+		with today("2026-11-14"):
+			self.plan()  # the office may make another
+
+	def test_a_down_payment_the_receipts_hook_did_not_see_starts_the_plan_in_the_daily_job(self):
+		with today():
+			plan = self.waiting_plan()
+			with patch.object(plans, "payment_posted"):
+				self.pay(2_000, TODAY, txn="DP-LATE")
+			plan.reload()
+			self.assertEqual(plan.plan_status, "Awaiting down payment")
+			self.assertEqual(plans.offers_daily(TODAY, SOC), (1, 0))
+		plan.reload()
+		self.assertEqual(plan.plan_status, "Active")
+
+	def test_a_plan_with_no_down_payment_starts_on_approval(self):
+		frappe.db.set_value("Society", SOC, "min_down_payment_percent", 0)
+		frappe.clear_document_cache("Society", SOC)
+		with today():
+			plan = self.waiting_plan(down_payment=0)
+		self.assertEqual((plan.plan_status, plan.offer_expires_on), ("Active", None))
 
 	def test_a_billing_officer_cannot_approve_and_the_maker_cannot_either(self):
 		with today():

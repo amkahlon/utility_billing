@@ -24,7 +24,7 @@ from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 
-VERSION = "1.7.0"
+VERSION = "1.7.1"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -925,8 +925,13 @@ def _house_society(phone, house):
 @endpoint
 def installments(phone, house=None):
 	"""For each account of the house: whether the resident may ask to pay the arrears in installments (`can_ask`, with the
-	`reason` when not), their `request` and its status, and the `plan`: "Offered" with the down payment to pay, or "Active" with
-	its schedule. A plan covers arrears; the current bill is paid in full. Part payments aren't taken (user, 2026-12-06)."""
+	`reason` when not), their `request` and its status, and the `plan`: "Offered" or "Active" with its schedule. A plan covers
+	arrears; the current bill is paid in full. Part payments aren't taken (user, 2026-12-06).
+
+	1.7.1 (user, 2026-12-07): a plan is shown only once the office has approved it. "Offered" means approved and waiting for its
+	first payment: `pay_now` is the amount due on the revised bill (the down payment and the current bill; the same figure as
+	`due_now.amount` and every channel) and `expires_on` the last day to pay it. That payment starts the plan; nothing is paid
+	before approval, and `down_payment` in `due_now`, `pay_info` and `pay_options` is always 0."""
 	from utility_billing.utility_billing import planrequests  # noqa: PLC0415
 
 	return {"house": house, "accounts": [planrequests.view(c) for c in _house_conns(phone, house)]}

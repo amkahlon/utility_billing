@@ -23,7 +23,7 @@ def _period(f):
 
 # ---------------------------------------------------------------- installment plans (RPT-25)
 @report("installment_plans", "Installment Plans", RECOVERY + ["Billing Officer"],
-        [PERIOD[0], dict(fieldname="plan_status", label="Status", fieldtype="Select", options="\nNot started\nActive\nCompleted\nDefaulted\nCancelled")],
+        [PERIOD[0], dict(fieldname="plan_status", label="Status", fieldtype="Select", options="\nAwaiting down payment\nActive\nCompleted\nDefaulted\nCancelled\nExpired")],
         "Every approved plan: amount, down payment, installments billed, paid and missed, and what is still to come.", ref_doctype="Installment Plan")
 def installment_plans(f):
 	s = society_of(f)

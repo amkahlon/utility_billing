@@ -1704,9 +1704,9 @@ def t_arrangements(d: Desk):
 	saved = bo.save_doc(dict(plan))
 	eq((float(saved["installment_amount"]), [float(r["amount"]) for r in saved["schedule"]]), (50.0, [50.0] * 2), "schedule")
 	bo.workflow(saved, "Submit for Approval")
-	# The payments of earlier cases today count as the plan's down payment, so none is waiting, and since v1.7 a transfer of
-	# Rs 4,900 against a larger amount due is a part payment. (The down payment as the one smaller amount accepted, and the
-	# refusal without it, are covered by the integration tests: test_full_payment.)
+	# The payments of earlier cases today count as the plan's down payment, so the plan starts on approval, and since v1.7 a
+	# transfer of Rs 4,900 against a larger amount due is a part payment. (v1.7.2: a plan approved before its down payment,
+	# the revised bill as the amount due, and the offer's expiry are covered by test_arrangements and test_full_payment.)
 	expect_error(lambda: ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "4900",
 	                                  "mode": "Bank Transfer", "payment_date": today.isoformat(), "channel_txn_id": f"DP-{RUN}"}),
 	             "Part payments aren't accepted")

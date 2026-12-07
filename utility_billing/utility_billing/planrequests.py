@@ -3,13 +3,17 @@
 payment, he should get installments and the bill be revised"; then "Resident asks, office approves" and "No, arrears only".
 
 A consumer asks (app, portal or the office for them); the office makes an Installment Plan with its own terms and approval, or
-declines with a reply. The request follows the plan: offered when the plan is drafted (the consumer sees the down payment to pay),
-approved when the plan is (the bill is reissued and every channel shows the new payable). A plan covers arrears, surcharge and
-fees; the current bill is paid in full."""
+declines with a reply. A plan covers arrears, surcharge and fees; the current bill is paid in full.
+
+v1.7.2 (user, 2026-12-07: approve first, then pay; "society sets expiry days, and a revised bill will be available for consumer,
+all payment channels will accept payment due as per approval"). The consumer sees nothing of a plan until a manager has approved
+it. On approval the bill is reissued and the request is "Plan offered": the consumer pays the revised bill (the down payment and
+the current bill) on any channel within the society's days. That payment starts the plan ("Plan approved"), with no office step
+after it. Not paid in time, the offer expires and the request is closed with a reply; the consumer may ask again."""
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt
+from frappe.utils import cint, flt, formatdate
 
 from utility_billing.utility_billing import plans
 
@@ -25,7 +29,7 @@ def owed(connection) -> float:
 
 def open_plan(connection):
 	"""A plan of the account that is being arranged or running."""
-	return frappe.db.get_value("Installment Plan", {"connection": connection, "docstatus": ["<", 2], "plan_status": ["in", ["Not started", "Active"]],
+	return frappe.db.get_value("Installment Plan", {"connection": connection, "docstatus": ["<", 2], "plan_status": ["in", list(plans.OPEN_STATES)],
 	                                                "workflow_state": ["in", ["Draft", "Pending Approval", "Approved"]]}, "name")
 
 
@@ -89,23 +93,30 @@ def follow_plan(plan):
 		return
 	req = frappe.get_doc("Installment Request", name)
 	state = plan.get("workflow_state") or "Draft"
-	if plan.docstatus == 1 and req.status != APPROVED:
+	status = plan.get("plan_status")
+	n, each = cint(plan.installments), f"{flt(plan.installment_amount):,.0f}"
+	if plan.docstatus == 1 and status == "Active" and req.status != APPROVED:
 		req.db_set({"status": APPROVED, "installment_plan": plan.name})
-		_tell_resident(req, _("Your installment plan is approved: {0} installments of Rs {1}, one on each bill. The bill has been revised. Pay each bill in full by its due date to keep the plan.").format(
-			cint(plan.installments), f"{flt(plan.installment_amount):,.0f}"))
-	elif plan.docstatus == 0 and state in ("Draft", "Pending Approval") and req.status == OPEN:
+		_tell_resident(req, _("Your installment plan has started: {0} installments of Rs {1}, one on each bill. Pay each bill in full by its due date to keep the plan.").format(n, each))
+	elif plan.docstatus == 1 and status == plans.AWAITING and req.status == OPEN:
+		from utility_billing.utility_billing import account  # noqa: PLC0415
+
 		req.db_set({"status": OFFERED, "installment_plan": plan.name})
-		down = flt(plan.down_payment)
-		_tell_resident(req, (_("The office offers {0} installments of Rs {1}. Pay the down payment of Rs {2} to start the plan.") if down > 0
-		                     else _("The office offers {0} installments of Rs {1}. It will be approved shortly.")).format(
-			cint(plan.installments), f"{flt(plan.installment_amount):,.0f}", f"{down:,.0f}"))
+		_tell_resident(req, _("The office has approved an installment plan: {0} installments of Rs {1}. Your bill has been revised: pay Rs {2} by {3} to start the plan. After that date the offer expires.").format(
+			n, each, f"{account.payable_now(plan.connection):,.0f}", formatdate(plan.offer_expires_on)))
+	elif plan.docstatus == 1 and status == plans.EXPIRED and req.status == OFFERED and req.installment_plan == plan.name:
+		reply = _("The installment offer expired on {0} because its first amount wasn't paid. The full amount is due again. You can ask again.").format(formatdate(plan.offer_expires_on))
+		req.db_set({"status": DECLINED, "reply": reply})
+		_tell_resident(req, reply)
+	elif plan.docstatus == 0 and state in ("Draft", "Pending Approval") and req.status == OPEN and req.installment_plan != plan.name:
+		req.db_set("installment_plan", plan.name)  # the office is working on it; the consumer sees nothing until it is approved
 	elif (plan.docstatus == 2 or state in ("Rejected", "Cancelled")) and req.status == OFFERED and req.installment_plan == plan.name:
 		req.db_set({"status": OPEN, "installment_plan": None})  # the offer was taken back before it started: the request waits again
 
 
 def plan_gone(plan):
 	"""A draft plan deleted before it started: the request it answered is open again."""
-	for name in frappe.get_all("Installment Request", filters={"installment_plan": plan.name, "status": OFFERED}, pluck="name"):
+	for name in frappe.get_all("Installment Request", filters={"installment_plan": plan.name, "status": ["in", list(LIVE)]}, pluck="name"):
 		frappe.db.set_value("Installment Request", name, {"status": OPEN, "installment_plan": None})
 
 
@@ -125,17 +136,21 @@ def decline(request: str, reply: str):
 
 # ---------------------------------------------------------------- for the app and the portal
 def view(connection) -> dict:
-	"""What the resident sees for one account: whether they may ask, their request, the offer waiting for its down payment, and
-	the running plan's installments."""
+	"""What the resident sees for one account: whether they may ask, their request, the approved offer waiting for its first
+	payment (`pay_now` by `expires_on`), and the running plan's installments. A plan the office hasn't approved yet isn't shown."""
 	reason = why_not(connection)
 	req = frappe.db.get_value("Installment Request", {"connection": connection}, ["name", "status", "requested_on", "months_wanted", "reply", "installment_plan"],
 	                          as_dict=True, order_by="creation desc")
 	plan_name = open_plan(connection)
 	plan = None
-	if plan_name:
-		p = frappe.get_doc("Installment Plan", plan_name)
-		plan = {"status": "Active" if p.docstatus == 1 else "Offered", "amount": flt(p.amount_to_split), "down_payment": flt(p.down_payment),
+	p = frappe.get_doc("Installment Plan", plan_name) if plan_name else None
+	if p and p.docstatus == 1:
+		from utility_billing.utility_billing import account  # noqa: PLC0415
+
+		offered = p.plan_status == plans.AWAITING
+		plan = {"status": "Offered" if offered else "Active", "amount": flt(p.amount_to_split), "down_payment": flt(p.down_payment),
 		        "down_payment_paid": plans.down_payment_received(p), "installments": cint(p.installments), "installment_amount": flt(p.installment_amount),
+		        "pay_now": account.payable_now(connection) if offered else 0, "expires_on": str(p.offer_expires_on or "") if offered else "",
 		        "schedule": [{"number": r.number, "month": str(r.billing_month), "amount": flt(r.amount), "status": r.status} for r in p.schedule]}
 	return {"account": connection, "can_ask": reason is None, "reason": reason, "owed_arrears": max(owed(connection), 0),
 	        "request": {"id": req.name, "status": req.status, "asked_on": str(req.requested_on or ""), "months": cint(req.months_wanted),
