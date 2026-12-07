@@ -18,7 +18,8 @@
 			"میں متفق ہوں کہ سوسائٹی اس پورٹل کے لیے میرا نام اور موبائل نمبر محفوظ رکھے۔",
 		"I don't have my bill": "میرے پاس بل نہیں ہے", "I have my bill": "میرے پاس بل ہے", "Ask the office to approve": "دفتر سے منظوری مانگیں",
 		"Last 4 digits of the account holder's CNIC": "کھاتہ دار کے شناختی کارڈ کے آخری 4 ہندسے", "The office checks your request and approves it.": "دفتر آپ کی درخواست دیکھ کر منظور کرتا ہے۔",
-		"The same mobile number and PIN as in the app, if you use it.": "اگر آپ ایپ استعمال کرتے ہیں تو وہی موبائل نمبر اور پِن۔",
+		"Choose a PIN (4 to 6 digits)": "پِن منتخب کریں (4 سے 6 ہندسے)",
+		"New here? Choose a PIN you'll remember. Already use the app? Enter its mobile number and PIN.": "پہلی بار؟ ایسا پِن منتخب کریں جو آپ کو یاد رہے۔ ایپ استعمال کرتے ہیں؟ اس کا موبائل نمبر اور پِن درج کریں۔",
 		"Home": "ہوم", "Bills": "بل", "Services": "خدمات", "Notices": "اطلاعات", "More": "مزید", "House": "گھر", "Waiting for the office": "دفتر کی منظوری کا انتظار",
 		"Not approved": "منظور نہیں ہوا", "Paid": "ادا شدہ", "Due": "واجب الادا", "Payable today": "آج قابلِ ادائیگی", "Due date": "آخری تاریخ",
 		"After the due date": "آخری تاریخ کے بعد", "Reference": "حوالہ", "Pay online": "آن لائن ادائیگی", "How to pay": "ادائیگی کا طریقہ", "View bill": "بل دیکھیں",
@@ -228,7 +229,7 @@
 		const box = h("div");
 		const f = {
 			ref: h("input", { inputmode: "numeric", autocomplete: "off", maxlength: 20 }), code: h("input", { autocomplete: "off", maxlength: 9, placeholder: "ABCD-2345", style: "text-transform:uppercase" }),
-			name: h("input", { autocomplete: "name", maxlength: 80 }), mobile: h("input", { inputmode: "tel", autocomplete: "tel", maxlength: 15, placeholder: "03001234567" }),
+			name: h("input", { autocomplete: "off", maxlength: 80 }), mobile: h("input", { inputmode: "tel", autocomplete: "tel", maxlength: 15, placeholder: "03001234567" }),
 			pin: h("input", { type: "password", inputmode: "numeric", autocomplete: "off", maxlength: 6 }), cnic: h("input", { inputmode: "numeric", maxlength: 4 }),
 			agree: h("input", { type: "checkbox" }),
 		};
@@ -247,8 +248,8 @@
 		} },
 			field("Reference number (on your bill)", f.ref),
 			withBill ? field("App code (on your bill)", f.code) : field("Last 4 digits of the account holder's CNIC", f.cnic),
-			adding ? null : [field("Your name", f.name), field("Mobile number", f.mobile), field("PIN (4 to 6 digits)", f.pin),
-				h("p", { class: "soft" }, t("The same mobile number and PIN as in the app, if you use it.")),
+			adding ? null : [field("Your name", f.name), field("Mobile number", f.mobile), field("Choose a PIN (4 to 6 digits)", f.pin),
+				h("p", { class: "soft" }, t("New here? Choose a PIN you'll remember. Already use the app? Enter its mobile number and PIN.")),
 				h("label", { class: "check" }, f.agree, h("span", {}, t("I agree that the society keeps my name and mobile number for this portal.")))],
 			withBill ? null : h("p", { class: "soft" }, t("The office checks your request and approves it.")), send);
 		show(h("h1", {}, t(adding ? "Add another house" : withBill ? "Sign in with your bill" : "Sign in")), box, form,

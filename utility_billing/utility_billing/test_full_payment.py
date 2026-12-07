@@ -156,7 +156,8 @@ class IntegrationTestFullPayment(BillingCase):
 			p = planrequests.view(self.conn)["plan"]
 			self.assertEqual((p["status"], p["down_payment"], p["down_payment_paid"], p["installments"], p["installment_amount"], p["pay_now"], p["expires_on"],
 			                  p["deferred"], p["can_withdraw"]), ("Active", 2_000, False, 4, 2_026, 0, "", 8_104, True))
-			self.assertEqual(planrequests.view(self.conn)["payable"], 24_260)
+			v = planrequests.view(self.conn)
+			self.assertEqual((v["payable"], v["owed_arrears"], v["arrears_due"]), (24_260, 10_104, 2_000))  # v1.7.5: the 8,104 to come isn't due
 			self.pay(24_260, TODAY)
 		req.reload()
 		self.assertEqual(req.status, "Plan approved")
@@ -176,7 +177,7 @@ class IntegrationTestFullPayment(BillingCase):
 		req.reload()
 		self.assertEqual((req.status, account.payable_now(self.conn)), ("Plan approved", OWED))
 		v = planrequests.view(self.conn)
-		self.assertEqual((v["can_ask"], v["plan"], v["held"]), (True, None, []))
+		self.assertEqual((v["can_ask"], v["plan"], v["held"], v["arrears_due"]), (True, None, [], v["owed_arrears"]))
 
 	def test_the_office_declines_with_a_reply_and_the_consumer_may_ask_again(self):
 		req = planrequests.ask(self.conn)

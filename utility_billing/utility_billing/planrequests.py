@@ -170,7 +170,11 @@ def view(connection) -> dict:
 		        "installments": cint(p.installments), "installment_amount": flt(p.installment_amount),
 		        "deferred": left, "can_withdraw": left > 0, "pay_now": 0, "expires_on": "",
 		        "schedule": [{"number": r.number, "month": str(r.billing_month), "amount": flt(r.amount), "status": r.status} for r in p.schedule]}
-	return {"account": connection, "can_ask": reason is None, "reason": reason, "owed_arrears": max(owed(connection), 0),
+	arrears = max(owed(connection), 0)
+	# v1.7.5 (user, 2026-12-07: "Yes, both"): `owed_arrears` includes the installments still to come; `arrears_due` is what is
+	# due now without them (an app showed "Arrears Rs 3,000" beside "nothing to pay today")
+	return {"account": connection, "can_ask": reason is None, "reason": reason, "owed_arrears": arrears,
+	        "arrears_due": max(round(arrears - (plan["deferred"] if plan else 0), 2), 0),
 	        "request": {"id": req.name, "status": req.status, "asked_on": str(req.requested_on or ""), "months": cint(req.months_wanted),
 	                    "reply": req.reply} if req else None,
 	        "plan": plan, "held": held.resident_view(connection), "payable": flt(account.payable_now(connection))}

@@ -24,7 +24,7 @@ from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -933,7 +933,10 @@ def installments(phone, house=None):
 	date; `due_now.amount` is that figure on every channel, and `down_payment` in `due_now`, `pay_info` and `pay_options` is 0.
 	New: `plan.id`, `plan.deferred` (the installments still to come) and `plan.can_withdraw` (see `plan_withdraw`); `held`, the
 	amounts on hold of the account (`id`, `amount`, `placed_by` "Court order" or "Society decision", `reference`, `held_on`; see
-	`held_withdraw`); and `payable`, what the account is to pay today."""
+	`held_withdraw`); and `payable`, what the account is to pay today.
+
+	1.8.1: `arrears_due`, the arrears due now: `owed_arrears` less the installments still to come (`plan.deferred`). Show it as
+	the account's arrears; `owed_arrears` stays as it was."""
 	from utility_billing.utility_billing import planrequests  # noqa: PLC0415
 
 	return {"house": house, "accounts": [planrequests.view(c) for c in _house_conns(phone, house)]}
