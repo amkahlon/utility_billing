@@ -1060,7 +1060,7 @@ def arrears_ageing(f):
 		chart = {"data": {"labels": [l for l, _k in labels], "datasets": [{"name": _("Owed"), "values": [tot[k] for _l, k in labels]}]},
 		         "type": "bar", "fieldtype": "Currency"}
 	return {"columns": [col("Block", "block", width=100), col("Category", "category", width=150), col("Accounts", "accounts", "Int", 90)] +
-	                   [money(l, k) for l, k in labels] + [money("Total Owed", "total"), money("Held by Court Order", "held"),
+	                   [money(l, k) for l, k in labels] + [money("Total Owed", "total"), money("On Hold", "held"),
 	                                                        money("Total Receivable", "receivable")], "data": data, "chart": chart,
 	        "message": _("Age = days past the bill's due date (surcharge and fees from the day they were charged). Payments are taken to clear the oldest charges first, so what is still owed is aged from the newest charges.")
 	        + " " + _("Debt brought over at go-live is aged from the previous system's bills (each due on the date set on the Society, by default the 20th of its month); anything older than those bills counts as over 180 days.")
@@ -1118,7 +1118,7 @@ def defaulters(f):
 	return {"columns": [col("Account", "connection", "Link", 110, "Connection"), col("Consumer", "consumer_name", width=160),
 	                    col("Property", "property_no", width=80), col("Block", "block", width=80), col("Category", "category", width=120),
 	                    col("Mobile", "mobile_no", width=110), col("Total Owed", "owed", "Currency", 110),
-	                    col("Of Which Overdue", "overdue", "Currency", 120), col("Held by Court Order", "held", "Currency", 130),
+	                    col("Of Which Overdue", "overdue", "Currency", 120), col("On Hold", "held", "Currency", 130),
 	                    col("Total Receivable", "receivable", "Currency", 130), col("Oldest Overdue (days)", "oldest", "Int", 130),
 	                    col("Last Payment", "last_paid", "Date", 100), col("Latest Stage", "last_stage", width=130),
 	                    col("Next Stage Due", "next_stage", width=130), col("Case", "case_status", width=110),
@@ -1137,7 +1137,7 @@ HELD_ROLES = sorted(set(RECOVERY + FINANCE + ["Billing Officer"]))
          dict(fieldname="status", label="Status", fieldtype="Select", options="\nHeld\nReleased\nWritten off"),
          dict(fieldname="block", label="Block", fieldtype="Data"),
          dict(fieldname="consumer_category", label="Category", fieldtype="Link", options="Consumer Category")],
-        "Every amount held by court order: when and why it was held, and whether it is still held, released into the arrears or written off.",
+        "Every amount on hold, by a court order or the society's decision: when and why it was held, and whether it is still held, released into the arrears or written off.",
         ref_doctype="Held Amount")
 def held_register(f):
 	"""User, 2026-11-21: "add held amounts to the MIS reports too". Each Held Amount (at go-live or by a Court Hold), with its status as at
@@ -1206,7 +1206,7 @@ def disconnection_list(f):
 	return {"columns": [col("Order", "name", "Link", 130, "Recovery Notice"), col("Account", "connection", "Link", 110, "Connection"),
 	                    col("Consumer", "consumer_name", width=160), col("Block", "block", width=80), col("Category", "category", width=120),
 	                    col("Mobile", "mobile_no", width=110), col("Owed", "owed", "Currency", 110),
-	                    col("Held by Court Order", "held", "Currency", 130), col("Overdue (days)", "oldest_days", "Int", 110),
+	                    col("On Hold", "held", "Currency", 130), col("Overdue (days)", "oldest_days", "Int", 110),
 	                    col("Ordered On", "issue_date", "Date", 100), col("Status", "status", width=130),
 	                    col("Approved By", "approved_by", "Link", 150, "User"), col("Connection Status", "connection_status", width=130)],
 	        "data": data,
@@ -1630,10 +1630,10 @@ def deposits_held(f):
 		data.append(total_row("connection", _("Total"), data, ("received", "refunded", "offset", "held", "owed", "court_held")))
 	return {"columns": [col("Account", "connection", "Link", 130, "Connection"), col("Consumer", "consumer_name", width=170), col("Received", "received", "Currency", 110),
 	                    col("Refunded", "refunded", "Currency", 110), col("Offset", "offset", "Currency", 110), col("Held", "held", "Currency", 110),
-	                    col("Account Owes", "owed", "Currency", 120), col("Held by Court Order", "court_held", "Currency", 130),
+	                    col("Account Owes", "owed", "Currency", 120), col("On Hold", "court_held", "Currency", 130),
 	                    col("Last Movement", "last_date", "Date", 110)], "data": data,
 	        "message": _("Held is the society's liability to the consumers; it should agree with the Security Deposits Held account in the journals.")
-	        + " " + _("Held by Court Order is owed by the consumer but not payable until released, so it isn't in Account Owes.")}
+	        + " " + _("On Hold (by a court order or the society's decision) is owed by the consumer but not payable until released, so it isn't in Account Owes.")}
 
 
 # ================================================================ 17h. network (increment 18; FS-MST-25, 26, 27)

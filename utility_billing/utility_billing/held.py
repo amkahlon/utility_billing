@@ -100,7 +100,7 @@ def _journal(society, posting_date, narration, lines, entry_count=1):
 
 
 def held_account(society):
-	return gl.need(gl.settings(society).held, _("amounts held by court order (Society {0} → Held Receivables Account)").format(society))
+	return gl.need(gl.settings(society).held, _("amounts on hold (Society {0} → Held Receivables Account)").format(society))
 
 
 # ---------------------------------------------------------------- at go-live

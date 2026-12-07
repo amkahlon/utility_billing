@@ -7,6 +7,7 @@ from frappe import _
 from frappe.utils import cint, flt, getdate, nowdate
 
 from utility_billing.utility_billing import access, flags
+from utility_billing.utility_billing import held as holds  # (view() has a variable "held")
 from utility_billing.utility_billing import account as acct  # (view() has a parameter "account" and a variable "ledger")
 from utility_billing.utility_billing import rights
 
@@ -115,10 +116,10 @@ def overview(conn_name) -> dict:
 	                        ("Installment Plan", _("Installment plan"), {"plan_status": "Active", "docstatus": 1})):
 		for n in frappe.get_all(dt, filters={"connection": conn_name, **cond}, pluck="name", limit=3):
 			alerts.append({"tone": "blue", "text": f"{label} {n}", "go": [dt, n]})
-	court_held = frappe.get_all("Held Amount", filters={"connection": conn_name, "status": "Held"}, fields=["name", "amount", "court_order"])
+	court_held = frappe.get_all("Held Amount", filters={"connection": conn_name, "status": "Held"}, fields=["name", "amount", "court_order", "hold_type"])
 	for h in court_held:  # owed, but set aside by a court order: not on the bills (increment 35)
 		alerts.append({"tone": "amber", "go": ["Held Amount", h.name],
-		               "text": _("Rs {0} held by court order{1}: not billed").format(f"{flt(h.amount):,.0f}", f" ({h.court_order})" if h.court_order else "")})
+		               "text": _("Rs {0} held by {1}{2}: not billed").format(f"{flt(h.amount):,.0f}", holds.placed_by(h.hold_type), f" ({h.court_order})" if h.court_order else "")})
 	case = frappe.db.get_value("Recovery Case", {"connection": conn_name, "status": ["!=", "Closed"]}, ["name", "last_stage", "assigned_to"], as_dict=True)
 	if case:
 		alerts.append({"tone": "red", "text": _("Recovery: {0}").format(case.last_stage or _("case open")) + (f" · {case.assigned_to}" if case.assigned_to else ""),
