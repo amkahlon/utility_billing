@@ -93,27 +93,44 @@ class IntegrationTestFullPayment(BillingCase):
 		# paying the printed amount again would be an overpayment: that is the overpayment rule's to decide, as before
 		self.assertEqual(v1.accepted_amounts(e, TODAY), {23_364.0})
 
-	# ---- the down payment starts a plan
-	def test_the_down_payment_of_a_waiting_plan_is_the_one_smaller_amount(self):
+	# ---- a plan is approved first, then paid (v1.7.2)
+	def test_nothing_smaller_is_taken_before_approval_and_the_revised_bill_is_the_amount_due_after(self):
 		with today():
 			plan = self.plan()
 			act(plan, "Submit for Approval", BILLING_OFFICER)
-			self.assertEqual(account.pending_down_payment(self.conn), 2_000)
-			self.assertEqual(account.full_amounts(self.conn), [OWED, 2_000])
-			self.assertIn(2_000.0, v1.accepted_amounts(v1.enquiry_for(self.conn), TODAY))
-			self.refused(self.pay, 1_999, TODAY)
-			self.pay(2_000, TODAY)
-			self.assertEqual(account.pending_down_payment(self.conn), 0)  # received: no second one
-			self.refused(self.pay, 2_000, TODAY)
+			self.assertEqual((account.pending_down_payment(self.conn), account.full_amounts(self.conn)), (0, [OWED]))
+			self.assertEqual(v1.accepted_amounts(v1.enquiry_for(self.conn), TODAY), {float(OWED)})
+			self.refused(self.pay, 2_000, TODAY)  # the down payment isn't taken before the plan is approved
 			act(plan, "Approve", BILLING_MANAGER)
-		# the bill was reissued for the plan: what is payable now is its figure, not the whole balance
-		due = account.payable_now(self.conn)
-		self.assertLess(due, account.balance(self.conn))
-		self.assertGreater(due, 0)
-		self.refused(self.pay, due - 1, TODAY)
-		self.pay(due, TODAY)
+			# approved: the bill is reissued, and what it asks for (the down payment and the month's bill) is the amount due everywhere
+			due = account.payable_now(self.conn)
+			self.assertEqual((due, account.full_amounts(self.conn), v1.accepted_amounts(v1.enquiry_for(self.conn), TODAY)), (24_260, [24_260], {24_260.0}))
+			self.assertEqual(account.pending_down_payment(self.conn), 0)
+			self.refused(self.pay, 2_000, TODAY)  # the down payment alone is a part payment
+			self.refused(self.pay, due - 1, TODAY)
+			self.pay(due, TODAY)
+		plan.reload()
+		self.assertEqual(plan.plan_status, "Active")  # the payment started it; no office step after it
 		self.assertEqual(account.payable_now(self.conn), 0)
 		self.assertGreater(account.balance(self.conn), 0)  # the rest of the plan isn't due yet
+
+	def test_a_draft_whose_down_payment_was_already_paid_is_approved_and_starts(self):
+		"""Staging, 2026-12-07 (under v1.7's order): the office saved the offer, the resident paid the down payment from the app, and
+		Submit for Approval was refused because the plan's amount includes the down payment that is no longer owed."""
+		with today():
+			with self.assertRaises(frappe.ValidationError):  # before a down payment, never more than what is owed
+				self.plan(amount_to_split=10_104 + 1)
+			plan = self.plan()
+			frappe.flags.full_payment_rule = False  # as v1.7 took it
+			self.pay(2_000, TODAY)
+			frappe.flags.full_payment_rule = True
+			plan.reload()
+			plan.remarks = "Edited after the down payment"
+			plan.save()  # still a draft: may be edited
+			act(plan, "Submit for Approval", BILLING_OFFICER)
+			act(plan, "Approve", BILLING_MANAGER)
+		plan.reload()
+		self.assertEqual((plan.docstatus, plan.plan_status, plan.offer_expires_on), (1, "Active", None))
 
 	# ---- the consumer asks
 	def test_a_consumer_asks_and_the_request_follows_the_plan(self):
@@ -124,22 +141,42 @@ class IntegrationTestFullPayment(BillingCase):
 		self.assertRaises(frappe.ValidationError, planrequests.ask, self.conn)
 		v = planrequests.view(self.conn)
 		self.assertEqual((v["can_ask"], v["request"]["status"], v["plan"], v["owed_arrears"]), (False, "Open", None, 10_104))
+		notices = lambda: frappe.db.count("Resident Notice", {"reference_name": req.name})  # noqa: E731
+		before = notices()
 		with today():
 			plan = self.plan()
-			req.reload()
-			self.assertEqual((req.status, req.installment_plan), ("Plan offered", plan.name))
-			v = planrequests.view(self.conn)
-			self.assertEqual((v["plan"]["status"], v["plan"]["down_payment"], v["plan"]["down_payment_paid"], v["plan"]["installments"], v["plan"]["installment_amount"]),
-			                 ("Offered", 2_000, False, 4, 2_026))
 			act(plan, "Submit for Approval", BILLING_OFFICER)
-			self.pay(2_000, TODAY)
-			self.assertTrue(planrequests.view(self.conn)["plan"]["down_payment_paid"])
+			req.reload()
+			# the office is working on it: the consumer sees nothing until a manager has approved it
+			self.assertEqual((req.status, req.installment_plan, planrequests.view(self.conn)["plan"], notices()), ("Open", plan.name, None, before))
 			act(plan, "Approve", BILLING_MANAGER)
+			req.reload()
+			self.assertEqual(req.status, "Plan offered")
+			p = planrequests.view(self.conn)["plan"]
+			self.assertEqual((p["status"], p["down_payment"], p["down_payment_paid"], p["installments"], p["installment_amount"], p["pay_now"], p["expires_on"]),
+			                 ("Offered", 2_000, False, 4, 2_026, 24_260, "2026-11-17"))
+			self.pay(24_260, TODAY)
 		req.reload()
 		self.assertEqual(req.status, "Plan approved")
 		v = planrequests.view(self.conn)
-		self.assertEqual((v["plan"]["status"], len(v["plan"]["schedule"]), v["can_ask"]), ("Active", 4, False))
+		self.assertEqual((v["plan"]["status"], len(v["plan"]["schedule"]), v["plan"]["pay_now"], v["plan"]["expires_on"], v["can_ask"]), ("Active", 4, 0, "", False))
 		self.assertIn("already has an installment plan", v["reason"])
+
+	def test_an_offer_that_expires_closes_the_request_and_the_consumer_may_ask_again(self):
+		from utility_billing.utility_billing import plans  # noqa: PLC0415
+
+		req = planrequests.ask(self.conn)
+		with today():
+			plan = self.plan()
+			act(plan, "Submit for Approval", BILLING_OFFICER)
+			act(plan, "Approve", BILLING_MANAGER)
+		self.assertEqual(plans.offers_daily("2026-11-18"), (0, 1))
+		req.reload()
+		self.assertEqual(req.status, "Declined")
+		self.assertIn("expired", req.reply)
+		self.assertEqual(account.payable_now(self.conn), OWED)
+		v = planrequests.view(self.conn)
+		self.assertEqual((v["can_ask"], v["plan"], v["request"]["status"]), (True, None, "Declined"))
 
 	def test_the_office_declines_with_a_reply_and_the_consumer_may_ask_again(self):
 		req = planrequests.ask(self.conn)
@@ -161,7 +198,7 @@ class IntegrationTestFullPayment(BillingCase):
 		with today():
 			plan = self.plan()
 		req.reload()
-		self.assertEqual(req.status, "Plan offered")
+		self.assertEqual((req.status, req.installment_plan), ("Open", plan.name))  # v1.7.2: a draft isn't an offer yet
 		frappe.delete_doc("Installment Plan", plan.name, force=True)
 		self.assertIsNone(planrequests.open_plan(self.conn))
 		req.reload()

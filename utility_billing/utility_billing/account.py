@@ -514,14 +514,9 @@ def payable_now(reference) -> float:
 
 
 def pending_down_payment(connection) -> float:
-	"""The down payment of an installment plan that waits for it (the plan is approved only once it is received). It is the one
-	amount below the amount due that is accepted: it is how a plan starts."""
-	for p in frappe.get_all("Installment Plan", filters={"connection": connection, "docstatus": 0, "down_payment": [">", 0]},
-	                        fields=["name", "down_payment", "created_on", "connection", "workflow_state"], order_by="creation desc"):
-		from utility_billing.utility_billing import plans  # noqa: PLC0415
-
-		if (p.workflow_state or "Draft") in ("Draft", "Pending Approval") and not plans.down_payment_received(p):
-			return flt(p.down_payment, 2)
+	"""Always 0 since v1.7.2 (user, 2026-12-07): nothing is paid before a plan is approved, and on approval the bill is reissued,
+	so the down payment is part of the amount due (`payable_now`) on every channel. No amount below the amount due is taken.
+	Kept because the apps' and the channels' answers carry the field."""
 	return 0.0
 
 
