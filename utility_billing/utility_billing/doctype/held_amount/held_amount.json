@@ -13,6 +13,7 @@
   "status",
   "amount",
   "held_on",
+  "hold_type",
   "court_order",
   "source_section",
   "opening_import",
@@ -20,6 +21,7 @@
   "gl_journal",
   "court_hold",
   "hold_entry",
+  "split_from",
   "decision_section",
   "decision_remarks",
   "decided_by",
@@ -98,9 +100,18 @@
    "read_only": 1
   },
   {
+   "fieldname": "hold_type",
+   "fieldtype": "Select",
+   "label": "Held By",
+   "options": "Court order\nSociety decision",
+   "default": "Court order",
+   "read_only": 1,
+   "in_standard_filter": 1
+  },
+  {
    "fieldname": "court_order",
    "fieldtype": "Data",
-   "label": "Court Order",
+   "label": "Order or Decision Reference",
    "description": "The case or order reference, when known."
   },
   {
@@ -145,6 +156,15 @@
    "options": "Customer Ledger Entry",
    "read_only": 1,
    "description": "The entry that took the amount out of what the account owes; its journal is made with the day's transactions."
+  },
+  {
+   "fieldname": "split_from",
+   "fieldtype": "Link",
+   "label": "Part Withdrawn From",
+   "options": "Held Amount",
+   "read_only": 1,
+   "no_copy": 1,
+   "description": "This part was withdrawn for payment from the held amount named here; the rest stays held."
   },
   {
    "fieldname": "decision_section",
@@ -193,7 +213,7 @@
  "in_create": 1,
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-20 23:30:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Held Amount",
@@ -205,15 +225,77 @@
  "show_title_field_in_link": 1,
  "search_fields": "connection,consumer_name,court_order",
  "permissions": [
-  {"create": 1, "delete": 1, "email": 1, "export": 1, "print": 1, "read": 1, "report": 1, "role": "System Manager", "share": 1, "write": 1},
-  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "Society Admin", "write": 1},
-  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "Billing Manager", "write": 1},
-  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "General Manager", "write": 1},
-  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "Accounts Officer"},
-  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "Billing Officer"},
-  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "Recovery Officer"},
-  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "Management"},
-  {"export": 1, "print": 1, "read": 1, "report": 1, "role": "Billing Auditor"}
+  {
+   "create": 1,
+   "delete": 1,
+   "email": 1,
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "System Manager",
+   "share": 1,
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Society Admin",
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Billing Manager",
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "General Manager",
+   "write": 1
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Accounts Officer"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Billing Officer"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Recovery Officer"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Management"
+  },
+  {
+   "export": 1,
+   "print": 1,
+   "read": 1,
+   "report": 1,
+   "role": "Billing Auditor"
+  }
  ],
  "track_changes": 1,
  "sort_field": "modified",

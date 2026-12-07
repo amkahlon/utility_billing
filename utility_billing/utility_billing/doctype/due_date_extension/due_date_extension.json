@@ -75,16 +75,18 @@
   {
    "fieldname": "old_due_date",
    "fieldtype": "Date",
-   "label": "Due Date Now",
+   "label": "Current Due Date",
    "read_only": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "description": "The due date of the account's latest bill, shown as soon as the account is chosen."
   },
   {
    "fieldname": "new_due_date",
    "fieldtype": "Date",
    "label": "New Due Date",
    "reqd": 1,
-   "in_list_view": 1
+   "in_list_view": 1,
+   "description": "After the current due date, and no later than the last day of its month."
   },
   {
    "fieldname": "days_extended",
@@ -134,7 +136,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-11-14 16:00:00.000000",
+ "modified": "2026-12-07 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Due Date Extension",

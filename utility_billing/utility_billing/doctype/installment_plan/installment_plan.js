@@ -8,6 +8,7 @@ frappe.ui.form.on("Installment Plan", {
 	},
 
 	refresh(frm) {
+		frm.events.withdraw_button(frm);
 		utility_billing.setup_approval_form(frm);
 		if (frm.doc.revised_bill) {
 			frm.add_custom_button(__("Revised Bill"), () => frappe.set_route("Form", "Utility Bill", frm.doc.revised_bill));
@@ -23,11 +24,18 @@ frappe.ui.form.on("Installment Plan", {
 		if (frm.doc.docstatus === 1) {
 			const s = frm.doc.plan_status;
 			frm.dashboard.set_headline_alert(
-				s === "Active" ? __("Active: each bill adds one installment; a missed one cancels the plan and the full arrears fall due.")
-					: s === "Awaiting down payment" ? __("Approved. The bill has been revised; the plan starts when the consumer pays it, by {0}. After that the offer expires.", [frappe.datetime.str_to_user(frm.doc.offer_expires_on)])
+				s === "Active" ? __("Active: each coming bill adds one installment. An amount not paid becomes arrears with the surcharge on the next bill; the plan carries on. To end it early, use Withdraw Installment Plan.")
+					: s === "Withdrawn" ? __("Withdrawn: the remaining installments were cancelled and the amount is due on the revised bill.")
 					: __("Plan status: {0}", [__(s)]),
-				s === "Active" ? "green" : s === "Awaiting down payment" ? "orange" : s === "Defaulted" || s === "Expired" ? "red" : "gray"
+				s === "Active" ? "green" : s === "Defaulted" ? "red" : "gray"
 			);
+		}
+	},
+
+	// v1.7.4: a running plan ends early only by its own transaction
+	withdraw_button(frm) {
+		if (frm.doc.docstatus === 1 && frm.doc.plan_status === "Active" && frappe.model.can_create("Withdraw Installment Plan")) {
+			frm.add_custom_button(__("Withdraw Plan"), () => frappe.new_doc("Withdraw Installment Plan", { installment_plan: frm.doc.name }));
 		}
 	},
 

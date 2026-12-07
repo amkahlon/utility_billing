@@ -110,7 +110,7 @@ class IntegrationTestFullPayment(BillingCase):
 			self.refused(self.pay, due - 1, TODAY)
 			self.pay(due, TODAY)
 		plan.reload()
-		self.assertEqual(plan.plan_status, "Active")  # the payment started it; no office step after it
+		self.assertEqual(plan.plan_status, "Active")  # running since its approval (v1.7.4)
 		self.assertEqual(account.payable_now(self.conn), 0)
 		self.assertGreater(account.balance(self.conn), 0)  # the rest of the plan isn't due yet
 
@@ -130,7 +130,7 @@ class IntegrationTestFullPayment(BillingCase):
 			act(plan, "Submit for Approval", BILLING_OFFICER)
 			act(plan, "Approve", BILLING_MANAGER)
 		plan.reload()
-		self.assertEqual((plan.docstatus, plan.plan_status, plan.offer_expires_on), (1, "Active", None))
+		self.assertEqual((plan.docstatus, plan.plan_status), (1, "Active"))
 
 	# ---- the consumer asks
 	def test_a_consumer_asks_and_the_request_follows_the_plan(self):
@@ -151,32 +151,32 @@ class IntegrationTestFullPayment(BillingCase):
 			self.assertEqual((req.status, req.installment_plan, planrequests.view(self.conn)["plan"], notices()), ("Open", plan.name, None, before))
 			act(plan, "Approve", BILLING_MANAGER)
 			req.reload()
-			self.assertEqual(req.status, "Plan offered")
+			# v1.7.4: approved, the plan runs; the request is answered and the resident is told once
+			self.assertEqual((req.status, notices()), ("Plan approved", before + len(frappe.get_all("Resident House", filters={"connection": self.conn, "status": "Linked"}))))
 			p = planrequests.view(self.conn)["plan"]
-			self.assertEqual((p["status"], p["down_payment"], p["down_payment_paid"], p["installments"], p["installment_amount"], p["pay_now"], p["expires_on"]),
-			                 ("Offered", 2_000, False, 4, 2_026, 24_260, "2026-11-17"))
+			self.assertEqual((p["status"], p["down_payment"], p["down_payment_paid"], p["installments"], p["installment_amount"], p["pay_now"], p["expires_on"],
+			                  p["deferred"], p["can_withdraw"]), ("Active", 2_000, False, 4, 2_026, 0, "", 8_104, True))
+			self.assertEqual(planrequests.view(self.conn)["payable"], 24_260)
 			self.pay(24_260, TODAY)
 		req.reload()
 		self.assertEqual(req.status, "Plan approved")
 		v = planrequests.view(self.conn)
-		self.assertEqual((v["plan"]["status"], len(v["plan"]["schedule"]), v["plan"]["pay_now"], v["plan"]["expires_on"], v["can_ask"]), ("Active", 4, 0, "", False))
+		self.assertEqual((v["plan"]["status"], len(v["plan"]["schedule"]), v["plan"]["down_payment_paid"], v["can_ask"], v["payable"]), ("Active", 4, True, False, 0))
 		self.assertIn("already has an installment plan", v["reason"])
 
-	def test_an_offer_that_expires_closes_the_request_and_the_consumer_may_ask_again(self):
-		from utility_billing.utility_billing import plans  # noqa: PLC0415
+	def test_after_a_plan_is_withdrawn_the_consumer_may_ask_again(self):
+		from utility_billing.utility_billing import withdrawals  # noqa: PLC0415
 
 		req = planrequests.ask(self.conn)
 		with today():
 			plan = self.plan()
 			act(plan, "Submit for Approval", BILLING_OFFICER)
 			act(plan, "Approve", BILLING_MANAGER)
-		self.assertEqual(plans.offers_daily("2026-11-18"), (0, 1))
+			withdrawals.resident_withdraw_plan(self.conn, None, source="Portal", app_id="WEBW-0001")
 		req.reload()
-		self.assertEqual(req.status, "Declined")
-		self.assertIn("expired", req.reply)
-		self.assertEqual(account.payable_now(self.conn), OWED)
+		self.assertEqual((req.status, account.payable_now(self.conn)), ("Plan approved", OWED))
 		v = planrequests.view(self.conn)
-		self.assertEqual((v["can_ask"], v["plan"], v["request"]["status"]), (True, None, "Declined"))
+		self.assertEqual((v["can_ask"], v["plan"], v["held"]), (True, None, []))
 
 	def test_the_office_declines_with_a_reply_and_the_consumer_may_ask_again(self):
 		req = planrequests.ask(self.conn)

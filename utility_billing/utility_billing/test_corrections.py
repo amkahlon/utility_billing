@@ -261,6 +261,22 @@ class IntegrationTestCorrections(BillingCase):
 				self.extension("2026-11-26")  # a third in the year
 			self.assertEqual(self.extension("2026-11-27", user=GENERAL_MANAGER).days_extended, 2)
 
+	def test_nobody_extends_past_the_end_of_the_due_dates_month_and_the_form_shows_the_date(self):
+		"""v1.7.4 (user, 2026-12-07): the "existing due ... must appear on the form"; a General Manager's limit is the end of the month."""
+		with today("2026-11-10"):
+			bill = corrections.latest_posted_bill(self.conn)
+			frappe.set_user(BILLING_MANAGER)
+			self.assertEqual(corrections.current_due_date(self.conn), {"bill": bill, "due_date": "2026-11-15", "latest": "2026-11-22"})  # the society's 7 days
+			frappe.set_user(GENERAL_MANAGER)
+			self.assertEqual(corrections.current_due_date(self.conn), {"bill": bill, "due_date": "2026-11-15", "latest": "2026-11-30"})
+			frappe.set_user("Administrator")
+			with self.assertRaises(frappe.ValidationError) as cm:
+				self.extension("2026-12-01", user=GENERAL_MANAGER)
+			self.assertIn("end of its month", str(cm.exception))
+			self.assertEqual(self.extension("2026-11-30", user=GENERAL_MANAGER).days_extended, 15)
+			with self.assertRaises(frappe.ValidationError):
+				self.extension("2026-12-01", user=GENERAL_MANAGER)  # already at the end of its month
+
 	def test_an_extension_needs_something_owed_and_a_later_date(self):
 		with today("2026-11-10"):
 			with self.assertRaises(frappe.ValidationError):

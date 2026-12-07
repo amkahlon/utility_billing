@@ -16,6 +16,7 @@ from utility_billing.api import resident_v1 as api
 from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import (bill_print, complaints, licensing, notify, notify_engine, push, resident_notices, residents,
                                              servicereq)
+from utility_billing.utility_billing import account
 from utility_billing.utility_billing.test_billing import SOC, BillingCase
 from utility_billing.utility_billing.testing import BILLING_MANAGER, BILLING_OFFICER, COMPLAINT_OFFICER, FIELD_STAFF, licence_modules
 
@@ -53,7 +54,7 @@ class UnitTestResidentRules(UnitTestCase):
 		self.assertFalse(notify_engine.accepts("App", {"notify_app": 1, "app_installed": 0}))
 		self.assertNotIn("outage.notice", resident_notices.MUTABLE)
 		self.assertIn("reminder.due", resident_notices.MUTABLE)
-		self.assertEqual(api.VERSION, "1.7.1")
+		self.assertEqual(api.VERSION, "1.8.0")
 
 
 class ResidentCase(BillingCase):
@@ -290,6 +291,39 @@ class IntegrationTestHouseAndBills(ResidentCase):
 		# a bill made without the module (or before increment 91) prints none; a draft none
 		self.assertIsNone(bill_print.app_code_of(bill, {"resident_app": False}))
 		self.assertIsNone(bill_print.app_code_of(frappe._dict(name="X", docstatus=0, society=SOC)))
+
+
+class IntegrationTestWithdrawalsFromTheApp(ResidentCase):
+	"""v1.7.4 (API 1.8.0; user, 2026-12-07): "if a resident requests withdrawal from the app, System should auto withdraw remaining
+	installment amount or deferred by court or society amount and the revised due amount should be available for payment on
+	resident app and to all other payment channels". The plan's own case is in test_arrangements."""
+
+	def test_a_resident_makes_an_amount_on_hold_payable_and_only_on_their_own_account(self):
+		for code, name in (("RA-1200", "Customer receivables"), ("RA-1250", "Held receivables")):
+			if not frappe.db.exists("Ledger Account", code):
+				frappe.get_doc({"doctype": "Ledger Account", "account_code": code, "account_name": name, "account_type": "Receivable"}).insert()
+		frappe.db.set_value("Society", SOC, {"receivables_account": "RA-1200", "held_receivables_account": "RA-1250"})
+		frappe.clear_document_cache("Society", SOC)
+		ha = frappe.get_doc({"doctype": "Held Amount", "connection": self.conn, "consumer_name": "Test consumer", "society": SOC, "status": "Held", "amount": 500,
+		                     "held_on": "2026-10-01", "court_order": "EC 9/2026", "hold_type": "Society decision"}).insert()
+		token = self.sign_up()["token"]
+		before = self.call(api.installments, token, house=self.prop)["accounts"][0]
+		self.assertEqual(([(h["id"], h["amount"], h["placed_by"], h["reference"]) for h in before["held"]], before["plan"]),
+		                 ([(ha.name, 500, "Society decision", "EC 9/2026")], None))
+		self.assertRaises(frappe.PermissionError, self.call, api.held_withdraw, token, house=self.prop, account="SOMEONE-ELSE", held=ha.name, app_id="APP-HELD-0001")
+		self.assertRaises(frappe.ValidationError, self.call, api.held_withdraw, token, house=self.prop, account=self.conn, held=ha.name, amount=501, app_id="APP-HELD-0001")
+		self.assertRaises(frappe.ValidationError, self.call, api.plan_withdraw, token, house=self.prop, account=self.conn, app_id="APP-PLAN-0001")  # no plan
+		out = self.call(api.held_withdraw, token, house=self.prop, account=self.conn, held=ha.name, amount=200, app_id="APP-HELD-0002")
+		self.assertEqual((out["withdrawn"], out["still_held"], out["payable"], [h["amount"] for h in out["held"]]), (200, 300, before["payable"] + 200, [300]))
+		again = self.call(api.held_withdraw, token, house=self.prop, account=self.conn, held=ha.name, amount=200, app_id="APP-HELD-0002")
+		self.assertEqual((again["withdrawal"], again["still_held"]), (out["withdrawal"], 300))  # sent twice, applied once
+		w = frappe.get_doc("Withdraw Deferred Amount", out["withdrawal"])
+		resident = frappe.db.get_value("Resident House", {"connection": self.conn, "status": "Linked"}, "resident")
+		self.assertEqual((w.docstatus, w.workflow_state, w.source, w.resident, w.revised_bill), (1, "Approved", "App", resident, out["revised_bill"]))
+		self.assertEqual(frappe.db.get_value("Utility Bill", w.revised_bill, ["revises", "payable_within_due", "court_held"]), (self.bill_name, out["payable"], 300))
+		# the same figure on the app's home screen and for every channel
+		self.assertEqual(self.call(api.home, token, house=self.prop)["accounts"][0]["due_now"]["amount"], out["payable"])
+		self.assertEqual(account.payable_now(self.conn), out["payable"])
 
 
 class IntegrationTestNotices(ResidentCase):

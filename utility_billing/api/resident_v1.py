@@ -24,7 +24,7 @@ from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 
-VERSION = "1.7.1"
+VERSION = "1.8.0"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -925,13 +925,15 @@ def _house_society(phone, house):
 @endpoint
 def installments(phone, house=None):
 	"""For each account of the house: whether the resident may ask to pay the arrears in installments (`can_ask`, with the
-	`reason` when not), their `request` and its status, and the `plan`: "Offered" or "Active" with its schedule. A plan covers
-	arrears; the current bill is paid in full. Part payments aren't taken (user, 2026-12-06).
+	`reason` when not), their `request` and its status, and the `plan` once the office has approved it: "Active" with its
+	schedule. A plan covers arrears; the current bill is paid in full. Part payments aren't taken (user, 2026-12-06).
 
-	1.7.1 (user, 2026-12-07): a plan is shown only once the office has approved it. "Offered" means approved and waiting for its
-	first payment: `pay_now` is the amount due on the revised bill (the down payment and the current bill; the same figure as
-	`due_now.amount` and every channel) and `expires_on` the last day to pay it. That payment starts the plan; nothing is paid
-	before approval, and `down_payment` in `due_now`, `pay_info` and `pay_options` is always 0."""
+	1.8.0 (user, 2026-12-07): a plan runs from its approval. There is no "Offered" state: `pay_now` is always 0 and `expires_on`
+	empty (kept for the apps made before). The revised bill asks for the current bill and the down payment by the bill's own due
+	date; `due_now.amount` is that figure on every channel, and `down_payment` in `due_now`, `pay_info` and `pay_options` is 0.
+	New: `plan.id`, `plan.deferred` (the installments still to come) and `plan.can_withdraw` (see `plan_withdraw`); `held`, the
+	amounts on hold of the account (`id`, `amount`, `placed_by` "Court order" or "Society decision", `reference`, `held_on`; see
+	`held_withdraw`); and `payable`, what the account is to pay today."""
 	from utility_billing.utility_billing import planrequests  # noqa: PLC0415
 
 	return {"house": house, "accounts": [planrequests.view(c) for c in _house_conns(phone, house)]}
@@ -951,6 +953,39 @@ def installment_request(phone, house=None, account=None, months=None, note=None,
 		raise frappe.PermissionError(_("This account isn't one of your house's."))
 	as_system(planrequests.ask, account, resident=phone.resident, months=cint(months), note=note, source=source or "App", app_id=app_id)
 	return planrequests.view(account)
+
+
+@endpoint
+def plan_withdraw(phone, house=None, account=None, app_id=None, source=None):
+	"""1.8.0: end the account's installment plan and pay the rest now (user, 2026-12-07: "if a resident requests withdrawal from
+	the app, System should auto withdraw remaining installment amount ... and the revised due amount should be available for
+	payment on resident app and to all other payment channels"). Applied at once, with no office step: the installments still to
+	come are cancelled and the bill is reissued asking for them, keeping its due date. It can't be undone; the app asks the
+	resident to confirm first. The whole plan only. Answers as `installments` does for the account, with `withdrawal` (its
+	number), `withdrawn` (the amount now due again) and `revised_bill`. The same app_id again answers with the first one."""
+	from utility_billing.utility_billing import planrequests, withdrawals  # noqa: PLC0415
+
+	app_id = _app_id(app_id)
+	if account not in _house_conns(phone, house):
+		raise frappe.PermissionError(_("This account isn't one of your house's."))
+	doc = as_system(withdrawals.resident_withdraw_plan, account, phone.resident, source=source or "App", app_id=app_id)
+	return {**planrequests.view(account), "withdrawal": doc.name, "withdrawn": flt(doc.deferred_amount), "revised_bill": doc.revised_bill}
+
+
+@endpoint
+def held_withdraw(phone, house=None, account=None, held=None, amount=None, app_id=None, source=None):
+	"""1.8.0: make an amount on hold (by court order or by the society) payable now, all of it or the part in `amount`. Applied
+	at once, with no office step: the amount comes back into what the account owes and the bill is reissued asking for it,
+	keeping its due date; the rest stays on hold. It can't be undone; the app asks the resident to confirm first. `held` is the
+	`id` from `installments`. Answers as `installments` does for the account, with `withdrawal`, `withdrawn`, `still_held` and
+	`revised_bill`. The same app_id again answers with the first one."""
+	from utility_billing.utility_billing import planrequests, withdrawals  # noqa: PLC0415
+
+	app_id = _app_id(app_id)
+	if account not in _house_conns(phone, house):
+		raise frappe.PermissionError(_("This account isn't one of your house's."))
+	doc = as_system(withdrawals.resident_withdraw_held, account, phone.resident, held, amount=flt(amount) or None, source=source or "App", app_id=app_id)
+	return {**planrequests.view(account), "withdrawal": doc.name, "withdrawn": flt(doc.amount), "still_held": flt(doc.remaining_held), "revised_bill": doc.revised_bill}
 
 
 def _app_id(app_id) -> str:

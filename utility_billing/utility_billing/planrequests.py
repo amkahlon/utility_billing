@@ -5,20 +5,19 @@ payment, he should get installments and the bill be revised"; then "Resident ask
 A consumer asks (app, portal or the office for them); the office makes an Installment Plan with its own terms and approval, or
 declines with a reply. A plan covers arrears, surcharge and fees; the current bill is paid in full.
 
-v1.7.2 (user, 2026-12-07: approve first, then pay; "society sets expiry days, and a revised bill will be available for consumer,
-all payment channels will accept payment due as per approval"). The consumer sees nothing of a plan until a manager has approved
-it. On approval the bill is reissued and the request is "Plan offered": the consumer pays the revised bill (the down payment and
-the current bill) on any channel within the society's days. That payment starts the plan ("Plan approved"), with no office step
-after it. Not paid in time, the offer expires and the request is closed with a reply; the consumer may ask again."""
+v1.7.4 (user, 2026-12-07): the consumer sees nothing of a plan until a manager has approved it. On approval the plan runs: the bill
+is reissued (the current bill and the down payment, by the bill's own due date) and the request is "Plan approved". Nothing waits
+for a payment and nothing expires. A plan ends early only by a Withdraw Installment Plan, which the office makes or the resident
+asks for from the app or the portal (then applied at once)."""
 
 import frappe
 from frappe import _
-from frappe.utils import cint, flt, formatdate
+from frappe.utils import cint, flt, getdate
 
 from utility_billing.utility_billing import plans
 
 OPEN, OFFERED, APPROVED, DECLINED, WITHDRAWN = "Open", "Plan offered", "Plan approved", "Declined", "Withdrawn"
-LIVE = (OPEN, OFFERED)
+LIVE = (OPEN,)  # "Plan offered" (v1.7.2) is no longer given; the patch of v1.7.4 moved those to "Plan approved"
 EVENT = "plan.updated"
 OFFICE_ROLES = ("Billing Manager", "Billing Officer", "Recovery Officer")
 
@@ -96,22 +95,35 @@ def follow_plan(plan):
 	status = plan.get("plan_status")
 	n, each = cint(plan.installments), f"{flt(plan.installment_amount):,.0f}"
 	if plan.docstatus == 1 and status == "Active" and req.status != APPROVED:
-		req.db_set({"status": APPROVED, "installment_plan": plan.name})
-		_tell_resident(req, _("Your installment plan has started: {0} installments of Rs {1}, one on each bill. Pay each bill in full by its due date to keep the plan.").format(n, each))
-	elif plan.docstatus == 1 and status == plans.AWAITING and req.status == OPEN:
 		from utility_billing.utility_billing import account  # noqa: PLC0415
 
-		req.db_set({"status": OFFERED, "installment_plan": plan.name})
-		_tell_resident(req, _("The office has approved an installment plan: {0} installments of Rs {1}. Your bill has been revised: pay Rs {2} by {3} to start the plan. After that date the offer expires.").format(
-			n, each, f"{account.payable_now(plan.connection):,.0f}", formatdate(plan.offer_expires_on)))
-	elif plan.docstatus == 1 and status == plans.EXPIRED and req.status == OFFERED and req.installment_plan == plan.name:
-		reply = _("The installment offer expired on {0} because its first amount wasn't paid. The full amount is due again. You can ask again.").format(formatdate(plan.offer_expires_on))
-		req.db_set({"status": DECLINED, "reply": reply})
-		_tell_resident(req, reply)
+		req.db_set({"status": APPROVED, "installment_plan": plan.name})
+		_tell_resident(req, _("The office has approved your installment plan: {0} installments of Rs {1}, one on each coming bill. Your bill has been revised: Rs {2} is payable by its due date.").format(
+			n, each, f"{account.payable_now(plan.connection):,.0f}"))
 	elif plan.docstatus == 0 and state in ("Draft", "Pending Approval") and req.status == OPEN and req.installment_plan != plan.name:
 		req.db_set("installment_plan", plan.name)  # the office is working on it; the consumer sees nothing until it is approved
-	elif (plan.docstatus == 2 or state in ("Rejected", "Cancelled")) and req.status == OFFERED and req.installment_plan == plan.name:
-		req.db_set({"status": OPEN, "installment_plan": None})  # the offer was taken back before it started: the request waits again
+
+
+def plan_withdrawn(plan, amount):
+	"""A Withdraw Installment Plan was applied: the account's residents are told what is due now."""
+	from utility_billing.utility_billing import account, resident_notices  # noqa: PLC0415
+
+	text = _("Your installment plan has ended. Rs {0} that was to come in installments is due now. Your bill has been revised: Rs {1} is payable by its due date.").format(
+		f"{flt(amount):,.0f}", f"{account.payable_now(plan.connection):,.0f}")
+	for r in resident_notices.residents_of(plan.connection):
+		resident_notices.notice(r, EVENT, None, text, reference=("Installment Plan", plan.name), society=plan.society, connection=plan.connection)
+
+
+def held_withdrawn(ha, amount, left):
+	"""A Withdraw Deferred Amount was applied: the account's residents are told what is due now."""
+	from utility_billing.utility_billing import account, resident_notices  # noqa: PLC0415
+
+	text = _("Rs {0} that was on hold is due now. Your bill has been revised: Rs {1} is payable by its due date.").format(
+		f"{flt(amount):,.0f}", f"{account.payable_now(ha.connection):,.0f}")
+	if flt(left) > 0:
+		text += " " + _("Rs {0} is still on hold.").format(f"{flt(left):,.0f}")
+	for r in resident_notices.residents_of(ha.connection):
+		resident_notices.notice(r, EVENT, None, text, reference=("Held Amount", ha.name), society=ha.society, connection=ha.connection)
 
 
 def plan_gone(plan):
@@ -136,8 +148,12 @@ def decline(request: str, reply: str):
 
 # ---------------------------------------------------------------- for the app and the portal
 def view(connection) -> dict:
-	"""What the resident sees for one account: whether they may ask, their request, the approved offer waiting for its first
-	payment (`pay_now` by `expires_on`), and the running plan's installments. A plan the office hasn't approved yet isn't shown."""
+	"""What the resident sees for one account: whether they may ask, their request, the running plan with its installments, what
+	is still to come under it (`deferred`; `can_withdraw`: they may end the plan and pay it now), the amounts on hold (`held`) and
+	what is payable today. A plan the office hasn't approved yet isn't shown. `pay_now` and `expires_on` are kept empty for the
+	apps made before v1.7.4."""
+	from utility_billing.utility_billing import account, held  # noqa: PLC0415
+
 	reason = why_not(connection)
 	req = frappe.db.get_value("Installment Request", {"connection": connection}, ["name", "status", "requested_on", "months_wanted", "reply", "installment_plan"],
 	                          as_dict=True, order_by="creation desc")
@@ -145,14 +161,16 @@ def view(connection) -> dict:
 	plan = None
 	p = frappe.get_doc("Installment Plan", plan_name) if plan_name else None
 	if p and p.docstatus == 1:
-		from utility_billing.utility_billing import account  # noqa: PLC0415
-
-		offered = p.plan_status == plans.AWAITING
-		plan = {"status": "Offered" if offered else "Active", "amount": flt(p.amount_to_split), "down_payment": flt(p.down_payment),
-		        "down_payment_paid": plans.down_payment_received(p), "installments": cint(p.installments), "installment_amount": flt(p.installment_amount),
-		        "pay_now": account.payable_now(connection) if offered else 0, "expires_on": str(p.offer_expires_on or "") if offered else "",
+		left = plans.deferred(p)
+		down = flt(p.down_payment)
+		# paid since the plan's approval, the day its revised bill was issued
+		since = getdate((p.revised_bill and frappe.db.get_value("Utility Bill", p.revised_bill, "issue_date")) or p.get("approved_on") or p.modified)
+		plan = {"id": p.name, "status": "Active", "amount": flt(p.amount_to_split), "down_payment": down,
+		        "down_payment_paid": down <= 0 or plans.paid_since(connection, since) >= down - 0.005,
+		        "installments": cint(p.installments), "installment_amount": flt(p.installment_amount),
+		        "deferred": left, "can_withdraw": left > 0, "pay_now": 0, "expires_on": "",
 		        "schedule": [{"number": r.number, "month": str(r.billing_month), "amount": flt(r.amount), "status": r.status} for r in p.schedule]}
 	return {"account": connection, "can_ask": reason is None, "reason": reason, "owed_arrears": max(owed(connection), 0),
 	        "request": {"id": req.name, "status": req.status, "asked_on": str(req.requested_on or ""), "months": cint(req.months_wanted),
 	                    "reply": req.reply} if req else None,
-	        "plan": plan}
+	        "plan": plan, "held": held.resident_view(connection), "payable": flt(account.payable_now(connection))}

@@ -1704,19 +1704,29 @@ def t_arrangements(d: Desk):
 	saved = bo.save_doc(dict(plan))
 	eq((float(saved["installment_amount"]), [float(r["amount"]) for r in saved["schedule"]]), (50.0, [50.0] * 2), "schedule")
 	bo.workflow(saved, "Submit for Approval")
-	# Since v1.7 a transfer of Rs 4,900 against a larger amount due is a part payment; since v1.7.2 nothing is paid before the
-	# plan is approved. (The payment that starts it and the offer's expiry are covered by test_arrangements and test_full_payment.)
+	# Since v1.7 a transfer of Rs 4,900 against a larger amount due is a part payment; nothing is paid before the plan is approved.
 	expect_error(lambda: ao.save_doc({"doctype": "Payment Receipt", "payment_channel": "Bank / Channel", "reference_no": conn, "amount": "4900",
 	                                  "mode": "Bank Transfer", "payment_date": today.isoformat(), "channel_txn_id": f"DP-{RUN}"}),
 	             "Part payments aren't accepted")
 	expect_error(lambda: bo.workflow(saved, "Approve"))  # the maker can't approve their own plan
 	bm.workflow(saved, "Approve")
 	active = d.get("Installment Plan", saved["name"])
-	eq((active["docstatus"], active["plan_status"], bool(active["offer_expires_on"])), (1, "Awaiting down payment", True), "approved, waiting for its first payment")
+	eq((active["docstatus"], active["plan_status"]), (1, "Active"), "approved: the plan runs at once (v1.7.4)")
 	rb = d.get("Utility Bill", active["revised_bill"])  # the latest bill reissued at approval with the plan's arrears not yet due
 	eq((rb["installment_plan"], float(rb["plan_deferred"]), rb["status"]), (saved["name"], 100.0, "Posted"), "the bill reissued for the plan")
-	if "pay this bill by" not in (rb.get("reissue_reason") or ""):
-		raise AssertionError(f"the revised bill doesn't say by when to pay: {rb.get('reissue_reason')}")
+	# v1.7.4: Withdraw Installment Plan, with a maker and a checker; the rest is due on a revised bill with the same due date
+	wd = bo.save_doc({"doctype": "Withdraw Installment Plan", "installment_plan": saved["name"], "reason": "The consumer will pay the rest now"})
+	eq((float(wd["deferred_amount"]), int(wd["installments_left"]), wd["bill"], wd["due_date"]), (100.0, 2, rb["name"], rb["due_date"]), "what the withdrawal will do")
+	bo.workflow(wd, "Submit for Approval")
+	expect_error(lambda: bo.workflow(wd, "Approve"))
+	bm.workflow(wd, "Approve")
+	wd = d.get("Withdraw Installment Plan", wd["name"])
+	rb2 = d.get("Utility Bill", wd["revised_bill"])
+	eq((d.get("Installment Plan", saved["name"])["plan_status"], rb2["revises"], float(rb2["plan_deferred"]), rb2["due_date"],
+	    float(rb2["payable_within_due"]) - float(rb["payable_within_due"])), ("Withdrawn", rb["name"], 0.0, rb["due_date"], 100.0), "the plan withdrawn, the bill revised")
+	# v1.7.4: the Due Date Extension form shows the current due date as soon as the account is chosen
+	now_due = bm.call("utility_billing.utility_billing.corrections.current_due_date", connection=conn)
+	eq((now_due["bill"], now_due["due_date"] <= now_due["latest"]), (rb2["name"], True), "the form's current due date")
 
 	# write-off: the amount decides who approves (up to 1,000 a Billing Manager, above that a General Manager)
 	wo = {"doctype": "Write Off", "connection": conn, "amount": "500", "reason_code": "IRRECOV", "resolution_no": f"BR-{RUN}",

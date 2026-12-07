@@ -2,14 +2,14 @@
 """Installment Plan: arrears, surcharge and fees split into a down payment and monthly installments (FS-WF-05, FS-BIL-14, FS-CFG-18).
 
 A Billing Officer, Billing Manager or Recovery Officer makes it; the approver the Society's levels name for its amount (default a
-Billing Manager) approves it, and only once the down payment has been received. On approval the latest bill is reissued as a revised
-bill with the arrears under the plan not yet due (increment 36). From the first month, each bill adds one installment; a missed
-installment cancels the plan (see plans.py)."""
+Billing Manager) approves it. On approval the plan runs and the latest bill is reissued as a revised bill with the arrears under
+the plan not yet due (increment 36), keeping its due date. From the first month, each bill adds one installment. Nothing cancels a
+plan by itself; a Withdraw Installment Plan ends it early (v1.7.4, see plans.py)."""
 
 import frappe
 from frappe import _
 from frappe.model.document import Document
-from frappe.utils import add_days, cint, flt, getdate, nowdate
+from frappe.utils import cint, flt, getdate, nowdate
 
 from utility_billing.utility_billing import approval, plans
 from utility_billing.utility_billing.readings import month_start
@@ -35,11 +35,8 @@ class InstallmentPlan(Document):
 		n = cint(self.installments)
 		if self.amount_to_split <= 0:
 			frappe.throw(_("Enter the amount under the plan."))
-		# The down payment, once received, is part of the plan but no longer owed (v1.7.2, found on staging: an offer saved, the
-		# resident paid the down payment from the app, and the office could no longer submit the plan for approval).
-		received = flt(self.down_payment) if not self.is_new() and flt(self.down_payment) > 0 and plans.down_payment_received(self) else 0
-		if self.amount_to_split > self.owed_now + received + 0.005:
-			frappe.throw(_("The account owes Rs {0} in arrears, surcharge and fees; the plan can't be for more than that.").format(f"{self.owed_now + received:,.2f}"))
+		if self.amount_to_split > self.owed_now + 0.005:
+			frappe.throw(_("The account owes Rs {0} in arrears, surcharge and fees; the plan can't be for more than that.").format(f"{self.owed_now:,.2f}"))
 		if not 2 <= n <= cint(soc.max_installments):
 			frappe.throw(_("A plan has from 2 to {0} installments.").format(soc.max_installments))
 		least = round(self.amount_to_split * flt(soc.min_down_payment_percent) / 100, 2)
@@ -62,9 +59,7 @@ class InstallmentPlan(Document):
 	def before_submit(self):
 		if approval.workflow_active(self.doctype) and self.workflow_state != approval.APPROVED:
 			frappe.throw(_("An installment plan is approved through its workflow, not submitted directly."))
-		# v1.7.2 (user, 2026-12-07): the plan is approved first and the consumer pays afterwards, against the revised bill
-		received = flt(self.down_payment) if plans.down_payment_received(self) else 0
-		if flt(self.amount_to_split) > plans.owed_arrears(self.connection) + received + 0.005:
+		if flt(self.amount_to_split) > plans.owed_arrears(self.connection) + 0.005:
 			frappe.throw(_("The account no longer owes enough in arrears for this plan."))
 
 	def on_update(self):
@@ -83,15 +78,13 @@ class InstallmentPlan(Document):
 		planrequests.follow_plan(self)
 
 	def on_submit(self):
-		"""Approved (v1.7.2; user, 2026-12-07: "a revised bill will be available for consumer, all payment channels will accept
-		payment due as per approval"). The latest bill is reissued at once with the arrears under the plan not yet due, so it
-		asks for the down payment and the current bill, and every channel takes that amount. The plan starts when the down
-		payment is received; not received within the society's days, the offer expires (plans.offers_daily)."""
+		"""Approved: the plan runs from now (v1.7.4; user, 2026-12-07: "installment transaction has nothing to do with due date,
+		due date of customer remains same as printed on the original bill"). The latest bill is reissued at once with the arrears
+		under the plan not yet due, so it asks for the current bill and the down payment by its own due date, and every channel
+		takes that amount. Not paid, it becomes arrears with the surcharge on the next bill; the plan carries on."""
 		from utility_billing.utility_billing import corrections  # noqa: PLC0415
 
-		waiting = flt(self.down_payment) > 0 and not plans.down_payment_received(self)
-		self.db_set({"plan_status": plans.AWAITING if waiting else "Active",
-		             "offer_expires_on": add_days(nowdate(), plans.offer_days(self.society)) if waiting else None})
+		self.db_set("plan_status", "Active")
 		corrections.reissue_for_plan(self, nowdate())
 		approval.notify(self, DEFAULT_APPROVER)
 		self.follow_request()

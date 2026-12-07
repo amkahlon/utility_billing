@@ -21,6 +21,9 @@ frappe.ui.form.on("Held Amount", {
 					__("The amount moves into the account's arrears and is billed with the next bill."))
 			);
 		}
+		if (frappe.model.can_create("Withdraw Deferred Amount")) {  // v1.7.4: all or part, payable at once on a revised bill
+			frm.add_custom_button(__("Withdraw for Payment"), () => frappe.new_doc("Withdraw Deferred Amount", { held_amount: frm.doc.name }));
+		}
 		if (frappe.user.has_role(["General Manager", "System Manager"])) {
 			frm.add_custom_button(__("Write Off"), () =>
 				ask(__("Write off the held amount"), __("Write Off"), "write_off",

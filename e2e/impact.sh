@@ -28,6 +28,8 @@ for m in $names; do
   ran=$(grep -E "^Ran [0-9]+ test" <<< "$out" | tail -1)
   if grep -qE "^OK" <<< "$out" && ! grep -qE "^FAILED" <<< "$out"; then
     echo "ok    $m: $ran"
+  elif [ -z "$ran" ] && ! grep -qE "^(FAIL|ERROR)|Traceback|Error:" <<< "$out"; then
+    echo "ok    $m: no tests in this module"  # e.g. a DocType's empty test file: nothing ran and nothing failed
   else
     echo "FAIL  $m: ${ran:-no result}"; grep -E "^(FAIL|ERROR):|Error:" <<< "$out" | head -10; status=1
   fi

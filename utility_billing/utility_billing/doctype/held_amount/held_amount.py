@@ -19,7 +19,7 @@ class HeldAmount(Document):
 		if before and not self.flags.deciding:
 			for f in ("amount", "connection", "society", "status"):
 				if self.get(f) != before.get(f):
-					frappe.throw(_("Only the court order reference can be changed here; use Release or Write Off."))
+					frappe.throw(_("Only the order or decision reference can be changed here; use Release, Withdraw for Payment or Write Off."))
 		self.held_title = f"{self.connection} · Rs {self.amount:,.0f} · {_(self.status)}"
 
 	def on_trash(self):

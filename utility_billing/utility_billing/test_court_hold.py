@@ -81,7 +81,7 @@ class IntegrationTestCourtHold(BillingCase):
 		self.assertEqual((old.status, old.docstatus, old.superseded_by), ("Superseded", 2, new.name))
 		self.assertEqual((info["bill"], info["payable_within_due"]), (new.name, 22_364))  # payment channels ask for the revised amount
 		html = bill_print.bill_html(new.name)
-		for text in ("Revised, version 2", "Less: held by court order", "Held by court order, not payable: Rs 1,000", "22,364"):
+		for text in ("Revised, version 2", "Less: amount on hold", "On hold, not payable: Rs 1,000", "22,364"):
 			self.assertIn(text, html)
 
 	def test_a_part_paid_bill_past_its_due_date_is_still_revised(self):
@@ -117,6 +117,91 @@ class IntegrationTestCourtHold(BillingCase):
 		frappe.set_user("Administrator")
 		self.assertEqual((account.balance(self.conn), held.held_of(self.conn)), (23_364, 0))
 
+	# ---- v1.7.4: a hold by the society; Withdraw Deferred Amount
+	def test_the_society_holds_an_amount_by_its_own_decision(self):
+		with today("2026-11-10"):
+			doc = self.approved(self.hold(1_000, hold_type="Society decision", court_order="EC 14/2026"))
+		ha = frappe.get_doc("Held Amount", doc.held_amount)
+		self.assertEqual((ha.hold_type, ha.court_order, ha.status), ("Society decision", "EC 14/2026", "Held"))
+		self.assertEqual((account.balance(self.conn), held.held_of(self.conn)), (22_364, 1_000))
+		new = frappe.get_doc("Utility Bill", doc.revised_bill)
+		self.assertIn("society", new.reissue_reason)
+		self.assertIn("On hold, not payable: Rs 1,000", bill_print.bill_html(new.name))
+		self.assertEqual(frappe.get_doc("Court Hold", self.approved(self.hold(100)).name).hold_type, "Court order")  # the default
+
+	def withdrawal(self, held_amount, amount=None, maker=BILLING_OFFICER):
+		frappe.set_user(maker)
+		try:
+			return frappe.get_doc({"doctype": "Withdraw Deferred Amount", "held_amount": held_amount, "amount": amount,
+			                       "reason": "The consumer agreed to pay this part"}).insert()
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_part_of_a_held_amount_is_withdrawn_for_payment_and_the_bill_is_revised(self):
+		"""User, 2026-12-07: "partial withdrawal should also be allowed (for recovery purpose)"; "revised bill will be issued"."""
+		with today("2026-11-10"):
+			hold = self.approved(self.hold(1_000))
+			w = self.withdrawal(hold.held_amount, 400)
+			self.assertEqual((w.held_now, w.amount, w.remaining_held, w.bill, str(w.due_date), w.hold_type, w.connection, w.workflow_state),
+			                 (1_000, 400, 600, hold.revised_bill, "2026-11-15", "Court order", self.conn, "Draft"))
+			with self.assertRaises(frappe.ValidationError) as cm:
+				self.withdrawal(hold.held_amount, 100)
+			self.assertIn("already open", str(cm.exception))
+			act(w, "Submit for Approval", BILLING_OFFICER)
+			self.assertEqual(held.held_of(self.conn), 1_000)  # nothing happens before approval
+			with self.assertRaises(Exception):
+				act(w, "Approve", BILLING_OFFICER)
+			act(w, "Approve", BILLING_MANAGER)
+			w.reload()
+			info = account.enquiry(self.conn)
+		self.assertEqual((account.balance(self.conn), held.held_of(self.conn)), (22_764, 600))
+		part, rest = frappe.get_doc("Held Amount", w.released_part), frappe.get_doc("Held Amount", hold.held_amount)
+		self.assertEqual((part.status, part.amount, part.split_from, part.ledger_entry, part.court_hold, rest.status, rest.amount),
+		                 ("Released", 400, rest.name, w.ledger_entry, hold.name, "Held", 600))
+		e = frappe.get_doc("Customer Ledger Entry", w.ledger_entry)
+		self.assertEqual((e.entry_type, e.amount, e.d_arrears, e.voucher_type, e.voucher_no), ("Hold released", 400, 400, "Held Amount", part.name))
+		self.assertEqual(gl.lines_for(e.name), [(REC, 400, 0), (HELD, 0, 400)])
+		new = frappe.get_doc("Utility Bill", w.revised_bill)
+		self.assertEqual((new.revises, new.payable_within_due, new.court_held, str(new.due_date), str(new.issue_date), w.remaining_held),
+		                 (hold.revised_bill, 22_764, 600, "2026-11-15", "2026-11-10", 600))
+		self.assertEqual((info["bill"], info["payable_within_due"]), (new.name, 22_764))  # payment channels ask for the revised amount
+		self.assertIn("On hold, not payable: Rs 600", bill_print.bill_html(new.name))
+		# the reports of a day before the withdrawal still show the whole amount held
+		self.assertEqual((held.held_as_of(SOC, "2026-11-10")[self.conn], held.held_as_of(SOC, frappe.utils.nowdate())[self.conn]), (1_000, 600))
+
+	def test_all_of_a_held_amount_is_withdrawn_and_no_more_than_is_held(self):
+		with today("2026-11-10"):
+			hold = self.approved(self.hold(1_000))
+			with self.assertRaises(frappe.ValidationError) as cm:
+				self.withdrawal(hold.held_amount, 1_001)
+			self.assertIn("is held", str(cm.exception))
+			w = self.approved(self.withdrawal(hold.held_amount))  # no amount: all of it
+		self.assertEqual((w.amount, w.remaining_held, w.released_part), (1_000, 0, hold.held_amount))
+		self.assertEqual((account.balance(self.conn), held.held_of(self.conn), frappe.db.get_value("Held Amount", hold.held_amount, "status")), (23_364, 0, "Released"))
+		self.assertEqual(frappe.db.get_value("Utility Bill", w.revised_bill, "payable_within_due"), 23_364)
+		with self.assertRaises(frappe.ValidationError):
+			self.withdrawal(hold.held_amount)
+		with self.assertRaises(frappe.ValidationError):
+			w.cancel()
+
+	def test_a_resident_asks_from_the_app_and_the_held_amount_is_payable_at_once(self):
+		"""User, 2026-12-07: a resident's request is applied by the system, and the revised amount is payable on every channel."""
+		from utility_billing.utility_billing import planrequests, withdrawals  # noqa: PLC0415
+
+		with today("2026-11-10"):
+			hold = self.approved(self.hold(1_000, hold_type="Society decision", court_order="EC 14/2026"))
+			v = planrequests.view(self.conn)
+			self.assertEqual(([(h["id"], h["amount"], h["placed_by"], h["reference"]) for h in v["held"]], v["payable"]),
+			                 ([(hold.held_amount, 1_000, "Society decision", "EC 14/2026")], 22_364))
+			with self.assertRaises(frappe.ValidationError):
+				withdrawals.resident_withdraw_held("NOT-THIS-ACCOUNT", None, hold.held_amount, app_id="APP-WDA-0000")
+			w = withdrawals.resident_withdraw_held(self.conn, None, hold.held_amount, amount=250, source="App", app_id="APP-WDA-0001")
+			again = withdrawals.resident_withdraw_held(self.conn, None, hold.held_amount, amount=250, source="App", app_id="APP-WDA-0001")
+			v = planrequests.view(self.conn)
+		w.reload()
+		self.assertEqual((w.docstatus, w.workflow_state, w.source, w.amount, w.remaining_held, again.name), (1, "Approved", "App", 250, 750, w.name))
+		self.assertEqual(([(h["id"], h["amount"]) for h in v["held"]], v["payable"], account.balance(self.conn)), ([(hold.held_amount, 750)], 22_614, 22_614))
+
 	def test_the_next_bill_shows_the_held_amount_for_information_only(self):
 		with today("2026-11-10"):
 			self.approved(self.hold(1_000))
@@ -125,7 +210,7 @@ class IntegrationTestCourtHold(BillingCase):
 		self.fpa("2026-11-01", 1.30)
 		nov = self.bill(self.post(self.make_run("2026-11-01", "2026-12-01")))
 		self.assertEqual((nov.court_held, nov.arrears, nov.payable_within_due), (1_000, 0, nov.current_amount))
-		self.assertIn("Held by court order, not payable: Rs 1,000", bill_print.bill_html(nov.name))
+		self.assertIn("On hold, not payable: Rs 1,000", bill_print.bill_html(nov.name))
 
 	def test_the_receivables_reports_add_the_held_amount(self):
 		with today("2026-11-10"):
