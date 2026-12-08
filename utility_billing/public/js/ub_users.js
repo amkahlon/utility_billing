@@ -59,8 +59,14 @@ window.UtilityBillingSocietyUsers = class UtilityBillingSocietyUsers {
 				} catch (err) {
 					if (e && e.message) msg = e.message;
 				}
-				$(".modal:visible .btn-modal-close").click(); // the message is shown on the page itself
-				this.$root.html(`<div class="ub-card ub-empty">${frappe.utils.escape_html(frappe.utils.strip_html(String(msg)))}</div>`);
+				const put = (m) => this.$root.html(`<div class="ub-card ub-empty">${frappe.utils.escape_html($("<div>").html(String(m)).text())}</div>`);
+				put(msg);
+				// the desk shows the server's own message in a dialog just after this: move it onto the page
+				setTimeout(() => {
+					const shown = $(".modal:visible .msgprint").last().text().trim();
+					if (shown) put(shown);
+					$(".modal:visible .btn-modal-close").click();
+				}, 400);
 			});
 	}
 

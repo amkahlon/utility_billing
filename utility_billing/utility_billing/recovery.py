@@ -74,9 +74,11 @@ def overdue_view(parts):
 	return round(sum(amt for _a, amt in overdue), 2), max((a for a, _amt in overdue), default=0)
 
 
-def accounts(society, as_of=None, block=None, category=None, include_all=False) -> list[dict]:
+def accounts(society, as_of=None, block=None, category=None, include_all=False, aged=None) -> list[dict]:
 	"""Accounts owing at least the defaulter amount with something overdue, with their stage position, hold and case.
-	`include_all` also returns accounts below the amount (for the case screens)."""
+	`include_all` also returns accounts below the amount (for the case screens). `aged`: mis.aging_for(society, as_of, category, block)
+	when the caller has it already (v1.7.8: the Defaulters report worked it out twice, 2-3 s each on a real-size society); its account
+	rows are changed here, so pass it only once the caller is done with them."""
 	as_of = getdate(as_of or nowdate())
 	rules = rules_of(society)
 	cases, hist = open_cases(society), notice_history(society)
@@ -93,7 +95,7 @@ def accounts(society, as_of=None, block=None, category=None, include_all=False) 
 
 	court_held = court.held_as_of(society, as_of)  # shown beside what is owed; not payable, so not recovered (user, 2026-11-21)
 	rows = []
-	for r, parts in mis.aging_for(society, as_of, category, block):
+	for r, parts in (mis.aging_for(society, as_of, category, block) if aged is None else aged):
 		overdue, oldest = overdue_view(parts)
 		r.balance = flt(r.balance) - disputed.get(r.connection, 0)
 		r.balance -= max(former.get(r.connection, 0), 0)  # a former holder's debt isn't the current holder's (increment 22)

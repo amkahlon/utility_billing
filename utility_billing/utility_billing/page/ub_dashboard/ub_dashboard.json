@@ -4,7 +4,7 @@
  "docstatus": 0,
  "doctype": "Page",
  "idx": 0,
- "modified": "2026-11-16 12:00:00.000000",
+ "modified": "2026-12-08 19:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "ub-dashboard",
@@ -40,6 +40,15 @@
   },
   {
    "role": "Cashier"
+  },
+  {
+   "role": "Field Staff"
+  },
+  {
+   "role": "Gate Guard"
+  },
+  {
+   "role": "Licence Manager"
   }
  ],
  "script": null,

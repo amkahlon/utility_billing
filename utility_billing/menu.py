@@ -37,7 +37,7 @@ SECTION_ROLES: dict[str, tuple[str, ...]] = {
 	"Meters and Network": (*MANAGERS, BO, SA),
 	"Integrations": (GM, SA),
 	"AI Analytics": (*MANAGERS, MG, SA),
-	"Licensing": (GM, SA),
+	"Licensing": (GM, SA, "Licence Manager"),  # v1.7.8: the licence manager's own records
 	"Setup": (*MANAGERS, SA),
 }
 # a DocType some other roles also work in, beyond its section's
@@ -47,6 +47,9 @@ EXTRA_ROLES: dict[str, tuple[str, ...]] = {
 	"Installment Plan": (RO,), "Installment Request": (RO,), "Bill Dispute": (RO,), "Court Hold": (RO,),
 	"Withdraw Installment Plan": (RO,), "Withdraw Deferred Amount": (RO,),  # recovery arranges and holds
 	"Security Deposit": (CA,),  # taken at the counter
+	# v1.7.8 (UI test of 2026-12-08): these roles had no menu of their own
+	"Gate Pass": ("Gate Guard",), "Gate Entry": ("Gate Guard",), "Gate Request": ("Gate Guard",), "Blocked Visitor": ("Gate Guard",),
+	"User Access": ("Access Manager",),
 }
 # pages whose own role list lets in roles that only pass through them
 PAGE_ONLY: dict[str, str] = {"ub-dashboard": "dashboard.view"}  # cashiers and meter readers are sent on to their own screen
@@ -157,3 +160,6 @@ def apply(bootinfo, roles=None):
 			entry["items"] = control_items(entry["items"])
 			return
 		entry["items"] = trim(without_modules(entry["items"], modules_off()), roles)
+		# /desk opens on this app's menu. The platform picks the menu holding most of what the user may read: for roles with few
+		# screens here (complaints, gate, access) that was its own "Build" menu (v1.7.8, UI test of 2026-12-08).
+		bootinfo["home_shell"] = SIDEBAR

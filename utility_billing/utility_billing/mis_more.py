@@ -138,7 +138,7 @@ def monthly_units(society, first, last, connections=None) -> dict:
 	                and b.billing_month between %(a)s and %(z)s {cond} group by b.connection, b.billing_month""", v):
 		out[r.connection][getdate(r.m)] = flt(r.u)
 	solar = solar_accounts(society)
-	for r in sql(f"""select b.connection, b.billing_month m, sum(b.units) u from `tabLegacy Bill` b where b.society = %(s)s
+	for r in sql(f"""select b.connection, b.billing_month m, sum(b.units) u from `tabLegacy Bill` b force index (ub_legacy_conn) where b.society = %(s)s
 	                and b.billing_month between %(a)s and %(z)s {cond} group by b.connection, b.billing_month""", v):
 		if r.connection not in solar:
 			out[r.connection].setdefault(getdate(r.m), flt(r.u))
@@ -280,7 +280,8 @@ def revenue_vs_target(f):
 		budget[str(month_start(r.month))][0] += flt(r.billed)
 		budget[str(month_start(r.month))][1] += flt(r.collected)
 	billed = {str(r.m): flt(r.v) for r in sql("""select billing_month m, sum(current_amount) v from `tabUtility Bill` where society = %(s)s and docstatus = 1
-	                                             and status = 'Posted' and year(billing_month) = %(y)s group by billing_month""", {"s": s, "y": year})}
+	                                             and status = 'Posted' and billing_month between %(a)s and %(z)s group by billing_month""",
+	                                         {"s": s, "a": f"{year}-01-01", "z": f"{year}-12-31"})}
 	collected = {str(r.m): flt(r.v) for r in sql("""select date_format(payment_date, '%%Y-%%m-01') m, sum(amount) v from `tabPayment Receipt`
 	                                                where society = %(s)s and docstatus = 1 and status != 'Reversed' and year(payment_date) = %(y)s group by 1""",
 	                                             {"s": s, "y": year})}
