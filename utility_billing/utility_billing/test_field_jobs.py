@@ -101,22 +101,22 @@ class JobCase(ComplaintCase):
 
 class IntegrationTestSignIn(JobCase):
 	def test_field_staff_sign_in_for_jobs_and_readers_for_readings(self):
-		self.assertEqual(self.token["tabs"], {"readings": False, "jobs": True, "gate": False, "manage": False})
+		self.assertEqual(self.token["tabs"], {"readings": False, "jobs": True, "gate": False, "manage": False, "review": False})
 		self.assertEqual(self.token["policy"]["jobs_refresh_minutes"], 5)
 		# field staff don't read meters: the readings methods refuse them
 		self.assertRaises(frappe.PermissionError, self.call, field_v1.sync_down, self.token)
 		# a meter reader with the Meter Reading App but not field staff has readings only
 		licence_modules(licensing.METER_APP)
 		frappe.get_doc("User", FIELD_STAFF_2).add_roles("Meter Reader")
-		self.assertEqual(self.sign_in(FIELD_STAFF_2, "PHONE-F3")["tabs"], {"readings": True, "jobs": True, "gate": False, "manage": False})
-		self.assertEqual(self.jobs(self.token2)["tabs"], {"readings": True, "jobs": True, "gate": False, "manage": False})
+		self.assertEqual(self.sign_in(FIELD_STAFF_2, "PHONE-F3")["tabs"], {"readings": True, "jobs": True, "gate": False, "manage": False, "review": False})
+		self.assertEqual(self.jobs(self.token2)["tabs"], {"readings": True, "jobs": True, "gate": False, "manage": False, "review": False})
 		# without the Complaints and Field Jobs module a field staff member is refused as a whole phone, with the licence's reason
 		licensing.store_ai_modules([{"module": licensing.METER_APP, "plan": "Subscribed", "from_date": "2026-01-01"}], source="test")
 		with self.assertRaises(field_v1.PhoneRefused) as raised:
 			self.sign_in(FIELD_STAFF, "PHONE-F4")
 		self.assertIn("Complaints and Field Jobs", str(raised.exception))
 		self.assertRaises(field_v1.PhoneRefused, self.jobs)
-		self.assertEqual(self.sign_in(FIELD_STAFF_2, "PHONE-F5")["tabs"], {"readings": True, "jobs": False, "gate": False, "manage": False})  # still reads meters
+		self.assertEqual(self.sign_in(FIELD_STAFF_2, "PHONE-F5")["tabs"], {"readings": True, "jobs": False, "gate": False, "manage": False, "review": False})  # still reads meters
 		# someone who is neither
 		with self.assertRaises(field_v1.PhoneRefused) as raised:
 			frappe.set_user("Guest")

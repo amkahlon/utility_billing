@@ -35,7 +35,7 @@ from frappe.auth import get_login_attempt_tracker
 from frappe.utils import add_days, add_months, cint, cstr, flt, get_datetime, get_first_day, getdate, now_datetime
 from frappe.utils.password import check_password
 
-from utility_billing.utility_billing import readcache, readings
+from utility_billing.utility_billing import readcache, readings, rights
 from utility_billing.utility_billing import reading_engine as engine
 from utility_billing.utility_billing import urdu
 
@@ -217,7 +217,8 @@ def tabs_of(user) -> dict:
 	return {"readings": ROLE in roles and licensing.module_on(licensing.METER_APP),
 	        "jobs": FIELD_ROLE in roles and licensing.module_on(licensing.COMPLAINTS),
 	        "gate": GUARD_ROLE in roles and gate.any_on(),
-	        "manage": bool(roles & set(MANAGE_ROLES))}  # v1.7: an app that doesn't know the key ignores it
+	        "manage": bool(roles & set(MANAGE_ROLES)),  # v1.7: an app that doesn't know the key ignores it
+	        "review": bool(roles & set(MANAGE_ROLES)) and rights.can("readings.view", user)}  # v1.8.0: the supervisor's review screen
 
 
 def _require_access(user, not_staff) -> dict:
@@ -1096,6 +1097,161 @@ def _replacement_photo(device, name, kind, sha256, content_b64):
 	doc.flags.from_steps = True
 	doc.save(ignore_permissions=True)
 	return {"txn_id": sr.name, "sha256": digest, "file_url": file.file_url, "duplicate": False}
+
+
+# ---------------------------------------------------------------- the supervisor's review (v1.8.0, Smart Field spec section 17)
+REVIEW_ACTIONS = ("approve", "correct", "return")
+THUMB_SIDE, THUMB_MAX = 320, 25 * 1024
+EXPORT_REGISTER = "KWH_EXPORT"
+
+
+def _thumb_b64(file_name) -> str | None:
+	"""A small JPEG of a photo (320 px on the long side, under 25 KB), kept in the cache for a day."""
+	if not file_name:
+		return None
+	key = f"ums_review_thumb|{frappe.local.site}|{file_name}"
+	held = frappe.cache.get_value(key)
+	if held:
+		return held
+	from PIL import Image  # noqa: PLC0415
+
+	try:
+		import io  # noqa: PLC0415
+
+		img = Image.open(io.BytesIO(frappe.get_doc("File", file_name).get_content())).convert("RGB")
+		img.thumbnail((THUMB_SIDE, THUMB_SIDE))
+		out = b""
+		for quality in (70, 55, 40, 30):
+			buf = io.BytesIO()
+			img.save(buf, "JPEG", quality=quality, optimize=True)
+			out = buf.getvalue()
+			if len(out) <= THUMB_MAX:
+				break
+	except Exception:
+		return None
+	b64 = base64.b64encode(out).decode()
+	frappe.cache.set_value(key, b64, expires_in_sec=86400)
+	return b64
+
+
+def _reading_photos(r) -> list[dict]:
+	"""The photos of the reading's last phone session (or the reading's own photo): [{id, kind, register}], id being the File."""
+	rows, seen = [], set()
+	if r.field_reading:
+		for ph in frappe.get_all("Phone Reading Photo", filters={"parent": r.field_reading, "parenttype": "Phone Reading Session"},
+		                         fields=["kind", "register_id", "photo"], order_by="idx"):
+			f = frappe.db.get_value("File", {"file_url": ph.photo, "attached_to_doctype": "Phone Reading Session",
+			                                 "attached_to_name": r.field_reading}, "name")
+			if f and f not in seen:
+				seen.add(f)
+				rows.append({"id": f, "kind": ph.kind, "register": ph.register_id})
+	if r.photo and not rows:
+		f = frappe.db.get_value("File", {"file_url": r.photo}, "name")
+		if f:
+			rows.append({"id": f, "kind": "Display", "register": None})
+	return rows
+
+
+def _registers(r) -> list[dict]:
+	main = "KWH_IMPORT" if cint(r.net_metering) else "KWH_TOTAL"
+	known = flt(r.expected_high) > 0  # no range worked out: none sent, rather than 0 to 0
+	out = [{"register": main, "value": flt(r.present_reading) if r.present_reading is not None else None, "previous": flt(r.previous_reading),
+	        "expected_low": flt(r.expected_low) if known else None, "expected_high": flt(r.expected_high) if known else None}]
+	if cint(r.net_metering):
+		out.append({"register": EXPORT_REGISTER, "value": flt(r.present_export_reading), "previous": flt(r.previous_export_reading),
+		            "expected_low": None, "expected_high": None})
+	return out
+
+
+@endpoint
+def review_queue(device, cycle=None, society=None, route=None, code=None):
+	"""The flagged readings of the supervisor's societies, as the desk's review queue has them, for the phone (v1.8.0). Photos come as
+	a small thumbnail and a list to fetch with review_photo: the phone's token doesn't open private file links."""
+	from utility_billing.utility_billing import reading_review  # noqa: PLC0415
+
+	_need(device, "review")
+	q = reading_review.queue(cycle=cycle, society=society, route=route, code=code)
+	if not q.get("cycle"):
+		return {"cycle": None, "rows": [], "can_decide": rights.can("readings.review")}
+	extra = {x.name: x for x in frappe.get_all("Meter Reading", filters={"name": ["in", [r.name for r in q["rows"]] or [""]]},
+	                                            fields=["name", "net_metering", "present_export_reading", "previous_export_reading"])}
+	captured = dict(frappe.get_all("Phone Reading Session", filters={"name": ["in", [r.field_reading for r in q["rows"] if r.field_reading] or [""]]},
+	                               fields=["name", "captured_at"], as_list=True))
+	rows = []
+	for r in q["rows"]:
+		r.update(extra.get(r.name) or {})
+		photos = _reading_photos(r)
+		display = next((ph for ph in photos if ph["kind"] == "Display"), photos[0] if photos else None)
+		rows.append({
+			"name": r.name, "consumer": r.connection, "consumer_name": r.consumer_name, "house": r.house, "meter": r.meter, "route": r.route,
+			"status": r.status, "values": _registers(r), "units": flt(r.units), "flag": r.flag,
+			"flags": [x.strip() for x in cstr(r.checks).split("\n") if x.strip()], "exception_code": r.exception_code, "severity": r.severity,
+			"reader": r.reader, "captured_at": str(captured.get(r.field_reading) or r.reading_date or "") or None,
+			"consequence": r.consequence, "photo_thumb_b64": _thumb_b64(display["id"]) if display else None, "photos": photos,
+		})
+	return {"cycle": q["cycle"], "society": q["society"], "month_label": q["month_label"], "counts": q["counts"], "routes": q["routes"],
+	        "codes": q["codes"], "can_decide": q["can_decide"], "rows": rows}
+
+
+@endpoint
+def review_photo(device, name=None, photo_id=None):
+	"""One photo of a flagged reading in full, as base64 (v1.8.0)."""
+	_need(device, "review")
+	if not rights.can("readings.view"):
+		frappe.throw(_("You can't review readings."), frappe.PermissionError)
+	if not name or not frappe.db.exists("Meter Reading", name):
+		frappe.throw(_("This reading is no longer in the queue."), frappe.DoesNotExistError)
+	r = frappe.db.get_value("Meter Reading", name, ["name", "society", "connection", "field_reading", "photo"], as_dict=True)
+	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	access.check_society(r.society)
+	if access.blocks_of(society=r.society) and r.connection not in access.allowed_connections([r.connection]):
+		frappe.throw(_("This reading isn't in your blocks."), frappe.PermissionError)
+	if photo_id not in {ph["id"] for ph in _reading_photos(r)}:
+		frappe.throw(_("This photo isn't one of the reading's."), frappe.DoesNotExistError)
+	f = frappe.get_doc("File", photo_id)
+	return {"file_name": f.file_name, "content_b64": base64.b64encode(f.get_content()).decode()}
+
+
+@endpoint
+def review_action(device, name=None, action=None, reason=None, value=None, register=None, note=None, client_id=None):
+	"""The supervisor's decision on a flagged reading from the phone (v1.8.0): approve (an optional note), correct (value, and the
+	register when the reading has more than one; a reason) or return for a re-read (a reason; the meter goes back on the reader's
+	list). The desk's own decisions are used, so the rules and the review log are the same. The same client_id gets the same answer."""
+	_need(device, "review")
+	client_id = cstr(client_id).strip()[:100]
+	if not TXN.fullmatch(client_id):
+		frappe.throw(_("The decision has no valid client ID."))
+	key = f"ums_review_action|{frappe.local.site}|{device.user}|{client_id}"
+	held = frappe.cache.get_value(key)
+	if held:
+		return held
+	if action not in REVIEW_ACTIONS:
+		frappe.throw(_("Choose approve, correct or return."))
+	if not name or not frappe.db.exists("Meter Reading", name):
+		frappe.throw(_("This reading is no longer in the queue."), frappe.DoesNotExistError)
+	reason = cstr(reason).strip()
+	if action == "approve":
+		readings.approve_reading(name, cstr(note).strip() or reason or _("Approved on the phone"))
+	elif action == "return":
+		if len(reason) < 5:
+			frappe.throw(_("Say why the meter must be read again (at least 5 characters)."))
+		readings.request_reread(name, reason)
+	else:
+		if value in (None, ""):
+			frappe.throw(_("Give the corrected reading."))
+		r = frappe.db.get_value("Meter Reading", name, ["net_metering", "present_reading", "previous_reading", "present_export_reading",
+		                                                "previous_export_reading", "expected_low", "expected_high"], as_dict=True)
+		ids = [x["register"] for x in _registers(r)]
+		if not register and len(ids) > 1:
+			frappe.throw(_("Say which register is corrected: {0}.").format(", ".join(ids)))
+		register = register or ids[0]
+		if register not in ids:
+			frappe.throw(_("This reading has no register {0}.").format(register))
+		readings.correct_reading(name, flt(value), reason, field="present_export_reading" if register == EXPORT_REGISTER else "present_reading")
+	out = {"name": name, "status": frappe.db.get_value("Meter Reading", name, "status")}
+	frappe.cache.set_value(key, out, expires_in_sec=7 * 86400)
+	return out
 
 
 # ---------------------------------------------------------------- field jobs (increment 89)

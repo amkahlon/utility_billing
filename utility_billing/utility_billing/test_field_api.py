@@ -794,6 +794,73 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		out = self.replace(final_reading=None, old_unreadable=1, client_id="client-replace-0003")
 		self.assertEqual(frappe.db.get_value("Service Request", out["name"], "old_meter_unreadable"), 1)
 
+	# ---- v1.8.0: the supervisor's review on the phone
+	def cid(self, n):
+		# a decision's client ID is remembered in the cache, which outlives each test's rollback: one per test run
+		if not hasattr(self, "_cid"):
+			self._cid = frappe.generate_hash(length=10)
+		return f"client-review-{self._cid}-{n}"
+
+	def boss(self):
+		boss = "tst.field.boss@example.com"
+		if not frappe.db.exists("User", boss):
+			u = frappe.get_doc({"doctype": "User", "email": boss, "first_name": "Field Boss", "send_welcome_email": 0}).insert(ignore_permissions=True)
+			u.add_roles("Billing Manager")
+		update_password(boss, PWD)
+		frappe.set_user("Guest")
+		try:
+			return field_v1.login(usr=boss, pwd=PWD, device_id="PHONE-BOSS", device_name="Boss phone", app_version="1.4.0")
+		finally:
+			frappe.set_user("Administrator")
+
+	def test_a_supervisor_decides_flagged_readings_on_the_phone(self):
+		boss = self.boss()
+		self.assertTrue(boss["tabs"]["review"])
+		self.assertFalse(self.call(field_v1.sync_down)["tabs"]["review"])  # a reader doesn't review
+		far = {"latitude": 31.4604, "longitude": 74.2786, "gps_accuracy_m": 10}  # about 1.1 km from the house: flagged
+		self.assertEqual(self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-review-plain01", **far))["status"], "Flagged")
+		self.upload(self.token, "txn-review-plain01", "KWH_TOTAL", (120, 40, 40))
+		self.assertEqual(self.call(field_v1.submit_reading, reading=self.session(self.solar, "txn-review-solar01", profile_id="GENERIC-NET", values=[
+			{"register_id": "KWH_IMPORT", "value": 650, "source": "Manual"}, {"register_id": "KWH_EXPORT", "value": 20, "source": "Manual"}], **far))["status"],
+			"Flagged")
+		self.assertEqual(self.call(field_v1.submit_reading, reading=self.session(self.tou, "txn-review-tou0001", profile_id="GENERIC-3P-TOU",
+		                                                                       values=[{"register_id": "KWH_TOTAL", "value": 12890, "source": "Manual"}],
+		                                                                       **far))["status"], "Flagged")
+		self.assertRaises(frappe.PermissionError, self.call, field_v1.review_queue)  # not for a reader
+		q = self.call(field_v1.review_queue, token=boss["token"], cycle=self.cycle)
+		rows = {r["consumer"]: r for r in q["rows"]}
+		self.assertTrue(q["can_decide"])
+		plain = rows[self.plain]
+		self.assertEqual([v["register"] for v in plain["values"]], ["KWH_TOTAL"])
+		self.assertEqual(plain["values"][0]["value"], 3905.0)
+		self.assertTrue(plain["flags"] and plain["photo_thumb_b64"] and plain["consequence"])
+		self.assertLessEqual(len(base64.b64decode(plain["photo_thumb_b64"])), 25 * 1024)
+		self.assertEqual([p["kind"] for p in plain["photos"]], ["Display"])
+		full = self.call(field_v1.review_photo, token=boss["token"], name=plain["name"], photo_id=plain["photos"][0]["id"])
+		self.assertTrue(base64.b64decode(full["content_b64"]).startswith(b"\xff\xd8\xff"))
+		self.assertRaises(frappe.DoesNotExistError, self.call, field_v1.review_photo, token=boss["token"], name=plain["name"], photo_id="not-a-file")
+		self.assertEqual([v["register"] for v in rows[self.solar]["values"]], ["KWH_IMPORT", "KWH_EXPORT"])
+		# approve, with the same answer when the phone sends it again
+		ok = self.call(field_v1.review_action, token=boss["token"], name=plain["name"], action="approve", client_id=self.cid(1))
+		self.assertEqual(ok, {"name": plain["name"], "status": "Approved"})
+		self.assertEqual(self.call(field_v1.review_action, token=boss["token"], name=plain["name"], action="approve", client_id=self.cid(1)), ok)
+		# correct: a net meter's reading needs the register
+		solar = rows[self.solar]["name"]
+		self.assertRaises(frappe.ValidationError, self.call, field_v1.review_action, token=boss["token"], name=solar, action="correct", value=25,
+		                  reason="Export misread on site", client_id=self.cid(2))
+		self.call(field_v1.review_action, token=boss["token"], name=solar, action="correct", value=25, register="KWH_EXPORT",
+		          reason="Export misread on site", client_id=self.cid(3))
+		self.assertEqual(flt(frappe.db.get_value("Meter Reading", solar, "present_export_reading")), 25.0)
+		self.assertEqual(flt(frappe.db.get_value("Meter Reading", solar, "present_reading")), 650.0)
+		# return for a re-read needs the reason; the meter is back on the reader's list
+		tou = rows[self.tou]["name"]
+		self.assertRaises(frappe.ValidationError, self.call, field_v1.review_action, token=boss["token"], name=tou, action="return",
+		                  client_id=self.cid(4))
+		back = self.call(field_v1.review_action, token=boss["token"], name=tou, action="return", reason="Read the meter again, please",
+		                 client_id=self.cid(5))
+		self.assertEqual(back["status"], "Re-read Requested")
+		self.assertEqual(next(a for a in self.call(field_v1.sync_down)["assignments"] if a["reading"] == tou)["status"], "Re-read Requested")
+
 	# ---- increment 76: transformer meters
 	def transformer(self):
 		"""A transformer with its check meter, put on the reader's route and into the cycle."""

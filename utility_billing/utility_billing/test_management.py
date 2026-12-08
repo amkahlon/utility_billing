@@ -89,7 +89,7 @@ class ManagementCase(BillingCase):
 
 class IntegrationTestManageTab(ManagementCase):
 	def test_the_manage_tab_is_for_the_management_roles(self):
-		self.assertEqual(self.gm["tabs"], {"readings": False, "jobs": False, "gate": False, "manage": True})  # a manager needs no field role
+		self.assertEqual(self.gm["tabs"], {"readings": False, "jobs": False, "gate": False, "manage": True, "review": True})  # a manager needs no field role
 		self.assertEqual(self.board["tabs"]["manage"], True)
 		self.assertEqual(self.gm["api_version"], "1.7.0")
 		with self.assertRaises(frappe.PermissionError):  # a manager has no jobs tab
