@@ -28,7 +28,13 @@ frappe.pages["ub-control"].on_page_load = function (wrapper) {
 	}).catch((err) => {
 		let msg = __("This overview is only on the SoftVerx control site.");
 		try { msg = JSON.parse(JSON.parse(err._server_messages)[0]).message || msg; } catch (x) { /* keep the default */ }
-		$(".modal:visible .btn-modal-close").click(); // the message is shown on the page itself
-		$root.html(`<div class="ub-card ub-empty">${frappe.utils.escape_html($("<div>").html(String(msg)).text())}</div>`);
+		const put = (m) => $root.html(`<div class="ub-card ub-empty">${frappe.utils.escape_html($("<div>").html(String(m)).text())}</div>`);
+		put(msg);
+		// the desk shows the server's own message in a dialog just after this: move it onto the page
+		setTimeout(() => {
+			const shown = $(".modal:visible .msgprint").last().text().trim();
+			if (shown) put(shown);
+			$(".modal:visible .btn-modal-close").click();
+		}, 400);
 	});
 };
