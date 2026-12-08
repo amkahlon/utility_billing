@@ -1095,7 +1095,8 @@ def defaulters(f):
 	# (user, 2026-11-21: "add held amounts to the defaulters report too"; increment 39)
 	court = held.held_as_of(s, as_of)
 	data = []
-	for r, parts in aging_for(s, as_of, f.get("consumer_category"), f.get("block")):
+	aged = aging_for(s, as_of, f.get("consumer_category"), f.get("block"))
+	for r, parts in aged:
 		overdue = [(age, amt) for age, amt in parts if age > 0]
 		oldest = max((age for age, _amt in overdue), default=0)
 		if flt(r.balance) < min_amount or oldest < min_days:
@@ -1107,7 +1108,8 @@ def defaulters(f):
 		             "held": held_now, "receivable": round(flt(r.balance) + held_now, 2)})
 	from utility_billing.utility_billing import recovery
 
-	state = {r["connection"]: r for r in recovery.accounts(s, as_of, f.get("block"), f.get("consumer_category"), include_all=True)}
+	# the same ageing as above (v1.7.8); recovery changes its account rows, which this report is done with
+	state = {r["connection"]: r for r in recovery.accounts(s, as_of, f.get("block"), f.get("consumer_category"), include_all=True, aged=aged)}
 	for r in data:
 		st = state.get(r["connection"], {})
 		r.update(last_stage=st.get("last_stage"), next_stage=st.get("next_stage"), case_status=st.get("case_status"),
@@ -1621,9 +1623,14 @@ def deposits_held(f):
 	           {"s": s, "d": as_of})
 	data = []
 	court = held.held_as_of(s, as_of)  # increment 41
+	# what each account owes, in one query (v1.7.8: it was one query per account, 20,000 on a real-size society)
+	owes = {o.connection: flt(o.v) for o in sql("""select e.connection, sum(e.amount) v from `tabCustomer Ledger Entry` e
+	                                              where e.connection in (select d.connection from `tabSecurity Deposit` d
+	                                                                     where d.society = %(s)s and d.docstatus = 1 and d.posting_date <= %(d)s)
+	                                              and e.posting_date <= %(d)s group by e.connection""", {"s": s, "d": as_of})}
 	for r in rows:
 		deposit = round(flt(r.received) - flt(r.refunded) - flt(r.offset_amount), 2)
-		owed = flt(sql("select sum(amount) v from `tabCustomer Ledger Entry` where connection = %(c)s and posting_date <= %(d)s", {"c": r.connection, "d": as_of})[0].v)
+		owed = owes.get(r.connection, 0.0)
 		data.append({"connection": r.connection, "consumer_name": r.consumer_name, "received": flt(r.received), "refunded": flt(r.refunded),
 		             "offset": flt(r.offset_amount), "held": deposit, "owed": round(owed, 2), "court_held": flt(court.get(r.connection)), "last_date": r.last_date})
 	if data:

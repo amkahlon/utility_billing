@@ -47,7 +47,7 @@ def histories(society, month, connections=None):
 
 	read = {c: {m for m, _u, _s in h} for c, h in out.items()}
 	solar = solar_accounts(society)  # the previous system's units for these are net of exports: not comparable with readings
-	for r in frappe.db.sql(f"""select r.connection, r.billing_month, sum(r.units) units from `tabLegacy Bill` r
+	for r in frappe.db.sql(f"""select r.connection, r.billing_month, sum(r.units) units from `tabLegacy Bill` r force index (ub_legacy_conn)
 	                          where r.society = %(s)s and r.billing_month between %(a)s and %(b)s {cond}
 	                          group by r.connection, r.billing_month""", values, as_dict=True):
 		if r.connection not in solar and getdate(r.billing_month) not in read.get(r.connection, ()):

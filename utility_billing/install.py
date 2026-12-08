@@ -366,6 +366,15 @@ COVERING = (
 	("Utility Bill", "ub_modified", ("modified",)), ("Meter Reading", "ub_modified", ("modified",)),
 	("Payment Receipt", "ub_modified", ("modified",)), ("Connection", "ub_modified", ("modified",)), ("Meter", "ub_modified", ("modified",)),
 	("Service Request", "ub_modified", ("modified",)),
+	# v1.7.8, the UI and performance test of 2026-12-08 (real-size copy, 64,000 bills, 247,000 previous-system bills):
+	# - the previous system's units per account and month, for a year of history (consumption reports, unusual consumption scores): the
+	#   month-first index made the database sort every row of the year (3-4 s); account-first reads them in order (0.3 s). The queries
+	#   name it (force index), because the database kept choosing ub_dash_legacy.
+	("Legacy Bill", "ub_legacy_conn", ("society", "connection", "billing_month", "units")),
+	# - posted bills by month (Revenue against Target, Tax Register): status wasn't in an index, so every bill row was read (2-3 s)
+	("Utility Bill", "ub_posted", ("society", "docstatus", "status", "billing_month", "connection", "issue_date", "current_amount")),
+	# - each account's payments (Defaulters, Tax Register, recovery): 0.4 s to 0.03 s
+	("Customer Ledger Entry", "ub_cle_payments", ("society", "entry_type", "connection", "posting_date", "reversed_by", "amount")),
 )
 SUPERSEDED = (("Utility Bill", "ub_society_billing_month"), ("Utility Bill", "ub_bill_run"), ("Legacy Bill", "ub_society_billing_month"),
               ("Customer Ledger Entry", "ub_connection_seq"))
