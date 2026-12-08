@@ -32,7 +32,7 @@ from datetime import timedelta
 import frappe
 from frappe import _
 from frappe.auth import get_login_attempt_tracker
-from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime
+from frappe.utils import add_days, add_months, cint, cstr, flt, get_datetime, get_first_day, getdate, now_datetime
 from frappe.utils.password import check_password
 
 from utility_billing.utility_billing import readcache, readings
@@ -491,6 +491,36 @@ def _expected(row):
 	return {"low": flt(rng[1]) / m, "high": flt(rng[2]) / m}
 
 
+TYPICAL_HIGH = 3  # v1.7.9: with no history, a reading above 3 times the category's typical use is questioned on the phone
+
+
+def _typical(cycle) -> dict:
+	"""{consumer category: median monthly units} of the cycle's society and utility over the 3 months before it, and {None: the
+	median of all}: the expected use of a meter with no history of its own (v1.7.9, Smart Field test: 99,999 against 500 passed
+	unquestioned on a new meter). From this system's actual readings, else from the previous system's bills."""
+	import statistics  # noqa: PLC0415
+
+	since = add_months(get_first_day(cycle.billing_month), -3)
+	args = {"soc": cycle.society, "utility": cycle.utility, "a": since, "z": get_first_day(cycle.billing_month)}
+	rows = frappe.db.sql("""select c.consumer_category cat, r.units from `tabMeter Reading` r join `tabConnection` c on c.name = r.connection
+	                        where r.society = %(soc)s and c.utility = %(utility)s and r.billing_month >= %(a)s and r.billing_month < %(z)s
+	                          and r.status in ('Valid', 'Approved') and r.consumption_type = 'Actual' and r.units > 0""", args, as_dict=True) 		or frappe.db.sql("""select c.consumer_category cat, l.units from `tabLegacy Bill` l join `tabConnection` c on c.name = l.connection
+	                        where l.society = %(soc)s and c.utility = %(utility)s and l.billing_month >= %(a)s and l.billing_month < %(z)s
+	                          and l.units > 0""", args, as_dict=True)
+	by = {}
+	for r in rows:
+		by.setdefault(r.cat, []).append(flt(r.units))
+		by.setdefault(None, []).append(flt(r.units))
+	return {cat: statistics.median(units) for cat, units in by.items() if len(units) >= 3}
+
+
+def _by_category(row, typical, categories):
+	t = typical.get(categories.get(row.connection)) or typical.get(None)
+	if not t:
+		return None
+	return {"low": 0.0, "high": flt(t * TYPICAL_HIGH / (flt(row.multiplier) or 1), 2), "basis": "category"}
+
+
 def _previous_registers(rows) -> dict:
 	"""{reading: {register_id: value}}: every register of the meter's last phone session before this one, for the registers that
 	don't feed billing (peak, off-peak, kVArh...). Two queries for the whole route."""
@@ -640,10 +670,16 @@ def sync_down(device):
 	for cycle_name in dict.fromkeys(r.reading_cycle for r in rows):
 		cycle = frappe.db.get_value("Reading Cycle", cycle_name, ["name", "society", "utility", "billing_month", "status"], as_dict=True)
 		in_cycle = [r for r in rows if r.reading_cycle == cycle_name]
+		typical = None
+		categories = dict(frappe.get_all("Connection", filters={"name": ["in", [r.connection for r in in_cycle] or ["-"]]},
+		                                 fields=["name", "consumer_category"], as_list=True))
 		with readcache.for_cycle(cycle):
 			readcache.prime([r.connection for r in in_cycle], history=True)
 			for r in in_cycle:
 				expected[r.name] = _expected(r)
+				if expected[r.name] is None and not cint(r.net_metering):
+					typical = _typical(cycle) if typical is None else typical
+					expected[r.name] = _by_category(r, typical, categories)
 	assignments = []
 	for r in rows:
 		meter, prop = meters.get(r.meter) or frappe._dict(), props.get(r.property) or frappe._dict()

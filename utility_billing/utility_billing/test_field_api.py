@@ -212,6 +212,23 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		self.assertEqual(out[self.tou]["previous_registers"], {"KWH_PEAK": 3200.0})
 		self.assertEqual(out[self.plain]["previous_registers"], {})
 
+	def test_a_meter_with_no_history_is_checked_against_its_categorys_typical_use(self):
+		# v1.7.9, Smart Field test: 99,999 against 500 on a new meter passed unquestioned; now the category's typical use sets a top
+		extra = self.account("TST-FLD-M3", "F 5", 100)
+		prev = add_days(MONTH, -20)[:8] + "01"
+		cycle = frappe.get_doc({"doctype": "Reading Cycle", "society": SOC, "utility": "Electricity", "billing_month": prev}).insert().name
+		readings.create_reading_sheet(cycle)
+		for conn, units in ((self.plain, 300), (self.theirs, 200), (extra, 400)):
+			name = frappe.db.get_value("Meter Reading", {"reading_cycle": cycle, "connection": conn})
+			if not name:
+				name = frappe.get_doc({"doctype": "Meter Reading", "reading_cycle": cycle, "connection": conn, "society": SOC, "billing_month": prev}).insert().name
+			frappe.db.set_value("Meter Reading", name, {"units": units, "status": "Valid", "consumption_type": "Actual"})
+		frappe.db.set_value("Reading Cycle", cycle, "status", "Closed")
+		out = {a["reference_no"]: a for a in self.call(field_v1.sync_down)["assignments"]}
+		self.assertEqual(out[self.tou]["expected"], {"low": 0.0, "high": 900.0, "basis": "category"})  # median 300, three times
+		self.assertNotIn("basis", out[self.plain]["expected"])  # its own history still decides
+		self.assertIsNone(out[self.solar]["expected"])  # a net meter's units don't compare
+
 	def test_an_administrator_adds_a_profile_without_code_and_changing_it_raises_the_version(self):
 		p = frappe.get_doc({"doctype": "Meter Profile", "profile_id": "TST-ACME-X1", "manufacturer": "Acme", "model": "X1", "category": "Single Phase",
 		                    "status": "Published", "registers": [{"register_id": "kwh total", "label": "Total kWh", "unit": "kWh", "integer_digits": 6,
