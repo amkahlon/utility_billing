@@ -633,3 +633,32 @@ class IntegrationTestMinimumAppVersion(IntegrationTestCase):
 		frappe.clear_document_cache("Phone App Settings", "Phone App Settings")
 		api.check_version("0.1")
 		self.assertIsNone(api.society_info(device_id="PHONE-M2")["min_app_version"])
+
+
+class IntegrationTestPrivacyPage(ResidentCase):
+	"""APP-19, M5 (v1.8.0): /resident-privacy is public, English then Urdu, the app's own text, with the offices of the societies that
+	offer the resident app at the foot."""
+
+	def test_the_policy_page_is_public_and_bilingual(self):
+		from frappe.utils import set_request  # noqa: PLC0415
+		from frappe.website.serve import get_response  # noqa: PLC0415
+
+		from utility_billing.utility_billing import resident_policy  # noqa: PLC0415
+
+		self.assertEqual(len(resident_policy.EN), len(resident_policy.UR))
+		frappe.db.set_value("Society", SOC, "phone", "042-1111111")
+		frappe.set_user("Guest")
+		try:
+			set_request(method="GET", path="resident-privacy")
+			response = get_response()
+		finally:
+			frappe.set_user("Administrator")
+			frappe.local.request = None
+		self.assertEqual(response.status_code, 200)
+		html = frappe.safe_decode(response.get_data())
+		for title, _body in resident_policy.EN + resident_policy.UR:
+			self.assertIn(frappe.utils.escape_html(title), html)
+		self.assertIn('dir="rtl"', html)
+		self.assertIn("Anthropic", html)
+		self.assertIn(frappe.db.get_value("Society", SOC, "society_name"), html)
+		self.assertIn("042-1111111", html)
