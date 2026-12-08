@@ -449,11 +449,22 @@ def bill_pdf(phone, bill=None):
 		cb = _my_combined(phone, bill)
 		for item in frappe.get_all("Combined Bill Item", filters={"parent": cb.name, "parenttype": "Combined Bill"}, pluck="utility_bill"):
 			N.bill_opened(phone.resident, item)
-		html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' + billaccounts.combined_html(cb.name) + "</body></html>"
-		return {"bill": cb.name, "file_name": f"{cb.name}.pdf", "content_b64": base64.b64encode(ubpdf.render(html, options=dict(bill_print.PDF_OPTIONS))).decode()}
+		def make():
+			html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' + billaccounts.combined_html(cb.name) + "</body></html>"
+			return ubpdf.render(html, options=dict(bill_print.PDF_OPTIONS))
+
+		parts = [("Combined Bill", cb.name), ("Society", frappe.db.get_value("Combined Bill", cb.name, "society"))]
+		for item in frappe.get_all("Combined Bill Item", filters={"parent": cb.name, "parenttype": "Combined Bill"}, pluck="utility_bill"):
+			parts += bill_print.bill_parts(item)
+		posted = frappe.db.get_value("Combined Bill", cb.name, "docstatus") == 1
+		content = bill_print.kept_pdf(cb.name, parts, make) if posted else make()
+		return {"bill": cb.name, "file_name": f"{cb.name}.pdf", "content_b64": base64.b64encode(content).decode()}
 	b = _my_bill(phone, bill)
 	N.bill_opened(phone.resident, b.name)
-	return {"bill": b.name, "file_name": f"{b.name}.pdf", "content_b64": base64.b64encode(bill_print.pdf_of([b.name])).decode()}
+	make = lambda: bill_print.pdf_of([b.name])  # noqa: E731
+	posted = frappe.db.get_value("Utility Bill", b.name, "docstatus") == 1
+	content = bill_print.kept_pdf(b.name, bill_print.bill_parts(b.name), make) if posted else make()
+	return {"bill": b.name, "file_name": f"{b.name}.pdf", "content_b64": base64.b64encode(content).decode()}
 
 
 @endpoint
