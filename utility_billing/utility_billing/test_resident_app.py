@@ -519,7 +519,7 @@ class IntegrationTestAppRequestsOfDecember4(ResidentCase):
 		bill = frappe.get_doc("Utility Bill", self.bill_name)
 		self.assertEqual((card["account"], card["reference_no"], card["bill"]["id"], card["bill"]["payable_by_due_date"], card["owed_now"]),
 		                 (ba.name, ba.account_no, cb, bill.payable_within_due, 1104))
-		self.assertEqual(card["lines"], [{"item": "Electricity", "amount": bill.payable_within_due}])
+		self.assertEqual(card["lines"], [{"item": "Electricity", "item_ur": "بجلی", "amount": bill.payable_within_due}])  # v1.7.9: Urdu beside
 		self.assertEqual([b["id"] for b in self.call(api.bills, token, account=ba.name)["bills"]], [cb])
 		# its receipts too: those of its services (found missing in the app's retest)
 		self.assertEqual([r["id"] for r in self.call(api.receipts, token, account=ba.name)["receipts"]],

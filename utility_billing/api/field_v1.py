@@ -37,6 +37,7 @@ from frappe.utils.password import check_password
 
 from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
+from utility_billing.utility_billing import urdu
 
 VERSION = "1.7.0"
 ROLE = "Meter Reader"
@@ -544,7 +545,7 @@ def _transformer_assignments(user, profile, conf) -> list:
 			"kind": "transformer", "reading": r.name, "cycle": r.reading_cycle, "billing_month": str(r.billing_month)[:7], "society": r.society,
 			"reference_no": r.transformer or r.feeder or r.meter, "consumer_name": r.measures or r.meter, "address": place.get("location") or "",
 			"latitude": flt(place.get("latitude")) or None, "longitude": flt(place.get("longitude")) or None,
-			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"),
+			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"), "meter_type_ur": urdu.ur(meter.get("meter_type")),
 			"profile_id": profile.name, "digits": cint(meter.get("digits")) or engine.DEFAULT_DIGITS, "multiplier": flt(r.multiplier) or 1,
 			"net_metering": False, "status": "Pending" if r.status == "Pending" else "Valid",
 			"previous": {"present_reading": flt(r.previous_reading), "present_export_reading": 0.0}, "previous_registers": {},
@@ -655,7 +656,7 @@ def sync_down(device):
 			"reference_no": r.connection, "consumer_name": r.consumer_name,
 			"address": " ".join(x for x in (prop.get("property_no"), prop.get("block"), prop.get("sector")) if x),
 			"latitude": flt(prop.get("latitude")) or None, "longitude": flt(prop.get("longitude")) or None,
-			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"),
+			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"), "meter_type_ur": urdu.ur(meter.get("meter_type")),
 			"profile_id": profile_id, "digits": cint(r.digits) or engine.DEFAULT_DIGITS, "multiplier": flt(r.multiplier) or 1,
 			"net_metering": bool(cint(r.net_metering)), "status": r.status,
 			"previous": {"present_reading": flt(r.previous_reading), "present_export_reading": flt(r.previous_export_reading)},
@@ -676,7 +677,8 @@ def sync_down(device):
 	return {
 		"server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "tabs": device.tabs, "assignments": assignments,
 		"profiles": [profile_view(p) for p in profiles],
-		"exception_codes": frappe.get_all("Reading Exception Code", filters={"enabled": 1}, fields=["code", "description"], order_by="code"),
+		"exception_codes": [{**c, "code_ur": urdu.ur(c.code), "description_ur": urdu.ur(c.description)}  # v1.7.9: Urdu beside the English
+		                    for c in frappe.get_all("Reading Exception Code", filters={"enabled": 1}, fields=["code", "description"], order_by="code")],
 	}
 
 

@@ -23,6 +23,7 @@ from frappe.utils import add_months, cint, cstr, flt, get_datetime, getdate, now
 from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
+from utility_billing.utility_billing import urdu
 
 VERSION = "1.8.1"
 TOKEN_HEADER = "X-Resident-Token"
@@ -332,11 +333,11 @@ def _combined_card(ba):
 	if cb:
 		for it in frappe.get_all("Combined Bill Item", filters={"parent": cb.name, "parenttype": "Combined Bill"}, fields=["utility", "payable_within_due"],
 		                         order_by="idx"):
-			lines.append({"item": _(it.utility or "") or _("Charges"), "amount": flt(it.payable_within_due)})
+			lines.append({"item": _(it.utility or "") or _("Charges"), "item_ur": urdu.ur(it.utility or "Charges"), "amount": flt(it.payable_within_due)})
 	paid = frappe.db.get_value("Payment Receipt", {"connection": ["in", members or ["-"]], "docstatus": 1}, ["name", "payment_date", "amount"],
 	                           as_dict=True, order_by="payment_date desc, creation desc")
 	b = frappe.db.get_value("Billing Account", ba, ["account_no", "status"], as_dict=True)
-	return {"account": ba, "utility": _("Monthly bill"), "reference_no": b.account_no, "status": b.status, "owed_now": max(owed, 0),
+	return {"account": ba, "utility": _("Monthly bill"), "utility_ur": urdu.ur("Monthly bill"), "reference_no": b.account_no, "status": b.status, "owed_now": max(owed, 0),
 	        "bill": {"id": cb.name, "month": str(cb.billing_month), "due_date": str(cb.due_date or ""), "payable_by_due_date": flt(cb.payable_within_due),
 	                 "payable_after_due_date": flt(cb.payable_after_due), "payable_today": due,
 	                 "paid": due <= 0} if cb else None,
@@ -374,7 +375,7 @@ def home(phone, house=None):
 		due = account.payable_now(c)
 		paid = frappe.db.get_value("Payment Receipt", {"connection": c, "docstatus": 1}, ["name", "payment_date", "amount"], as_dict=True,
 		                           order_by="payment_date desc, creation desc")
-		out.append({"account": c, "utility": conn.utility, "reference_no": conn.reference_no, "status": conn.status, "owed_now": max(owed, 0),
+		out.append({"account": c, "utility": conn.utility, "utility_ur": urdu.ur(conn.utility), "reference_no": conn.reference_no, "status": conn.status, "owed_now": max(owed, 0),
 		            "bill": {"id": bill.name, "month": str(bill.billing_month), "due_date": str(bill.due_date or ""),
 		                     "payable_by_due_date": flt(bill.payable_within_due), "payable_after_due_date": flt(bill.payable_after_due),
 		                     "payable_today": due, "paid": due <= 0} if bill else None,
@@ -537,7 +538,8 @@ def outages(phone, house=None):
 	rows = frappe.db.sql("""select distinct o.name, o.status, o.planned, o.cause, o.starts_on, o.expected_restoration, o.utility from `tabOutage` o
 	                        join `tabOutage House` h on h.parent = o.name where h.property = %s and o.status in ('Active', 'Planned')
 	                        order by o.starts_on""", prop, as_dict=True)
-	return {"outages": [{"id": r.name, "status": r.status, "planned": cint(r.planned), "cause": r.cause, "utility": r.utility, "since": str(r.starts_on or ""),
+	return {"outages": [{"id": r.name, "status": r.status, "planned": cint(r.planned), "cause": r.cause, "utility": r.utility, "utility_ur": urdu.ur(r.utility),
+	                     "since": str(r.starts_on or ""),
 	                     "expected": str(r.expected_restoration or "")} for r in rows]}
 
 
