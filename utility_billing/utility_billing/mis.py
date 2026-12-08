@@ -1306,7 +1306,7 @@ def message_cost(f):
 	        "message": _("WhatsApp is {0} for this society. Skipped = the consumer accepts none of the rule's channels. Waiting = no provider set up yet, or held by quiet hours or a retry.").format(_("on") if cint(wa) else _("switched off"))}
 
 
-@report("settlement_exceptions", "Settlement Exceptions", PAY_ROLES,
+@report("settlement_exceptions", "Settlement Exceptions", FINANCE,
         [dict(fieldname="society", label="Society", fieldtype="Link", options="Society"),
          dict(fieldname="from_date", label="From", fieldtype="Date", default="@month_start"),
          dict(fieldname="to_date", label="To", fieldtype="Date", default="@today"),
@@ -1332,7 +1332,7 @@ def settlement_exceptions(f):
 	        "message": _("A row stays open until it has an action (posted or held in suspense) or a remark. A file can be closed only when none are open.")}
 
 
-@report("suspense_payments", "Suspense Payments", PAY_ROLES,
+@report("suspense_payments", "Suspense Payments", FINANCE,
         [dict(fieldname="society", label="Society", fieldtype="Link", options="Society"),
          dict(fieldname="as_of", label="As Of", fieldtype="Date", default="@today"),
          dict(fieldname="status", label="Status", fieldtype="Select", options="Held\nMatched\nReturned to Payer\nAll", default="Held")],

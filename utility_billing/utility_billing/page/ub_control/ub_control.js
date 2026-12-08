@@ -25,5 +25,10 @@ frappe.pages["ub-control"].on_page_load = function (wrapper) {
 				<table class="table table-sm"><thead><tr><th>${__("Module")}</th><th class="num">${__("Societies")}</th><th class="num">${__("On trial")}</th><th class="num">${__("Suspended")}</th></tr></thead>
 				<tbody>${mods || `<tr><td colspan="4" class="text-muted">${__("No modules yet.")}</td></tr>`}</tbody></table></section>`);
 		$root.find("[data-route]").on("click", function () { frappe.set_route($(this).data("route")); });
+	}).catch((err) => {
+		let msg = __("This overview is only on the SoftVerx control site.");
+		try { msg = JSON.parse(JSON.parse(err._server_messages)[0]).message || msg; } catch (x) { /* keep the default */ }
+		$(".modal:visible .btn-modal-close").click(); // the message is shown on the page itself
+		$root.html(`<div class="ub-card ub-empty">${frappe.utils.escape_html($("<div>").html(String(msg)).text())}</div>`);
 	});
 };

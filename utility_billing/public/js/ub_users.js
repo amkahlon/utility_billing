@@ -60,7 +60,7 @@ window.UtilityBillingSocietyUsers = class UtilityBillingSocietyUsers {
 					if (e && e.message) msg = e.message;
 				}
 				$(".modal:visible .btn-modal-close").click(); // the message is shown on the page itself
-				this.$root.html(`<div class="ub-card ub-empty">${frappe.utils.escape_html(frappe.utils.strip_html(String(msg)))}</div>`);
+				this.$root.html(`<div class="ub-card ub-empty">${frappe.utils.escape_html($("<div>").html(String(msg)).text())}</div>`);
 			});
 	}
 
