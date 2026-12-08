@@ -39,7 +39,7 @@ from utility_billing.utility_billing import readcache, readings, rights
 from utility_billing.utility_billing import reading_engine as engine
 from utility_billing.utility_billing import urdu
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 ROLE = "Meter Reader"
 FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
 GUARD_ROLE = "Gate Guard"  # v1.6: the gate's guards, who check passes and keep the gate log

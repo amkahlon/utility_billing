@@ -26,7 +26,7 @@ from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 from utility_billing.utility_billing import urdu
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024

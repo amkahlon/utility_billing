@@ -27,7 +27,7 @@ class UnitTestCommunityRules(UnitTestCase):
 		self.assertEqual(tuple(frappe.get_meta("Gate Pass").get_field("status").options.split("\n")), (gate.ACTIVE, gate.USED, gate.CANCELLED, gate.EXPIRED))
 		self.assertEqual(tuple(frappe.get_meta("Gate Request").get_field("status").options.split("\n")),
 		                 (gate.WAITING, gate.ALLOWED, gate.REFUSED, gate.NO_ANSWER))
-		self.assertEqual((field_v1.GUARD_ROLE, gate.GUARD_ROLE, field_v1.VERSION, api.VERSION), ("Gate Guard", "Gate Guard", "1.7.0", "1.8.1"))
+		self.assertEqual((field_v1.GUARD_ROLE, gate.GUARD_ROLE, field_v1.VERSION, api.VERSION), ("Gate Guard", "Gate Guard", "1.8.0", "1.9.0"))
 		self.assertTrue(all(frappe.get_meta("Facility").has_field(d) for d in facilities.DAYS))
 
 	def test_phones_vehicles_and_days_are_cleaned(self):
