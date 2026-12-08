@@ -24,11 +24,12 @@ from datetime import datetime
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, flt, formatdate, get_datetime, get_url, getdate, now_datetime, nowdate
+from frappe.utils import add_days, cint, flt, get_datetime, get_url, getdate, now_datetime, nowdate
 
 from utility_billing.utility_billing import notify_engine as engine
 from utility_billing.utility_billing.recovery_engine import render_message
 from utility_billing.utility_billing import rights
+from utility_billing.utility_billing import plain
 
 SENDERS = ["Billing Manager", "General Manager", "Society Admin", "Recovery Officer"]
 
@@ -163,7 +164,7 @@ def notify(event, connection, context=None, reference=None, text=None, channels=
 		order = (engine.PUSH, *order)  # a resident with the app hears in the app first (increment 91); the rule's channels follow
 	critical = rule_critical if critical is None else critical
 	usable = engine.usable_channels(order, cons, bool(cint(soc.whatsapp_enabled)), switched_off=sms_off(soc))
-	ctx = {"consumer": cons.consumer_name, "reference": cons.reference, "society": soc.society_name, "date": formatdate(nowdate()),
+	ctx = {"consumer": cons.consumer_name, "reference": cons.reference, "society": soc.society_name, "date": plain.day(nowdate()),
 	       **{k: v for k, v in (context or {}).items()}}
 	bill_link = ctx.get("link")
 	for ch in usable:
@@ -447,7 +448,7 @@ def _money(v):
 def payment_received(receipt, reversed_=False):
 	"""FS-PAY-09: a receipt notification as the payment is posted."""
 	ev = "payment.reversed" if reversed_ else "payment.received"
-	ctx = {"amount": _money(receipt.amount), "receipt": receipt.name, "date": formatdate(receipt.payment_date),
+	ctx = {"amount": _money(receipt.amount), "receipt": receipt.name, "date": plain.day(receipt.payment_date),
 	       "balance": _money(frappe.db.get_value("Customer Ledger Entry", {"connection": receipt.connection}, "balance", order_by="seq desc") or 0)}
 	names = notify(ev, receipt.connection, ctx, reference=("Payment Receipt", receipt.name))
 	queue_send(names)
@@ -459,7 +460,7 @@ def bill_revised(bill):
 	"""A revised bill replaces an earlier one: tell the consumer, with the link to the new PDF (FS-BIL-11)."""
 	names = notify("bill.revised", bill.connection, {
 		"bill_month": getdate(bill.billing_month).strftime("%B %Y"), "amount": _money(bill.payable_within_due),
-		"due_date": formatdate(bill.get("extended_due_date") or bill.due_date), "link": bill_link(bill.name)}, reference=("Utility Bill", bill.name))
+		"due_date": plain.day(bill.get("extended_due_date") or bill.due_date), "link": bill_link(bill.name)}, reference=("Utility Bill", bill.name))
 	queue_send(names)
 	return names
 
@@ -496,7 +497,7 @@ def write_bill_messages(run_name):
 	for k, b in enumerate(todo, start=1):
 		batch += notify("bill.issued", b.connection, {
 			"bill_month": getdate(b.billing_month).strftime("%B %Y"), "amount": _money(b.payable_within_due),
-			"amount_after_due": _money(b.payable_after_due), "due_date": formatdate(b.due_date), "link": bill_link(b.name)},
+			"amount_after_due": _money(b.payable_after_due), "due_date": plain.day(b.due_date), "link": bill_link(b.name)},
 			reference=("Utility Bill", b.name))
 		if k % MESSAGE_BATCH == 0 or k == len(todo):
 			progress.step(_("Writing the bill messages"), k, len(todo))
@@ -607,7 +608,7 @@ def daily(as_of=None, society=None):
 					continue
 				frappe.db.savepoint("ub_daily_bill")
 				try:
-					names = notify(event, b.connection, {"amount": _money(b.payable_within_due), "due_date": formatdate(b.due_date),
+					names = notify(event, b.connection, {"amount": _money(b.payable_within_due), "due_date": plain.day(b.due_date),
 					                                     "balance": _money(b.balance), "bill_month": getdate(b.billing_month).strftime("%B %Y"),
 					                                     "link": bill_link(b.name)}, reference=("Utility Bill", b.name))
 				except Exception:

@@ -17,6 +17,7 @@ from datetime import timedelta
 import frappe
 from frappe import _
 from frappe.utils import add_days, add_months, cint, cstr, get_datetime, getdate, now_datetime, nowdate
+from utility_billing.utility_billing import plain
 
 KINDS = ("Visitor", "Delivery", "Service worker")
 ACTIVE, USED, CANCELLED, EXPIRED = "Active", "Used", "Cancelled", "Expired"
@@ -125,7 +126,7 @@ def valid_at(p, at=None) -> str | None:
 	if p.status == USED:
 		return _("The pass was already used.")
 	if at < get_datetime(p.valid_from):
-		return _("The pass starts on {0}.").format(frappe.utils.format_datetime(p.valid_from))
+		return _("The pass starts on {0}.").format(plain.when(p.valid_from))
 	if p.status == EXPIRED or at > get_datetime(p.valid_to):
 		return _("The pass has ended.")
 	if cint(p.recurring) and p.weekdays and WEEKDAYS[at.weekday()] not in _days(p.weekdays):

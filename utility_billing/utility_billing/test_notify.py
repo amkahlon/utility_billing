@@ -417,7 +417,7 @@ class IntegrationTestNotify(BillingCase):
 			self.assertEqual(notify.daily("2026-11-16", SOC), 1)  # the day after the due date
 		events = [m.event for m in self.logs() if m.event in ("reminder.due", "bill.overdue")]
 		self.assertEqual(events, ["reminder.due", "bill.overdue"])
-		self.assertIn(frappe.utils.formatdate("2026-11-15"), [m for m in self.logs(event="reminder.due")][0].body)
+		self.assertIn("15 Nov 2026", [m for m in self.logs(event="reminder.due")][0].body)  # v1.7.9: dates as the app shows them
 
 	def test_the_daily_reminders_are_kept_in_batches_and_a_failing_bill_is_skipped(self):
 		"""Month rehearsal, 2026-11-30: one run wrote 13,715 messages in one transaction."""

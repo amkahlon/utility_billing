@@ -25,6 +25,7 @@ from frappe import _
 from frappe.utils import add_days, add_to_date, cint, cstr, get_datetime, now_datetime
 
 from utility_billing.utility_billing import licensing, rights
+from utility_billing.utility_billing import plain
 
 REGISTERED, ASSIGNED, IN_PROGRESS, ON_HOLD, RESOLVED = "Registered", "Assigned", "In Progress", "On Hold", "Resolved"
 CLOSED, REOPENED, REJECTED, DUPLICATE = "Closed", "Reopened", "Rejected", "Duplicate"
@@ -257,7 +258,7 @@ def tell_resident(c, text):
 
 
 def expected_text(c) -> str:
-	return _("Expected by {0}.").format(frappe.utils.format_datetime(c.due_by, "dd-MM-yyyy HH:mm")) if c.due_by else ""
+	return _("Expected by {0}.").format(plain.when(c.due_by)) if c.due_by else ""
 
 
 # ---------------------------------------------------------------- telling staff
@@ -349,7 +350,7 @@ def hold(name: str, reason: str | None = None, review_on: str | None = None):
 	old = c.status
 	c.status_before_hold, c.status = c.status, ON_HOLD
 	c.hold_reason, c.hold_review_on, c.held_on, c.hold_review_told = cstr(reason).strip(), get_datetime(review_on), now_datetime(), 0
-	review = frappe.utils.format_datetime(c.hold_review_on, "dd-MM-yyyy HH:mm")
+	review = plain.when(c.hold_review_on)
 	out = _save(c, "On hold", _("{0} Review on {1}.").format(c.hold_reason.rstrip(".") + ".", review), old=old)
 	tell_resident(c, _("Complaint {0} is waiting: {1} We will look at it again by {2}.").format(c.name, c.hold_reason.rstrip(".") + ".", review))
 	return out
