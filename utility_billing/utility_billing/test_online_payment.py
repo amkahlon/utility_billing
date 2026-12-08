@@ -279,6 +279,64 @@ class IntegrationTestOnlinePayment(OnlinePaymentCase):
 		self.assertEqual(response.status_code, 200)
 		return frappe.safe_decode(response.get_data())
 
+	def test_the_payment_page_sends_the_app_back_only_to_its_own_link(self):
+		# v1.7.9, D16: the app sends app_return; the page sends the phone to umsresident://payment/<payment> once the payment ends
+		s = self.start(app_return="umsresident://payment")
+		back = f"umsresident://payment/{s['payment']}"
+		self.assertEqual(frappe.db.get_value("Online Payment", s["payment"], "app_return"), onlinepay.APP_RETURN)
+		html = self.sandbox_page(s["url"])
+		self.assertIn(f'href="{back}"', html)
+		self.assertIn(f"window.location.href = {frappe.as_json(back)}", html)
+		self.assertNotIn("You can go back to the app now.", html)
+		# a provider's own page brings the browser back to notify: a browser of the app goes back to the app, a server call gets JSON
+		self.assertIsNone(self.provider_returns(s["payment"], "paid", accept="text/html"))
+		self.assertEqual((frappe.local.response.get("type"), frappe.local.response.get("location")), ("redirect", back))
+		frappe.local.response = frappe._dict()
+		self.assertEqual(self.provider_returns(s["payment"], "paid", accept="application/json")["status"], "Paid")
+		# anything else is never stored: no open redirect; older apps and the portal keep the page as it was
+		for other in ("https://evil.example/x", "umsresident://paymentx", "javascript:alert(1)", None):
+			self.assertIsNone(onlinepay.app_return_of(other))
+		self.assertEqual(onlinepay.app_return_of("umsresident://payment/OP-1"), onlinepay.APP_RETURN)
+
+	def test_a_page_without_app_return_stays_as_it_was(self):
+		s = self.start(app_return="https://evil.example/")
+		self.assertIsNone(frappe.db.get_value("Online Payment", s["payment"], "app_return"))
+		html = self.sandbox_page(s["url"])
+		self.assertIn("You can go back to the app now.", html)
+		self.assertNotIn("umsresident://", html)
+		self.assertNotIn("evil.example", html)
+		self.assertEqual(self.provider_returns(s["payment"], "paid", accept="text/html")["status"], "Paid")
+
+	def provider_returns(self, payment, result, accept):
+		from frappe.utils import set_request  # noqa: PLC0415
+
+		pay = frappe.get_doc("Online Payment", payment)
+		data = onlinepay.PROVIDERS["Sandbox"].confirmation(frappe.get_doc("Payment Gateway", pay.gateway), pay, result)
+		set_request(method="GET", path="api/method/utility_billing.api.pay_v1.notify", headers={"Accept": accept})
+		try:
+			return self.guest(pay_v1.notify, gateway=pay.gateway, **data)
+		finally:
+			frappe.local.request = None
+
+	def sandbox_page(self, url):
+		from urllib.parse import parse_qs, urlparse  # noqa: PLC0415
+
+		from frappe.utils import set_request  # noqa: PLC0415
+		from frappe.website.serve import get_response  # noqa: PLC0415
+
+		q = {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+		frappe.set_user("Guest")
+		try:
+			set_request(method="GET", path="pay-sandbox", query_string=q)
+			frappe.local.form_dict = frappe._dict(q)
+			response = get_response()
+		finally:
+			frappe.set_user("Administrator")
+			frappe.local.form_dict = frappe._dict()
+			frappe.local.request = None
+		self.assertEqual(response.status_code, 200)
+		return frappe.safe_decode(response.get_data())
+
 	def test_a_gateway_needs_its_key_and_one_gateway_takes_a_method(self):
 		make = lambda **kw: frappe.get_doc({"doctype": "Payment Gateway", "gateway_title": "TST 2", "society": SOC, "provider": "JazzCash", **kw})  # noqa: E731
 		self.assertRaises(frappe.ValidationError, make(enabled=1, offer_jazzcash=1, merchant_id="M", page_url="https://x.example").insert)  # no key

@@ -247,7 +247,21 @@ def options(society, amount_due) -> dict:
 
 
 # ---------------------------------------------------------------- a try at paying
-def start(resident, society, reference_no, bill, amount_due, method, amount=None, source="App", down_payment=0):
+APP_RETURN = "umsresident://payment"  # v1.7.9, D16: the only link a payment page sends the phone back to (never an open redirect)
+
+
+def app_return_of(value) -> str | None:
+	value = cstr(value).strip()
+	return APP_RETURN if value == APP_RETURN or value.startswith(APP_RETURN + "/") else None
+
+
+def back_link(pay) -> str | None:
+	"""Where the payment page sends the phone once the payment has ended: the app's own link with the payment's name, or None
+	(older apps and the web portal: the page stays as it was)."""
+	return f"{APP_RETURN}/{pay.name}" if pay.get("app_return") == APP_RETURN else None
+
+
+def start(resident, society, reference_no, bill, amount_due, method, amount=None, source="App", down_payment=0, app_return=None):
 	"""Open an Online Payment and say where to send the resident. `reference_no` is the account's reference number, or a billing
 	account's number; the caller has checked it is the resident's. The amount is the amount due, or the down payment of an
 	installment plan that waits for it."""
@@ -274,7 +288,7 @@ def start(resident, society, reference_no, bill, amount_due, method, amount=None
 	pay = frappe.get_doc({"doctype": "Online Payment", "status": STARTED, "society": society, "reference_no": reference_no, "connection": connection,
 	                      "billing_account": ba, "bill": bill, "resident": resident, "source": source if source in ("App", "Portal") else "App",
 	                      "method": method, "gateway": gw.name, "amount": amount, "fee": fee, "total": flt(amount + fee, 2), "started_on": now,
-	                      "expires_on": add_to_date(now, minutes=OPEN_MINUTES)})
+	                      "expires_on": add_to_date(now, minutes=OPEN_MINUTES), "app_return": app_return_of(app_return)})
 	pay.insert(ignore_permissions=True)
 	go = provider_of(gw.provider).start(gw, pay)
 	return {**view(pay), "expires_on": str(pay.expires_on),

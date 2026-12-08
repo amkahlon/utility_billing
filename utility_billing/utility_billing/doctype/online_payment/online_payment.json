@@ -27,6 +27,7 @@
   "suspense",
   "cb_2",
   "message",
+  "app_return",
   "refund_section",
   "refund_ref",
   "refund_reason",
@@ -187,6 +188,13 @@
    "read_only": 1
   },
   {
+   "description": "Set by the resident app (v1.7.9): when the payment ends, the payment page sends the phone back to the app.",
+   "fieldname": "app_return",
+   "fieldtype": "Data",
+   "label": "Return to App",
+   "read_only": 1
+  },
+  {
    "fieldname": "refund_section",
    "fieldtype": "Section Break",
    "label": "Refund"
@@ -229,7 +237,7 @@
   }
  ],
  "links": [],
- "modified": "2026-12-06 10:00:00.000000",
+ "modified": "2026-12-08 16:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Online Payment",

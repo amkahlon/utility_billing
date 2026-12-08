@@ -891,15 +891,18 @@ def pay_options(phone, bill=None):
 
 
 @endpoint
-def pay_start(phone, bill=None, method=None, amount=None, source=None):
+def pay_start(phone, bill=None, method=None, amount=None, source=None, app_return=None):
 	"""PAY-03, 04: open a payment and get the provider's own page to open (`url`; with `http` POST, send `fields` as a form).
 	The card is typed only there. Then ask `pay_status` until it is no longer in process.
 	Since 1.6.1 `open_url` is one address that always works in a browser tab: the provider's page, or this site's relay page
-	(/pay-go), which sends the form for a provider that takes one."""
+	(/pay-go), which sends the form for a provider that takes one.
+	Since 1.7.9 `app_return` "umsresident://payment" makes the page send the phone to "umsresident://payment/<payment>" once the
+	payment has ended (anything else is ignored); the app then asks `pay_status` as before."""
 	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
 
 	society, ref, due, name, down = _pay_target(phone, bill)
-	return onlinepay.start(phone.resident, society, ref, name, due, method, amount=amount, source=source or "App", down_payment=down)
+	return onlinepay.start(phone.resident, society, ref, name, due, method, amount=amount, source=source or "App", down_payment=down,
+	                       app_return=app_return)
 
 
 def _my_payment(phone, payment):

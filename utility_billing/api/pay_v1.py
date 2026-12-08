@@ -47,6 +47,13 @@ def notify(**kwargs):
 		frappe.throw(_("Too many calls."))
 	out = onlinepay.confirm(cstr(kwargs.get("gateway")), _data(kwargs))
 	_keep()
+	# v1.7.9, D16: the provider sends the resident's browser here at the end; a browser of the resident app goes back to the app.
+	# A provider's own server call (no text/html) still gets the answer below.
+	back = frappe.request and frappe.request.method == "GET" and "text/html" in cstr(frappe.get_request_header("Accept")) 		and onlinepay.back_link(frappe.db.get_value("Online Payment", out["payment"], ["name", "app_return"], as_dict=True))
+	if back:
+		frappe.local.response["type"] = "redirect"
+		frappe.local.response["location"] = back
+		return None
 	return {"received": True, "status": out["status"]}
 
 
