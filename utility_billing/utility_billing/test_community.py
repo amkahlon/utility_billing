@@ -27,7 +27,7 @@ class UnitTestCommunityRules(UnitTestCase):
 		self.assertEqual(tuple(frappe.get_meta("Gate Pass").get_field("status").options.split("\n")), (gate.ACTIVE, gate.USED, gate.CANCELLED, gate.EXPIRED))
 		self.assertEqual(tuple(frappe.get_meta("Gate Request").get_field("status").options.split("\n")),
 		                 (gate.WAITING, gate.ALLOWED, gate.REFUSED, gate.NO_ANSWER))
-		self.assertEqual((field_v1.GUARD_ROLE, gate.GUARD_ROLE, field_v1.VERSION, api.VERSION), ("Gate Guard", "Gate Guard", "1.7.0", "1.8.1"))
+		self.assertEqual((field_v1.GUARD_ROLE, gate.GUARD_ROLE, field_v1.VERSION, api.VERSION), ("Gate Guard", "Gate Guard", "1.8.0", "1.9.0"))
 		self.assertTrue(all(frappe.get_meta("Facility").has_field(d) for d in facilities.DAYS))
 
 	def test_phones_vehicles_and_days_are_cleaned(self):
@@ -212,7 +212,7 @@ class IntegrationTestGate(CommunityCase):
 		return self.call(api.new_gate_pass, self.token, **{"house": self.prop, "kind": "Visitor", "name": "Bilal Ahmed", "app_id": self.app_id("PASS"), **kw})
 
 	def test_a_pass_opens_the_gate_once_and_the_house_is_told(self):
-		self.assertEqual(self.guard["tabs"], {"readings": False, "jobs": False, "gate": True, "manage": False})
+		self.assertEqual(self.guard["tabs"], {"readings": False, "jobs": False, "gate": True, "manage": False, "review": False})
 		p = self.new_pass(mobile="0300-123 4567", vehicle="lea-1234", app_id="TST-PASS-SAME-1")
 		self.assertRegex(p["code"], r"^\d{6}$")
 		self.assertEqual((p["qr"], p["status"], p["vehicle"], p["phone"], p["recurring"]), (f"UMSGP:{SOC}:{p['code']}", "Active", "LEA1234", "03001234567", False))

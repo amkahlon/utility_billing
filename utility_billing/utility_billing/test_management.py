@@ -32,7 +32,7 @@ PWD = "Mgmt-Mode-4k!Zr8w"
 
 class UnitTestManagementRules(UnitTestCase):
 	def test_the_roles_and_the_records_agree(self):
-		self.assertEqual(field_v1.VERSION, "1.7.0")
+		self.assertEqual(field_v1.VERSION, "1.8.0")
 		self.assertEqual(field_v1.MANAGE_ROLES[-1], field_v1.BOARD_ROLE)
 		self.assertTrue(all(frappe.db.exists("Role", r) for r in field_v1.MANAGE_ROLES))
 		self.assertEqual(frappe.db.get_value("Role", "Board Member", "desk_access"), 0)  # no desk for a board member
@@ -89,9 +89,9 @@ class ManagementCase(BillingCase):
 
 class IntegrationTestManageTab(ManagementCase):
 	def test_the_manage_tab_is_for_the_management_roles(self):
-		self.assertEqual(self.gm["tabs"], {"readings": False, "jobs": False, "gate": False, "manage": True})  # a manager needs no field role
+		self.assertEqual(self.gm["tabs"], {"readings": False, "jobs": False, "gate": False, "manage": True, "review": True})  # a manager needs no field role
 		self.assertEqual(self.board["tabs"]["manage"], True)
-		self.assertEqual(self.gm["api_version"], "1.7.0")
+		self.assertEqual(self.gm["api_version"], "1.8.0")
 		with self.assertRaises(frappe.PermissionError):  # a manager has no jobs tab
 			self.call(field_v1.jobs, self.gm)
 		with self.assertRaises(field_v1.PhoneRefused):  # an officer isn't a manager, a reader or field staff

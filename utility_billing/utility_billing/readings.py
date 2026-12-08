@@ -643,21 +643,27 @@ def approve_kind(cycle: str, kind: str, note: str, limit: int = 200, outcome: st
 
 
 @frappe.whitelist()
-def correct_reading(name: str, present_reading: float, reason: str, outcome: str | None = None):
+def correct_reading(name: str, present_reading: float, reason: str, outcome: str | None = None, field: str = "present_reading"):
+	"""`field`: the register corrected, the total (import) reading, or a net meter's export reading (v1.8.0, from the phone)."""
+	if field not in ("present_reading", "present_export_reading"):
+		frappe.throw(_("Only the reading or the export reading can be corrected."))
 	r = _review_doc(name, ("Flagged", "Valid"))
 	if len(cstr(reason).strip()) < 5:
 		frappe.throw(_("Give the reason for the correction (at least 5 characters)."))
 	if frappe.utils.cint(r.smart_meter) and not frappe.utils.cint(r.smart_meter_mute):
 		frappe.throw(_("This is a smart meter's reading from the MDM: it isn't corrected by hand. Ask for a re-read; if the meter isn't "
 		               "communicating, tick Not Communicating on the reading and enter the meter reader's reading."))
-	r.corrected_from = r.present_reading
+	if field == "present_export_reading" and not frappe.utils.cint(r.net_metering):
+		frappe.throw(_("This meter has no export register."))
+	r.corrected_from = r.present_reading if field == "present_reading" else r.corrected_from
 	# the office's value replaces the phone's: what the phone said about how the value was read no longer applies (increment 82; a
 	# corrected phone reading stayed flagged for "the reader typed..." and needed a second approval). A meter number that differed
 	# or a reading taken far away still stands.
 	r.phone_review_note = "\n".join(x for x in cstr(r.phone_review_note).split("\n")
 	                                if x.strip() and not any(m in x for m in PHONE_VALUE_MARKS)) or None
-	r.correction_reason = reason.strip()
-	r.present_reading = flt(present_reading)
+	r.correction_reason = reason.strip() if field == "present_reading" else _("Export reading {0} corrected to {1}: {2}").format(
+		flt(r.present_export_reading), flt(present_reading), reason.strip())[:140]
+	r.set(field, flt(present_reading))
 	r.exception_code = None
 	r.reading_date = r.reading_date or nowdate()
 	_mark_reviewed(r, outcome=_outcome(outcome, "Data error"))

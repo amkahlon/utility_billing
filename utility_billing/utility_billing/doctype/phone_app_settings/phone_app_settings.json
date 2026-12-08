@@ -34,7 +34,9 @@
   "photo_quality",
   "photos_wifi_only",
   "sb_archive",
-  "server_photo_months"
+  "server_photo_months",
+  "sb_resident",
+  "resident_min_app_version"
  ],
  "fields": [
   {
@@ -224,11 +226,22 @@
    "label": "Send a Reading to Review When Peak and Off-Peak Don't Add Up",
    "default": "1",
    "description": "Where peak and off-peak are read: their units differ from the total's units by more than 2% (and 2 units)."
+  },
+  {
+   "fieldname": "sb_resident",
+   "fieldtype": "Section Break",
+   "label": "Resident App"
+  },
+  {
+   "fieldname": "resident_min_app_version",
+   "fieldtype": "Data",
+   "label": "Oldest Resident App Version Allowed",
+   "description": "For example 1.16. A phone with an older version is asked to update the app before it goes on; the resident stays signed in. Empty: every version is allowed. Applies to every society on this server."
   }
  ],
  "issingle": 1,
  "links": [],
- "modified": "2026-12-02 22:00:00.000000",
+ "modified": "2026-12-08 18:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Phone App Settings",

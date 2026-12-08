@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+{#- v1.8.0 (APP-19, M5): the resident app's privacy policy, public, English then Urdu. Text: utility_billing/resident_policy.py -#}
+<html lang="en">
+<head>
+	<meta charset="utf-8">
+	<meta name="viewport" content="width=device-width, initial-scale=1">
+	<title>Privacy policy: Utility Smart Resident</title>
+	<meta name="description" content="How the Utility Smart Resident app handles your information.">
+	<link rel="icon" href="/assets/utility_billing/images/smart-ums-favicon.png">
+	<style>
+		body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Arial, sans-serif; color: #1e293b; background: #f8fafc; line-height: 1.6; }
+		main { max-width: 720px; margin: 0 auto; padding: 32px 20px 48px; }
+		h1 { font-size: 26px; margin: 0 0 4px; }
+		h2 { font-size: 18px; margin: 28px 0 6px; }
+		p { margin: 0 0 10px; }
+		.meta { color: #64748b; font-size: 14px; margin-bottom: 8px; }
+		.lang { font-size: 14px; margin-bottom: 24px; }
+		.lang a { color: #1d4ed8; }
+		section.ur { direction: rtl; text-align: right; font-family: "Noto Nastaliq Urdu", "Jameel Noori Nastaleeq", "Urdu Typesetting", Tahoma, serif;
+		             line-height: 2.1; border-top: 1px solid #e2e8f0; margin-top: 40px; padding-top: 24px; }
+		section.ur h1 { font-size: 24px; }
+		footer { border-top: 1px solid #e2e8f0; margin-top: 40px; padding-top: 20px; font-size: 15px; }
+		.society { margin-bottom: 14px; }
+		.society b { display: block; }
+	</style>
+</head>
+<body>
+<main>
+	<section class="en" lang="en">
+		<h1>Privacy policy</h1>
+		<div class="meta">Utility Smart Resident app · Last updated {{ updated }}</div>
+		<div class="lang"><a href="#urdu">اردو میں پڑھیں</a></div>
+		{% for title, body in en %}
+		<h2>{{ title }}</h2>
+		{% for p in body %}<p>{{ p }}</p>{% endfor %}
+		{% endfor %}
+	</section>
+	<section class="ur" id="urdu" lang="ur" dir="rtl">
+		<h1>رازداری کی پالیسی</h1>
+		<div class="meta">یوٹیلیٹی اسمارٹ ریزیڈنٹ ایپ · آخری تبدیلی <bdi dir="ltr">{{ updated }}</bdi></div>
+		{% for title, body in ur %}
+		<h2>{{ title }}</h2>
+		{% for p in body %}<p>{{ p }}</p>{% endfor %}
+		{% endfor %}
+	</section>
+	{% if societies %}
+	<footer>
+		<h2>Your society's office · آپ کی سوسائٹی کا دفتر</h2>
+		{% for s in societies %}
+		<div class="society">
+			<b>{{ s.society_name }}</b>
+			{% if s.address %}<div>{{ s.address }}</div>{% endif %}
+			{% if s.phone %}<div>Phone: {{ s.phone }}</div>{% endif %}
+			{% if s.email %}<div>Email: {{ s.email }}</div>{% endif %}
+			{% if s.office_hours %}<div>Office hours: {{ s.office_hours }}</div>{% endif %}
+		</div>
+		{% endfor %}
+	</footer>
+	{% endif %}
+</main>
+</body>
+</html>

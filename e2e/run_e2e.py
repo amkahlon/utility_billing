@@ -2753,7 +2753,7 @@ def t_field_jobs(d: Desk):
 		r = _rq.post(f"{api}.login", headers={"Host": SITE}, data={"usr": EMAIL["fld"], "pwd": pw, "device_id": f"QA115-{RUN}", "device_name": "Test phone"})
 		signed = ok(r, "the field staff member signs in")
 		token = signed["token"]
-		eq((signed["tabs"], signed["policy"]["jobs_refresh_minutes"]), ({"readings": False, "jobs": True, "gate": False, "manage": False}, 5), "the jobs tab, and how often to ask for jobs")
+		eq((signed["tabs"], signed["policy"]["jobs_refresh_minutes"]), ({"readings": False, "jobs": True, "gate": False, "manage": False, "review": False}, 5), "the jobs tab, and how often to ask for jobs")
 		eq(phone("sync_down", token).status_code, 403, "the readings tab's calls are refused")
 		# the desk registers a complaint and gives it to the crew: a job on the crew's phones
 		c = desk.save_doc({"doctype": "Complaint", "connection": conn, "society": soc, "department": electricity, "complaint_type": street, "source": "Phone"})
@@ -3908,7 +3908,7 @@ def t_facility_and_gate(d: Desk):
 		d.save_doc(dict(d.get("User", EMAIL["guard"]), new_password=pw))
 		signed = ok(phone("login", usr=EMAIL["guard"], pwd=pw, device_id=f"QA122-G-{RUN}", device_name="Gate phone"), "the guard signs in")
 		gt = signed["token"]
-		eq(signed["tabs"], {"readings": False, "jobs": False, "gate": True, "manage": False}, "the gate tab only")
+		eq(signed["tabs"], {"readings": False, "jobs": False, "gate": True, "manage": False, "review": False}, "the gate tab only")
 		sync = ok(phone("gate_sync", gt, society=soc), "the guard's list")
 		eq((any(x["code"] == p["code"] for x in sync["passes"]), any(h["house"] == house for h in sync["houses"])), (True, True), "the pass and the houses are on the phone")
 		res = ok(phone("gate_events", gt, society=soc, events=[{"event_id": f"QA122-IN-{RUN}-1", "action": "in", "code": p["code"]}]), "an entry")["results"][0]

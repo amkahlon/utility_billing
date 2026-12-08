@@ -9,7 +9,7 @@ import io
 from unittest.mock import patch
 
 import frappe
-from frappe.tests import UnitTestCase
+from frappe.tests import IntegrationTestCase, UnitTestCase
 from PIL import Image
 
 from utility_billing.api import resident_v1 as api
@@ -54,7 +54,7 @@ class UnitTestResidentRules(UnitTestCase):
 		self.assertFalse(notify_engine.accepts("App", {"notify_app": 1, "app_installed": 0}))
 		self.assertNotIn("outage.notice", resident_notices.MUTABLE)
 		self.assertIn("reminder.due", resident_notices.MUTABLE)
-		self.assertEqual(api.VERSION, "1.8.1")
+		self.assertEqual(api.VERSION, "1.9.0")
 
 
 class ResidentCase(BillingCase):
@@ -601,3 +601,64 @@ class IntegrationTestAppRequestsOfDecember4(ResidentCase):
 		frappe.db.sql("""update `tabService Document Template` set mandatory = 1 where document_name = 'Load details' and parenttype = 'Service Request Type'""")
 		load_details_optional.execute()
 		self.assertEqual(frappe.db.get_value("Service Document Template", {"document_name": "Load details", "parent": kinds["Load change"]["id"]}, "mandatory"), 0)
+
+
+class IntegrationTestMinimumAppVersion(IntegrationTestCase):
+	"""M2 (v1.8.0): an app older than the server's oldest allowed version is told to update (426, UpdateRequired); a call without the
+	header is never refused; society_info gives the minimum so the app can check it before signing in."""
+
+	def setUp(self):
+		frappe.db.set_single_value("Phone App Settings", "resident_min_app_version", "1.16")
+		frappe.clear_document_cache("Phone App Settings", "Phone App Settings")
+		self.addCleanup(frappe.clear_document_cache, "Phone App Settings", "Phone App Settings")
+
+	def test_versions_compare_number_by_number(self):
+		self.assertEqual(api._version("1.16"), (1, 16, 0))
+		self.assertEqual(api._version("v1.16.2 (18)"), (1, 16, 2))
+		self.assertLess(api._version("1.9"), api._version("1.16"))
+		self.assertEqual(api._version(""), ())
+		self.assertEqual(api.UpdateRequired.http_status_code, 426)
+
+	def test_an_older_app_is_told_to_update(self):
+		for old in ("1.15", "1.15.9", "1.9.0"):
+			with self.assertRaises(api.UpdateRequired):
+				api.check_version(old)
+		for ok in ("1.16", "1.16.0", "1.17.1", "2.0", "", "unknown"):
+			api.check_version(ok)  # nothing raised; no header or an unreadable one is never refused
+		api.check_version()  # outside a request: nothing to compare
+		self.assertEqual(api.society_info(device_id="PHONE-M2")["min_app_version"], "1.16")
+
+	def test_no_minimum_allows_every_version(self):
+		frappe.db.set_single_value("Phone App Settings", "resident_min_app_version", "")
+		frappe.clear_document_cache("Phone App Settings", "Phone App Settings")
+		api.check_version("0.1")
+		self.assertIsNone(api.society_info(device_id="PHONE-M2")["min_app_version"])
+
+
+class IntegrationTestPrivacyPage(ResidentCase):
+	"""APP-19, M5 (v1.8.0): /resident-privacy is public, English then Urdu, the app's own text, with the offices of the societies that
+	offer the resident app at the foot."""
+
+	def test_the_policy_page_is_public_and_bilingual(self):
+		from frappe.utils import set_request  # noqa: PLC0415
+		from frappe.website.serve import get_response  # noqa: PLC0415
+
+		from utility_billing.utility_billing import resident_policy  # noqa: PLC0415
+
+		self.assertEqual(len(resident_policy.EN), len(resident_policy.UR))
+		frappe.db.set_value("Society", SOC, "phone", "042-1111111")
+		frappe.set_user("Guest")
+		try:
+			set_request(method="GET", path="resident-privacy")
+			response = get_response()
+		finally:
+			frappe.set_user("Administrator")
+			frappe.local.request = None
+		self.assertEqual(response.status_code, 200)
+		html = frappe.safe_decode(response.get_data())
+		for title, _body in resident_policy.EN + resident_policy.UR:
+			self.assertIn(frappe.utils.escape_html(title), html)
+		self.assertIn('dir="rtl"', html)
+		self.assertIn("Anthropic", html)
+		self.assertIn(frappe.db.get_value("Society", SOC, "society_name"), html)
+		self.assertIn("042-1111111", html)

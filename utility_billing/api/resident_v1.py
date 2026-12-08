@@ -14,6 +14,7 @@ Changes stay backward compatible within v1; a breaking change gets resident_v2 b
 import base64
 import functools
 import hashlib
+import re
 import time
 
 import frappe
@@ -25,15 +26,46 @@ from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 from utility_billing.utility_billing import urdu
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
 BILL_MONTHS = 12
 
 
+class UpdateRequired(frappe.ValidationError):
+	"""M2 (v1.8.0): the phone's app is older than the oldest version this server allows (Phone App Settings, Resident App). The app
+	sees HTTP 426 or exc_type "UpdateRequired", shows "Update the app" over everything, keeps the resident signed in and keeps its
+	outbox waiting."""
+
+	http_status_code = 426
+
+
 def _refuse(message):
 	frappe.throw(message, exc=PhoneRefused, title=_("Not allowed"))
+
+
+def _version(text) -> tuple:
+	""""1.16" -> (1, 16, 0): compared number by number, so 1.9 < 1.16 < 1.16.1."""
+	parts = [int(x) for x in re.findall(r"\d+", cstr(text))[:3]]
+	return tuple(parts + [0] * (3 - len(parts))) if parts else ()
+
+
+def min_app_version() -> str:
+	return cstr(frappe.get_cached_doc("Phone App Settings").get("resident_min_app_version")).strip()
+
+
+def check_version(header=None):
+	"""Refuse a call from an app older than the minimum. A call without X-App-Version (an older app that doesn't send it, the portal,
+	a test) is never refused: the app also checks min_app_version from society_info itself."""
+	if header is None:
+		if getattr(frappe.local, "request", None) is None:
+			return
+		header = frappe.get_request_header("X-App-Version")
+	have, need = _version(header), _version(min_app_version())
+	if have and need and have < need:
+		frappe.throw(_("This version of the app is too old. Update it from the Play Store to go on; you stay signed in."),
+		             exc=UpdateRequired, title=_("Update the app"))
 
 
 def _ok_module(society):
@@ -67,6 +99,7 @@ def endpoint(fn):
 	@functools.wraps(fn)
 	def guarded(**kwargs):
 		kwargs.pop("cmd", None)
+		check_version()
 		in_request = getattr(frappe.local, "request", None) is not None
 		token = (frappe.get_request_header(TOKEN_HEADER) if in_request else None) or kwargs.get("resident_token")
 		kwargs.pop("resident_token", None)
@@ -86,6 +119,7 @@ def guest(fn):
 	@functools.wraps(fn)
 	def limited(**kwargs):
 		kwargs.pop("cmd", None)
+		check_version()
 		if not _rate_ok("guest:" + (cstr(kwargs.get("device_id")).strip() or cstr(getattr(frappe.local, "request_ip", "")))):
 			frappe.throw(_("Too many tries from this phone; wait a minute."))
 		return fn(**kwargs)
@@ -116,7 +150,8 @@ def _society_card(society):
 def society_info(society=None, device_id=None):
 	"""The societies on this server that offer the resident app, or one of them: name, logo and the office's contacts."""
 	names = [society] if society else frappe.get_all("Society", pluck="name")
-	return {"api_version": VERSION, "societies": [_society_card(s) for s in names if frappe.db.exists("Society", s) and not R.module_refusal(s)]}
+	return {"api_version": VERSION, "min_app_version": min_app_version() or None,
+	        "societies": [_society_card(s) for s in names if frappe.db.exists("Society", s) and not R.module_refusal(s)]}
 
 
 @endpoint

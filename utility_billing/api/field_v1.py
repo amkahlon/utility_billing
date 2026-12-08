@@ -35,11 +35,11 @@ from frappe.auth import get_login_attempt_tracker
 from frappe.utils import add_days, add_months, cint, cstr, flt, get_datetime, get_first_day, getdate, now_datetime
 from frappe.utils.password import check_password
 
-from utility_billing.utility_billing import readcache, readings
+from utility_billing.utility_billing import readcache, readings, rights
 from utility_billing.utility_billing import reading_engine as engine
 from utility_billing.utility_billing import urdu
 
-VERSION = "1.7.0"
+VERSION = "1.8.0"
 ROLE = "Meter Reader"
 FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
 GUARD_ROLE = "Gate Guard"  # v1.6: the gate's guards, who check passes and keep the gate log
@@ -58,6 +58,10 @@ UNIVERSAL = "UNIVERSAL"  # increment 71: for a meter without a profile of its ow
 UNIVERSAL_FROM_APP = (0, 3, 0)
 TRANSFORMERS_FROM_APP = (0, 4, 0)  # increment 76: transformer and feeder check meters are sent to apps that know them apart
 PHOTO_KINDS = ("Display", "Meter", "Serial", "Abnormal", "Other")
+# v1.8.0: meter replacement from the phone, filed as the society's Meter change request (Smart Field spec section 24)
+REPLACE_REASONS = ("Damaged", "Burnt", "Stuck", "Upgrade", "Other")
+REPLACE_PHOTO_KINDS = ("Old meter display", "New meter display", "New meter nameplate")
+OPEN_REQUEST = ("Open", "In Progress")
 PHOTO_MAX = 6 * 1024 * 1024
 RATE_PER_MINUTE = 240
 TXN = re.compile(r"[0-9A-Za-z-]{16,64}")
@@ -213,7 +217,8 @@ def tabs_of(user) -> dict:
 	return {"readings": ROLE in roles and licensing.module_on(licensing.METER_APP),
 	        "jobs": FIELD_ROLE in roles and licensing.module_on(licensing.COMPLAINTS),
 	        "gate": GUARD_ROLE in roles and gate.any_on(),
-	        "manage": bool(roles & set(MANAGE_ROLES))}  # v1.7: an app that doesn't know the key ignores it
+	        "manage": bool(roles & set(MANAGE_ROLES)),  # v1.7: an app that doesn't know the key ignores it
+	        "review": bool(roles & set(MANAGE_ROLES)) and rights.can("readings.view", user)}  # v1.8.0: the supervisor's review screen
 
 
 def _require_access(user, not_staff) -> dict:
@@ -455,6 +460,23 @@ def _learned(meter) -> dict:
 	return {k: cint(v) for k, v in data.items() if isinstance(v, int | float | str) and 0 <= cint(v) <= 6}
 
 
+LEARN_GPS_M = 30  # v1.8.0: a reading's GPS fix at least this good gives a place with no location its location
+
+
+def _learn_location(doctype: str, name: str | None, p, session: str) -> None:
+	"""A Property, Transformer or Feeder with no location takes it from an applied reading taken there with a good GPS fix (Smart Field's
+	route map, v1.8.0). A location already set is never changed; the record's timeline says where the location came from."""
+	lat, lng, acc = flt(p.latitude), flt(p.longitude), flt(p.gps_accuracy_m)
+	if not name or not lat or not lng or not 0 < acc <= LEARN_GPS_M or not (-90 <= lat <= 90 and -180 <= lng <= 180):
+		return
+	have = frappe.db.get_value(doctype, name, ["latitude", "longitude"], as_dict=True)
+	if not have or flt(have.latitude) or flt(have.longitude):
+		return
+	frappe.db.set_value(doctype, name, {"latitude": lat, "longitude": lng})
+	frappe.get_doc(doctype, name).add_comment("Info", _("Location {0}, {1} taken from reading {2} (GPS within {3} m).").format(
+		round(lat, 6), round(lng, 6), session, round(acc)))
+
+
 def _learn_display(meter: str, values) -> None:
 	"""What this meter's display showed, kept on the Meter: the decimals of each value read or typed with a point. A value without
 	a point says nothing (a reader may leave the decimals off). The latest sighting wins."""
@@ -636,6 +658,10 @@ def _submit_transformer(device, p, txn, request_hash):
 	fr.name = txn
 	fr.insert(ignore_permissions=True)
 	frappe.db.set_value("Check Meter Reading", r.name, "field_reading", fr.name, update_modified=False)
+	if r.transformer:
+		_learn_location("Transformer", r.transformer, p, fr.name)
+	else:
+		_learn_location("Feeder", r.feeder, p, fr.name)
 	if not p.exception_code:
 		_learn_display(r.meter, values)
 	return out
@@ -707,11 +733,15 @@ def sync_down(device):
 			"done": {"reading_date": str(r.reading_date), "present_reading": flt(r.present_reading), "exception_code": r.exception_code,
 			         "source": r.source, "txn_id": r.field_reading} if (r.reading_date or r.exception_code) else None,
 		})
+	open_changes = _open_meter_changes([r.connection for r in rows])
+	for a in assignments:
+		a["open_meter_change"] = open_changes.get(a["reference_no"])
 	if _app_version(device.get("app_version")) >= TRANSFORMERS_FROM_APP:
 		assignments += _transformer_assignments(device.user, by_name.get(UNIVERSAL), conf)
 	frappe.db.set_value("Reader Phone", device.name, {"last_list_at": now_datetime(), "last_list_count": len(assignments)}, update_modified=False)
 	return {
 		"server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "tabs": device.tabs, "assignments": assignments,
+		"can_replace_meter": True,  # v1.8.0: every reader may file a meter change from the phone; the Billing Manager approves it
 		"profiles": [profile_view(p) for p in profiles],
 		"exception_codes": [{**c, "code_ur": urdu.ur(c.code), "description_ur": urdu.ur(c.description)}  # v1.7.9: Urdu beside the English
 		                    for c in frappe.get_all("Reading Exception Code", filters={"enabled": 1}, fields=["code", "description"], order_by="code")],
@@ -829,6 +859,7 @@ def submit_reading(device, reading=None):
 	fr.name = txn
 	fr.insert(ignore_permissions=True)
 	frappe.db.set_value("Meter Reading", r.name, "field_reading", fr.name, update_modified=False)
+	_learn_location("Property", r.property, p, fr.name)
 	if not p.exception_code:
 		_learn_display(r.meter, values)
 	frappe.get_doc("Reading Cycle", r.reading_cycle).refresh_counts()
@@ -875,6 +906,8 @@ def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=N
 	(same SHA-256) is acknowledged, not stored twice. The display photo of the total (import) register becomes the reading's photo,
 	that of a net meter's total export its export photo; both are printed on the bill. A retaken photo replaces the earlier one."""
 	_need(device, "readings")
+	if kind in REPLACE_PHOTO_KINDS:
+		return _replacement_photo(device, txn_id, kind, sha256, content_b64)
 	if not txn_id or not frappe.db.exists("Phone Reading Session", txn_id):
 		frappe.throw(_("Send the reading before its photographs."), frappe.DoesNotExistError)
 	fr = frappe.get_doc("Phone Reading Session", txn_id)
@@ -917,6 +950,308 @@ def upload_photo(device, txn_id=None, kind="Display", sha256=None, register_id=N
 			"Meter Reading", fr.meter_reading, "reading_cycle"), "status") != "Closed":
 		frappe.db.set_value("Meter Reading", fr.meter_reading, target, file.file_url, update_modified=False)
 	return {"txn_id": fr.name, "sha256": digest, "file_url": file.file_url, "duplicate": False}
+
+
+# ---------------------------------------------------------------- meter replacement (v1.8.0)
+def _open_meter_changes(connections) -> dict:
+	"""Each account's open Meter change request, as {name, status}: the phone sends no second one."""
+	if not connections:
+		return {}
+	out = {}
+	for r in frappe.get_all("Service Request", filters={"connection": ["in", list(set(connections))], "kind": "Meter change",
+	                                                    "status": ["in", OPEN_REQUEST]}, fields=["name", "connection", "current_step"]):
+		step = frappe.db.get_value("Service Request Step", {"parent": r.name, "idx": r.current_step}, "step_kind") if r.current_step else None
+		out[r.connection] = {"name": r.name, "status": "Waiting approval" if step == "Approval" else "In progress"}
+	return out
+
+
+def _new_meter(serial, old):
+	"""The new meter by its serial number: one in the society's store, or, if the store doesn't know it, made like the old meter."""
+	serial = cstr(serial).strip().upper()[:140]
+	if not serial:
+		frappe.throw(_("Give the new meter's number."))
+	if serial == old.name:
+		frappe.throw(_("The new meter's number is the old meter's."))
+	m = frappe.db.get_value("Meter", serial, ["name", "society", "status", "current_connection"], as_dict=True)
+	if m:
+		if m.society != old.society:
+			frappe.throw(_("Meter {0} belongs to another society.").format(serial), Conflict)
+		if m.current_connection or m.status not in ("In Store", "Issued"):
+			frappe.throw(_("Meter {0} is {1}; it can't be put on this account.").format(serial, _(m.status)), Conflict)
+		return m.name
+	new = frappe.get_doc({"doctype": "Meter", "serial_no": serial, "society": old.society, "utility": old.utility, "meter_type": old.meter_type,
+	                      "make": old.make, "digits": old.digits, "multiplier": old.multiplier or 1, "registers": old.registers,
+	                      "meter_profile": old.meter_profile, "status": "In Store"})
+	new.insert(ignore_permissions=True)
+	return new.name
+
+
+@endpoint
+def meter_replacement(device, reading=None, old_meter=None, final_reading=None, final_export=None, old_unreadable=0, new_meter_serial=None,
+                      new_first_reading=None, new_first_export=None, reason=None, note=None, latitude=None, longitude=None, accuracy_m=None,
+                      captured_at=None, client_id=None):
+	"""A meter swapped on the round (v1.8.0): filed as the account's Meter change request with the field step already done, so the
+	Billing Manager's approval makes the change (the old meter closed at its final reading and the new one started, on the day of the
+	swap). `reading` is the assignment's Meter Reading; `old_meter` the number the phone shows, refused if the account's meter has
+	changed since. `captured_at` is when the swap was done (the phone may send it later). The same client_id sent again gets the same
+	request."""
+	_need(device, "readings")
+	client_id = cstr(client_id).strip()[:100]
+	if not TXN.fullmatch(client_id):
+		frappe.throw(_("The request has no valid client ID."))
+	key = f"field:{client_id}"
+	earlier = frappe.db.get_value("Service Request", {"app_request_id": key}, ["name", "owner"], as_dict=True)
+	if earlier:
+		if earlier.owner != device.user:
+			frappe.throw(_("Client ID {0} was already used by another phone.").format(client_id), Conflict)
+		return {"name": earlier.name, "status": _status_of(earlier.name)}
+	if not reading or not frappe.db.exists("Meter Reading", reading):
+		frappe.throw(_("This meter is no longer on the list. Refresh your assignments."), frappe.DoesNotExistError)
+	r = frappe.db.get_value("Meter Reading", reading, ["name", "connection", "assigned_reader", "society"], as_dict=True)
+	if r.assigned_reader != device.user:
+		frappe.throw(_("This meter has been given to another reader."), Conflict)
+	conn = frappe.get_doc("Connection", r.connection)
+	installed = [m.meter for m in conn.meters if not m.removed_on]
+	if not installed or cstr(old_meter).strip().upper() not in {x.upper() for x in installed}:
+		frappe.throw(_("The meter on this account is now {0}, not {1}. Refresh your assignments.").format(", ".join(installed) or "-", old_meter),
+		             Conflict)
+	old = frappe.get_doc("Meter", next(x for x in installed if x.upper() == cstr(old_meter).strip().upper()))
+	if reason not in REPLACE_REASONS:
+		frappe.throw(_("Choose the reason: {0}.").format(", ".join(REPLACE_REASONS)))
+	note = cstr(note).strip()[:500]
+	if reason == "Other" and not note:
+		frappe.throw(_("Say why the meter was replaced."))
+	unreadable = cint(old_unreadable)
+	if not unreadable and final_reading in (None, ""):
+		frappe.throw(_("Give the old meter's final reading, or say it couldn't be read."))
+	if new_first_reading in (None, "") or flt(new_first_reading) < 0:
+		frappe.throw(_("Give the new meter's first reading."))
+	if frappe.db.get_value("Service Request", {"connection": conn.name, "kind": "Meter change", "status": ["in", OPEN_REQUEST]}):
+		frappe.throw(_("A meter change is already open for this account."), Conflict)
+	taken, _clock_note = _reading_time(captured_at, None)
+	from utility_billing.utility_billing import servicereq  # noqa: PLC0415
+
+	servicereq.ensure_types(conn.society)
+	rtype = frappe.db.get_value("Service Request Type", {"society": conn.society, "kind": servicereq.METER, "enabled": 1})
+	if not rtype:
+		frappe.throw(_("The society has no Meter change request in use; ask the office."))
+	lat, lng, acc = flt(latitude), flt(longitude), flt(accuracy_m)
+	where = _(" at {0}, {1} (GPS within {2} m)").format(round(lat, 6), round(lng, 6), round(acc)) if lat and lng else ""
+	sr = frappe.get_doc({
+		"doctype": "Service Request", "request_type": rtype, "connection": conn.name, "requested_on": taken.date(), "effective_date": taken.date(),
+		"new_meter": _new_meter(new_meter_serial, old), "new_meter_reading": flt(new_first_reading),
+		"new_meter_export_reading": flt(new_first_export) or None, "old_meter_reading": 0 if unreadable else flt(final_reading),
+		"old_meter_export_reading": flt(final_export) or None, "old_meter_unreadable": unreadable,
+		"meter_reason": (f"{_(reason)}: {note}" if note else _(reason))[:140], "app_request_id": key,
+		"description": _("Meter {0} replaced on the round by {1} on {2}{3}.").format(old.name, device.user, taken.strftime("%d %b %Y %H:%M"), where),
+	})
+	sr.flags.ignore_permissions = True
+	sr.insert()
+	# the swap is done: the request's field step stands done, so the approval makes the change
+	field = [x for x in sr.steps if x.step_kind == "Field"]
+	if field and field[-1].idx == len(sr.steps):
+		field[-1].update({"status": "Done", "done_by": device.user, "done_on": taken, "reading": None if unreadable else flt(final_reading),
+		                  "latitude": lat or None, "longitude": lng or None, "remarks": _("Done on the round, from Smart Field")})
+		sr.flags.from_steps = True
+		sr.save(ignore_permissions=True)
+	if not old.meter_change_request:
+		frappe.db.set_value("Meter", old.name, "meter_change_request", sr.name)
+	return {"name": sr.name, "status": _status_of(sr.name)}
+
+
+def _status_of(name) -> str:
+	sr = frappe.db.get_value("Service Request", name, ["status", "current_step"], as_dict=True)
+	if sr.status in OPEN_REQUEST:
+		step = frappe.db.get_value("Service Request Step", {"parent": name, "idx": sr.current_step}, "step_kind") if sr.current_step else None
+		return "Waiting approval" if step == "Approval" else "In progress"
+	return sr.status
+
+
+def _replacement_photo(device, name, kind, sha256, content_b64):
+	"""A photo of a meter replacement filed from this phone, attached to its request (and listed with its documents)."""
+	sr = frappe.db.get_value("Service Request", name, ["name", "owner", "app_request_id"], as_dict=True) if name else None
+	if not sr or not cstr(sr.app_request_id).startswith("field:"):
+		frappe.throw(_("Send the meter replacement before its photographs."), frappe.DoesNotExistError)
+	if sr.owner != device.user:
+		frappe.throw(_("This request belongs to another reader."), frappe.PermissionError)
+	upload = frappe.request.files.get("file") if getattr(frappe.local, "request", None) is not None and frappe.request.files else None
+	content = upload.stream.read() if upload else (base64.b64decode(content_b64) if content_b64 else b"")
+	if not content or len(content) > PHOTO_MAX:
+		frappe.throw(_("Send one photograph of at most {0} MB.").format(PHOTO_MAX // (1024 * 1024)))
+	png = content[:8] == b"\x89PNG\r\n\x1a\n"
+	if content[:3] != b"\xff\xd8\xff" and not png:
+		frappe.throw(_("The photograph must be a JPEG or PNG image."))
+	digest = hashlib.sha256(content).hexdigest()
+	if sha256 and cstr(sha256).lower() != digest:
+		frappe.throw(_("The photograph arrived damaged; it will be sent again."))
+	slug = kind.lower().replace(" ", "-")
+	held = frappe.db.get_value("File", {"attached_to_doctype": "Service Request", "attached_to_name": sr.name,
+	                                    "file_name": ["like", f"%-{digest[:12]}.%"]}, "file_url")
+	if held:
+		return {"txn_id": sr.name, "sha256": digest, "file_url": held, "duplicate": True}
+	file = frappe.get_doc({"doctype": "File", "file_name": f"{sr.name}-{slug}-{digest[:12]}.{'png' if png else 'jpg'}",
+	                       "attached_to_doctype": "Service Request", "attached_to_name": sr.name, "is_private": 1, "content": content})
+	file.insert(ignore_permissions=True)
+	doc = frappe.get_doc("Service Request", sr.name)
+	doc.append("documents", {"document_name": kind, "file": file.file_url})
+	doc.flags.from_steps = True
+	doc.save(ignore_permissions=True)
+	return {"txn_id": sr.name, "sha256": digest, "file_url": file.file_url, "duplicate": False}
+
+
+# ---------------------------------------------------------------- the supervisor's review (v1.8.0, Smart Field spec section 17)
+REVIEW_ACTIONS = ("approve", "correct", "return")
+THUMB_SIDE, THUMB_MAX = 320, 25 * 1024
+EXPORT_REGISTER = "KWH_EXPORT"
+
+
+def _thumb_b64(file_name) -> str | None:
+	"""A small JPEG of a photo (320 px on the long side, under 25 KB), kept in the cache for a day."""
+	if not file_name:
+		return None
+	key = f"ums_review_thumb|{frappe.local.site}|{file_name}"
+	held = frappe.cache.get_value(key)
+	if held:
+		return held
+	from PIL import Image  # noqa: PLC0415
+
+	try:
+		import io  # noqa: PLC0415
+
+		img = Image.open(io.BytesIO(frappe.get_doc("File", file_name).get_content())).convert("RGB")
+		img.thumbnail((THUMB_SIDE, THUMB_SIDE))
+		out = b""
+		for quality in (70, 55, 40, 30):
+			buf = io.BytesIO()
+			img.save(buf, "JPEG", quality=quality, optimize=True)
+			out = buf.getvalue()
+			if len(out) <= THUMB_MAX:
+				break
+	except Exception:
+		return None
+	b64 = base64.b64encode(out).decode()
+	frappe.cache.set_value(key, b64, expires_in_sec=86400)
+	return b64
+
+
+def _reading_photos(r) -> list[dict]:
+	"""The photos of the reading's last phone session (or the reading's own photo): [{id, kind, register}], id being the File."""
+	rows, seen = [], set()
+	if r.field_reading:
+		for ph in frappe.get_all("Phone Reading Photo", filters={"parent": r.field_reading, "parenttype": "Phone Reading Session"},
+		                         fields=["kind", "register_id", "photo"], order_by="idx"):
+			f = frappe.db.get_value("File", {"file_url": ph.photo, "attached_to_doctype": "Phone Reading Session",
+			                                 "attached_to_name": r.field_reading}, "name")
+			if f and f not in seen:
+				seen.add(f)
+				rows.append({"id": f, "kind": ph.kind, "register": ph.register_id})
+	if r.photo and not rows:
+		f = frappe.db.get_value("File", {"file_url": r.photo}, "name")
+		if f:
+			rows.append({"id": f, "kind": "Display", "register": None})
+	return rows
+
+
+def _registers(r) -> list[dict]:
+	main = "KWH_IMPORT" if cint(r.net_metering) else "KWH_TOTAL"
+	known = flt(r.expected_high) > 0  # no range worked out: none sent, rather than 0 to 0
+	out = [{"register": main, "value": flt(r.present_reading) if r.present_reading is not None else None, "previous": flt(r.previous_reading),
+	        "expected_low": flt(r.expected_low) if known else None, "expected_high": flt(r.expected_high) if known else None}]
+	if cint(r.net_metering):
+		out.append({"register": EXPORT_REGISTER, "value": flt(r.present_export_reading), "previous": flt(r.previous_export_reading),
+		            "expected_low": None, "expected_high": None})
+	return out
+
+
+@endpoint
+def review_queue(device, cycle=None, society=None, route=None, code=None):
+	"""The flagged readings of the supervisor's societies, as the desk's review queue has them, for the phone (v1.8.0). Photos come as
+	a small thumbnail and a list to fetch with review_photo: the phone's token doesn't open private file links."""
+	from utility_billing.utility_billing import reading_review  # noqa: PLC0415
+
+	_need(device, "review")
+	q = reading_review.queue(cycle=cycle, society=society, route=route, code=code)
+	if not q.get("cycle"):
+		return {"cycle": None, "rows": [], "can_decide": rights.can("readings.review")}
+	extra = {x.name: x for x in frappe.get_all("Meter Reading", filters={"name": ["in", [r.name for r in q["rows"]] or [""]]},
+	                                            fields=["name", "net_metering", "present_export_reading", "previous_export_reading"])}
+	captured = dict(frappe.get_all("Phone Reading Session", filters={"name": ["in", [r.field_reading for r in q["rows"] if r.field_reading] or [""]]},
+	                               fields=["name", "captured_at"], as_list=True))
+	rows = []
+	for r in q["rows"]:
+		r.update(extra.get(r.name) or {})
+		photos = _reading_photos(r)
+		display = next((ph for ph in photos if ph["kind"] == "Display"), photos[0] if photos else None)
+		rows.append({
+			"name": r.name, "consumer": r.connection, "consumer_name": r.consumer_name, "house": r.house, "meter": r.meter, "route": r.route,
+			"status": r.status, "values": _registers(r), "units": flt(r.units), "flag": r.flag,
+			"flags": [x.strip() for x in cstr(r.checks).split("\n") if x.strip()], "exception_code": r.exception_code, "severity": r.severity,
+			"reader": r.reader, "captured_at": str(captured.get(r.field_reading) or r.reading_date or "") or None,
+			"consequence": r.consequence, "photo_thumb_b64": _thumb_b64(display["id"]) if display else None, "photos": photos,
+		})
+	return {"cycle": q["cycle"], "society": q["society"], "month_label": q["month_label"], "counts": q["counts"], "routes": q["routes"],
+	        "codes": q["codes"], "can_decide": q["can_decide"], "rows": rows}
+
+
+@endpoint
+def review_photo(device, name=None, photo_id=None):
+	"""One photo of a flagged reading in full, as base64 (v1.8.0)."""
+	_need(device, "review")
+	if not rights.can("readings.view"):
+		frappe.throw(_("You can't review readings."), frappe.PermissionError)
+	if not name or not frappe.db.exists("Meter Reading", name):
+		frappe.throw(_("This reading is no longer in the queue."), frappe.DoesNotExistError)
+	r = frappe.db.get_value("Meter Reading", name, ["name", "society", "connection", "field_reading", "photo"], as_dict=True)
+	from utility_billing.utility_billing import access  # noqa: PLC0415
+
+	access.check_society(r.society)
+	if access.blocks_of(society=r.society) and r.connection not in access.allowed_connections([r.connection]):
+		frappe.throw(_("This reading isn't in your blocks."), frappe.PermissionError)
+	if photo_id not in {ph["id"] for ph in _reading_photos(r)}:
+		frappe.throw(_("This photo isn't one of the reading's."), frappe.DoesNotExistError)
+	f = frappe.get_doc("File", photo_id)
+	return {"file_name": f.file_name, "content_b64": base64.b64encode(f.get_content()).decode()}
+
+
+@endpoint
+def review_action(device, name=None, action=None, reason=None, value=None, register=None, note=None, client_id=None):
+	"""The supervisor's decision on a flagged reading from the phone (v1.8.0): approve (an optional note), correct (value, and the
+	register when the reading has more than one; a reason) or return for a re-read (a reason; the meter goes back on the reader's
+	list). The desk's own decisions are used, so the rules and the review log are the same. The same client_id gets the same answer."""
+	_need(device, "review")
+	client_id = cstr(client_id).strip()[:100]
+	if not TXN.fullmatch(client_id):
+		frappe.throw(_("The decision has no valid client ID."))
+	key = f"ums_review_action|{frappe.local.site}|{device.user}|{client_id}"
+	held = frappe.cache.get_value(key)
+	if held:
+		return held
+	if action not in REVIEW_ACTIONS:
+		frappe.throw(_("Choose approve, correct or return."))
+	if not name or not frappe.db.exists("Meter Reading", name):
+		frappe.throw(_("This reading is no longer in the queue."), frappe.DoesNotExistError)
+	reason = cstr(reason).strip()
+	if action == "approve":
+		readings.approve_reading(name, cstr(note).strip() or reason or _("Approved on the phone"))
+	elif action == "return":
+		if len(reason) < 5:
+			frappe.throw(_("Say why the meter must be read again (at least 5 characters)."))
+		readings.request_reread(name, reason)
+	else:
+		if value in (None, ""):
+			frappe.throw(_("Give the corrected reading."))
+		r = frappe.db.get_value("Meter Reading", name, ["net_metering", "present_reading", "previous_reading", "present_export_reading",
+		                                                "previous_export_reading", "expected_low", "expected_high"], as_dict=True)
+		ids = [x["register"] for x in _registers(r)]
+		if not register and len(ids) > 1:
+			frappe.throw(_("Say which register is corrected: {0}.").format(", ".join(ids)))
+		register = register or ids[0]
+		if register not in ids:
+			frappe.throw(_("This reading has no register {0}.").format(register))
+		readings.correct_reading(name, flt(value), reason, field="present_export_reading" if register == EXPORT_REGISTER else "present_reading")
+	out = {"name": name, "status": frappe.db.get_value("Meter Reading", name, "status")}
+	frappe.cache.set_value(key, out, expires_in_sec=7 * 86400)
+	return out
 
 
 # ---------------------------------------------------------------- field jobs (increment 89)
