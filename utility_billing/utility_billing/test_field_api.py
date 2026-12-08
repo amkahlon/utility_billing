@@ -12,7 +12,7 @@ import hashlib
 
 import frappe
 from frappe.tests import IntegrationTestCase
-from frappe.utils import add_days, cstr, now_datetime, nowdate
+from frappe.utils import add_days, cstr, flt, now_datetime, nowdate
 from frappe.utils.password import update_password
 
 from utility_billing.api import field_v1
@@ -722,6 +722,26 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		photo_archive.daily()
 		self.assertEqual(frappe.db.get_value("Reading Cycle", self.cycle, "archive_status"), "Saved")
 		self.assertTrue(self.reading(self.solar).photo)
+
+	def test_a_place_with_no_location_learns_it_from_a_good_gps_reading(self):
+		# v1.8.0: Smart Field's route map. A good fix fills an empty location once; a poor fix or a set location changes nothing
+		prop = frappe.db.get_value("Connection", self.plain, "property")
+		frappe.db.set_value("Property", prop, {"latitude": 0, "longitude": 0})
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-loc-poor-0001", gps_accuracy_m=45, latitude=31.5, longitude=74.3))
+		self.assertEqual(flt(frappe.db.get_value("Property", prop, "latitude")), 0)
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-loc-good-0001", gps_accuracy_m=12, latitude=31.4511, longitude=74.2799))
+		self.assertEqual(tuple(flt(x) for x in frappe.db.get_value("Property", prop, ["latitude", "longitude"])), (31.4511, 74.2799))
+		self.assertTrue(frappe.db.exists("Comment", {"reference_doctype": "Property", "reference_name": prop, "content": ["like", "%txn-loc-good-0001%"]}))
+		self.call(field_v1.submit_reading, reading=self.session(self.plain, "txn-loc-again-001", gps_accuracy_m=5, latitude=31.46, longitude=74.29))
+		self.assertEqual(flt(frappe.db.get_value("Property", prop, "latitude")), 31.4511)  # never overwritten
+		# a transformer with no location learns it the same way
+		tx, check = self.transformer()
+		frappe.db.set_value("Transformer", tx, {"latitude": 0, "longitude": 0})
+		self.call(field_v1.submit_reading, reading={"txn_id": "txn-loc-tx-00001", "kind": "transformer", "reading": check, "captured_at": str(now_datetime()),
+		                                            "profile_id": "UNIVERSAL", "profile_version": 3, "latitude": 31.4521, "longitude": 74.2801,
+		                                            "gps_accuracy_m": 20, "app_version": "0.4.0",
+		                                            "values": [{"register_id": "KWH_TOTAL", "value": 5100, "source": "Manual"}]})
+		self.assertEqual(tuple(flt(x) for x in frappe.db.get_value("Transformer", tx, ["latitude", "longitude"])), (31.4521, 74.2801))
 
 	# ---- increment 76: transformer meters
 	def transformer(self):

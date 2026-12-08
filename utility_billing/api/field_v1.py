@@ -455,6 +455,23 @@ def _learned(meter) -> dict:
 	return {k: cint(v) for k, v in data.items() if isinstance(v, int | float | str) and 0 <= cint(v) <= 6}
 
 
+LEARN_GPS_M = 30  # v1.8.0: a reading's GPS fix at least this good gives a place with no location its location
+
+
+def _learn_location(doctype: str, name: str | None, p, session: str) -> None:
+	"""A Property, Transformer or Feeder with no location takes it from an applied reading taken there with a good GPS fix (Smart Field's
+	route map, v1.8.0). A location already set is never changed; the record's timeline says where the location came from."""
+	lat, lng, acc = flt(p.latitude), flt(p.longitude), flt(p.gps_accuracy_m)
+	if not name or not lat or not lng or not 0 < acc <= LEARN_GPS_M or not (-90 <= lat <= 90 and -180 <= lng <= 180):
+		return
+	have = frappe.db.get_value(doctype, name, ["latitude", "longitude"], as_dict=True)
+	if not have or flt(have.latitude) or flt(have.longitude):
+		return
+	frappe.db.set_value(doctype, name, {"latitude": lat, "longitude": lng})
+	frappe.get_doc(doctype, name).add_comment("Info", _("Location {0}, {1} taken from reading {2} (GPS within {3} m).").format(
+		round(lat, 6), round(lng, 6), session, round(acc)))
+
+
 def _learn_display(meter: str, values) -> None:
 	"""What this meter's display showed, kept on the Meter: the decimals of each value read or typed with a point. A value without
 	a point says nothing (a reader may leave the decimals off). The latest sighting wins."""
@@ -636,6 +653,10 @@ def _submit_transformer(device, p, txn, request_hash):
 	fr.name = txn
 	fr.insert(ignore_permissions=True)
 	frappe.db.set_value("Check Meter Reading", r.name, "field_reading", fr.name, update_modified=False)
+	if r.transformer:
+		_learn_location("Transformer", r.transformer, p, fr.name)
+	else:
+		_learn_location("Feeder", r.feeder, p, fr.name)
 	if not p.exception_code:
 		_learn_display(r.meter, values)
 	return out
@@ -829,6 +850,7 @@ def submit_reading(device, reading=None):
 	fr.name = txn
 	fr.insert(ignore_permissions=True)
 	frappe.db.set_value("Meter Reading", r.name, "field_reading", fr.name, update_modified=False)
+	_learn_location("Property", r.property, p, fr.name)
 	if not p.exception_code:
 		_learn_display(r.meter, values)
 	frappe.get_doc("Reading Cycle", r.reading_cycle).refresh_counts()
