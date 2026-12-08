@@ -743,6 +743,57 @@ class IntegrationTestFieldAPI(IntegrationTestCase):
 		                                            "values": [{"register_id": "KWH_TOTAL", "value": 5100, "source": "Manual"}]})
 		self.assertEqual(tuple(flt(x) for x in frappe.db.get_value("Transformer", tx, ["latitude", "longitude"])), (31.4521, 74.2801))
 
+	# ---- v1.8.0: meter replacement on the round
+	def replace(self, client_id="client-replace-0001", **more):
+		args = {"reading": self.reading(self.plain).name, "old_meter": "TST-FLD-M1", "final_reading": 3950, "new_meter_serial": "TST-FLD-NEW1",
+		        "new_first_reading": 0, "reason": "Burnt", "latitude": 31.4505, "longitude": 74.2787, "accuracy_m": 9,
+		        "captured_at": str(add_days(now_datetime(), -1)), "client_id": client_id, **more}
+		return self.call(field_v1.meter_replacement, **args)
+
+	def test_a_meter_replaced_on_the_round_changes_once_the_office_approves(self):
+		from utility_billing.utility_billing import servicereq  # noqa: PLC0415
+
+		self.assertRaises(field_v1.Conflict, self.replace, old_meter="SOMETHING-ELSE")  # the account's meter changed since the list
+		self.assertRaises(frappe.ValidationError, self.replace, reason="Lost")
+		self.assertRaises(frappe.ValidationError, self.replace, reason="Other")  # Other needs the note
+		out = self.replace()
+		self.assertEqual(out["status"], "Waiting approval")
+		self.assertEqual(self.replace(), out)  # sent again from the outbox: the same request
+		self.assertRaises(field_v1.Conflict, self.replace, client_id="client-replace-0002")  # one open meter change per account
+		sr = frappe.get_doc("Service Request", out["name"])
+		swap_day = add_days(nowdate(), -1)
+		self.assertEqual((sr.kind, sr.connection, sr.new_meter, sr.old_meter_reading, str(sr.effective_date)),
+		                 ("Meter change", self.plain, "TST-FLD-NEW1", 3950.0, str(swap_day)))
+		self.assertEqual(frappe.db.get_value("Meter", "TST-FLD-NEW1", ["meter_type", "status"]), ("Single Phase", "In Store"))
+		self.assertEqual([s.status for s in sr.steps], ["Pending", "Done"])
+		# the phone sees it on the account and sends no second one
+		down = self.call(field_v1.sync_down)
+		self.assertTrue(down["can_replace_meter"])
+		mine = next(a for a in down["assignments"] if a["reference_no"] == self.plain)
+		self.assertEqual(mine["open_meter_change"], {"name": sr.name, "status": "Waiting approval"})
+		# its photos go to the request
+		content = self.jpeg((90, 30, 30))
+		b64, digest = base64.b64encode(content).decode(), hashlib.sha256(content).hexdigest()
+		photo = self.call(field_v1.upload_photo, txn_id=sr.name, kind="Old meter display", sha256=digest, content_b64=b64)
+		self.assertFalse(photo["duplicate"])
+		self.assertTrue(self.call(field_v1.upload_photo, txn_id=sr.name, kind="Old meter display", sha256=digest, content_b64=b64)["duplicate"])
+		self.assertIn("Old meter display", [d.document_name for d in frappe.get_doc("Service Request", sr.name).documents])
+		self.assertRaises(frappe.PermissionError, self.call, field_v1.upload_photo, token=self.sign_in(user=OTHER_READER, device="PHONE-9"),
+		                  txn_id=sr.name, kind="New meter display", content_b64=b64)
+		# the Billing Manager approves: the old meter closes at its final reading on the day of the swap and the new one starts
+		servicereq.advance(sr.name, 1, remarks="Approved")
+		self.assertEqual(frappe.db.get_value("Service Request", sr.name, "status"), "Completed")
+		rows = {m.meter: m for m in frappe.get_doc("Connection", self.plain).meters}
+		self.assertEqual((str(rows["TST-FLD-M1"].removed_on), flt(rows["TST-FLD-M1"].end_reading)), (str(swap_day), 3950.0))
+		self.assertEqual((str(rows["TST-FLD-NEW1"].installed_on), flt(rows["TST-FLD-NEW1"].start_reading)), (str(swap_day), 0.0))
+		self.assertIsNone(next(a for a in self.call(field_v1.sync_down)["assignments"] if a["reference_no"] == self.plain)["open_meter_change"])
+
+	def test_a_meter_in_use_elsewhere_is_not_taken(self):
+		self.assertRaises(field_v1.Conflict, self.replace, new_meter_serial=frappe.db.get_value("Connection", self.solar, "current_meter"))
+		self.assertRaises(frappe.ValidationError, self.replace, final_reading=None)  # the final reading, or "couldn't be read"
+		out = self.replace(final_reading=None, old_unreadable=1, client_id="client-replace-0003")
+		self.assertEqual(frappe.db.get_value("Service Request", out["name"], "old_meter_unreadable"), 1)
+
 	# ---- increment 76: transformer meters
 	def transformer(self):
 		"""A transformer with its check meter, put on the reader's route and into the cycle."""
