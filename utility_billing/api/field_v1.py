@@ -32,11 +32,12 @@ from datetime import timedelta
 import frappe
 from frappe import _
 from frappe.auth import get_login_attempt_tracker
-from frappe.utils import add_days, cint, cstr, flt, get_datetime, getdate, now_datetime
+from frappe.utils import add_days, add_months, cint, cstr, flt, get_datetime, get_first_day, getdate, now_datetime
 from frappe.utils.password import check_password
 
 from utility_billing.utility_billing import readcache, readings
 from utility_billing.utility_billing import reading_engine as engine
+from utility_billing.utility_billing import urdu
 
 VERSION = "1.7.0"
 ROLE = "Meter Reader"
@@ -490,6 +491,36 @@ def _expected(row):
 	return {"low": flt(rng[1]) / m, "high": flt(rng[2]) / m}
 
 
+TYPICAL_HIGH = 3  # v1.7.9: with no history, a reading above 3 times the category's typical use is questioned on the phone
+
+
+def _typical(cycle) -> dict:
+	"""{consumer category: median monthly units} of the cycle's society and utility over the 3 months before it, and {None: the
+	median of all}: the expected use of a meter with no history of its own (v1.7.9, Smart Field test: 99,999 against 500 passed
+	unquestioned on a new meter). From this system's actual readings, else from the previous system's bills."""
+	import statistics  # noqa: PLC0415
+
+	since = add_months(get_first_day(cycle.billing_month), -3)
+	args = {"soc": cycle.society, "utility": cycle.utility, "a": since, "z": get_first_day(cycle.billing_month)}
+	rows = frappe.db.sql("""select c.consumer_category cat, r.units from `tabMeter Reading` r join `tabConnection` c on c.name = r.connection
+	                        where r.society = %(soc)s and c.utility = %(utility)s and r.billing_month >= %(a)s and r.billing_month < %(z)s
+	                          and r.status in ('Valid', 'Approved') and r.consumption_type = 'Actual' and r.units > 0""", args, as_dict=True) 		or frappe.db.sql("""select c.consumer_category cat, l.units from `tabLegacy Bill` l join `tabConnection` c on c.name = l.connection
+	                        where l.society = %(soc)s and c.utility = %(utility)s and l.billing_month >= %(a)s and l.billing_month < %(z)s
+	                          and l.units > 0""", args, as_dict=True)
+	by = {}
+	for r in rows:
+		by.setdefault(r.cat, []).append(flt(r.units))
+		by.setdefault(None, []).append(flt(r.units))
+	return {cat: statistics.median(units) for cat, units in by.items() if len(units) >= 3}
+
+
+def _by_category(row, typical, categories):
+	t = typical.get(categories.get(row.connection)) or typical.get(None)
+	if not t:
+		return None
+	return {"low": 0.0, "high": flt(t * TYPICAL_HIGH / (flt(row.multiplier) or 1), 2), "basis": "category"}
+
+
 def _previous_registers(rows) -> dict:
 	"""{reading: {register_id: value}}: every register of the meter's last phone session before this one, for the registers that
 	don't feed billing (peak, off-peak, kVArh...). Two queries for the whole route."""
@@ -544,7 +575,7 @@ def _transformer_assignments(user, profile, conf) -> list:
 			"kind": "transformer", "reading": r.name, "cycle": r.reading_cycle, "billing_month": str(r.billing_month)[:7], "society": r.society,
 			"reference_no": r.transformer or r.feeder or r.meter, "consumer_name": r.measures or r.meter, "address": place.get("location") or "",
 			"latitude": flt(place.get("latitude")) or None, "longitude": flt(place.get("longitude")) or None,
-			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"),
+			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"), "meter_type_ur": urdu.ur(meter.get("meter_type")),
 			"profile_id": profile.name, "digits": cint(meter.get("digits")) or engine.DEFAULT_DIGITS, "multiplier": flt(r.multiplier) or 1,
 			"net_metering": False, "status": "Pending" if r.status == "Pending" else "Valid",
 			"previous": {"present_reading": flt(r.previous_reading), "present_export_reading": 0.0}, "previous_registers": {},
@@ -639,10 +670,16 @@ def sync_down(device):
 	for cycle_name in dict.fromkeys(r.reading_cycle for r in rows):
 		cycle = frappe.db.get_value("Reading Cycle", cycle_name, ["name", "society", "utility", "billing_month", "status"], as_dict=True)
 		in_cycle = [r for r in rows if r.reading_cycle == cycle_name]
+		typical = None
+		categories = dict(frappe.get_all("Connection", filters={"name": ["in", [r.connection for r in in_cycle] or ["-"]]},
+		                                 fields=["name", "consumer_category"], as_list=True))
 		with readcache.for_cycle(cycle):
 			readcache.prime([r.connection for r in in_cycle], history=True)
 			for r in in_cycle:
 				expected[r.name] = _expected(r)
+				if expected[r.name] is None and not cint(r.net_metering):
+					typical = _typical(cycle) if typical is None else typical
+					expected[r.name] = _by_category(r, typical, categories)
 	assignments = []
 	for r in rows:
 		meter, prop = meters.get(r.meter) or frappe._dict(), props.get(r.property) or frappe._dict()
@@ -655,7 +692,7 @@ def sync_down(device):
 			"reference_no": r.connection, "consumer_name": r.consumer_name,
 			"address": " ".join(x for x in (prop.get("property_no"), prop.get("block"), prop.get("sector")) if x),
 			"latitude": flt(prop.get("latitude")) or None, "longitude": flt(prop.get("longitude")) or None,
-			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"),
+			"meter_no": meter.get("serial_no") or r.meter, "make": meter.get("make"), "meter_type": meter.get("meter_type"), "meter_type_ur": urdu.ur(meter.get("meter_type")),
 			"profile_id": profile_id, "digits": cint(r.digits) or engine.DEFAULT_DIGITS, "multiplier": flt(r.multiplier) or 1,
 			"net_metering": bool(cint(r.net_metering)), "status": r.status,
 			"previous": {"present_reading": flt(r.previous_reading), "present_export_reading": flt(r.previous_export_reading)},
@@ -676,7 +713,8 @@ def sync_down(device):
 	return {
 		"server_time": str(now_datetime()), "api_version": VERSION, "policy": policy(), "tabs": device.tabs, "assignments": assignments,
 		"profiles": [profile_view(p) for p in profiles],
-		"exception_codes": frappe.get_all("Reading Exception Code", filters={"enabled": 1}, fields=["code", "description"], order_by="code"),
+		"exception_codes": [{**c, "code_ur": urdu.ur(c.code), "description_ur": urdu.ur(c.description)}  # v1.7.9: Urdu beside the English
+		                    for c in frappe.get_all("Reading Exception Code", filters={"enabled": 1}, fields=["code", "description"], order_by="code")],
 	}
 
 

@@ -18,6 +18,7 @@
 		         background: #fff; color: #1e293b; cursor: pointer; }
 		button.pay { background: #1d4ed8; border-color: #1d4ed8; color: #fff; }
 		#done { font-size: 17px; font-weight: 600; margin-top: 20px; }
+		a.back { display: block; margin: 16px 0; padding: 14px; border-radius: 10px; background: #1d4ed8; color: #fff; font-weight: 600; text-decoration: none; }
 	</style>
 </head>
 <body>
@@ -34,7 +35,11 @@
 			<button data-result="cancelled">{{ _("Cancel") }}</button>
 		</div>
 		<div id="done"></div>
+		{% if back %}
+		<p id="back" style="display:none"><a class="back" href="{{ back }}">{{ _("Back to the app") }}</a></p>
+		{% else %}
 		<p id="back" style="display:none">{{ _("You can go back to the app now.") }}</p>
+		{% endif %}
 		<script>
 			const said = { Paid: {{ _("Payment confirmed.") | tojson }}, Failed: {{ _("The payment failed.") | tojson }}, Cancelled: {{ _("The payment was cancelled.") | tojson }} };
 			document.querySelectorAll("#buttons button").forEach((b) => b.addEventListener("click", async () => {
@@ -48,6 +53,7 @@
 				} catch (e) { /* the text above */ }
 				document.getElementById("done").textContent = text;
 				document.getElementById("back").style.display = "block";
+				{% if back %}setTimeout(() => { window.location.href = {{ back | tojson }}; }, 1500);  // v1.7.9, D16: back to the app{% endif %}
 			}));
 		</script>
 		{% else %}

@@ -20,6 +20,7 @@ from frappe.utils import add_days, cint, cstr, getdate, now_datetime, nowdate
 from frappe.utils.password import get_encryption_key
 
 from utility_billing.utility_billing import licensing, rights
+from utility_billing.utility_billing import plain
 
 CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"  # no 0, O, 1 or I: easy to read off paper
 CODE_LENGTH = 8
@@ -229,7 +230,7 @@ def link(resident, conn, via, status=LINKED, role=RESIDENT, cnic_last4=None, not
 	if status == LINKED:
 		from utility_billing.utility_billing import resident_notices  # noqa: PLC0415
 
-		resident_notices.notice(resident, "account", _("House linked"), _("House {0} is now in your app.").format(doc.house_no or conn.name),
+		resident_notices.notice(resident, "account", _("House linked"), _("House {0} is now in your app.").format(plain.house(doc.house_no, doc.block, conn.name)),
 		                        ("Resident House", doc.name), critical=True)
 	return doc.name
 
@@ -307,7 +308,7 @@ def refuse(name: str, reason: str | None = None):
 	doc.save(ignore_permissions=True)
 	from utility_billing.utility_billing import resident_notices  # noqa: PLC0415
 
-	resident_notices.notice(doc.resident, "account", _("House not linked"), _("The office didn't link house {0}: {1}").format(doc.house_no or doc.connection,
+	resident_notices.notice(doc.resident, "account", _("House not linked"), _("The office didn't link house {0}: {1}").format(plain.house(doc.house_no, doc.block, doc.connection),
 	                        doc.refuse_reason), ("Resident House", doc.name), critical=True)
 	return {"name": name, "status": REFUSED}
 
@@ -355,5 +356,5 @@ def desk_told_of_request(house):
 
 	doc = frappe.get_doc("Resident House", house)
 	complaints.alert(doc, complaints.desk_users(doc.society),
-	                 _("A resident asks to be linked to house {0}: check and approve or refuse").format(doc.house_no or doc.connection))
+	                 _("A resident asks to be linked to house {0}: check and approve or refuse").format(plain.house(doc.house_no, doc.block, doc.connection)))
 

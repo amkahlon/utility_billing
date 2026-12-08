@@ -14,7 +14,8 @@ from datetime import timedelta
 
 import frappe
 from frappe import _
-from frappe.utils import add_days, cint, cstr, flt, fmt_money, format_date, get_datetime, getdate, now_datetime, nowdate, to_timedelta
+from frappe.utils import add_days, cint, cstr, flt, fmt_money, get_datetime, getdate, now_datetime, nowdate, to_timedelta
+from utility_billing.utility_billing import plain
 
 REQUESTED, APPROVED, REFUSED, CANCELLED, DONE = "Requested", "Approved", "Refused", "Cancelled", "Done"
 STATUSES = (REQUESTED, APPROVED, REFUSED, CANCELLED, DONE)
@@ -131,7 +132,7 @@ def prepare(b):
 		frappe.throw(_("The longest booking of {0} is {1} slots.").format(fac.facility_name, cint(fac.max_slots)))
 	wanted = [s for s in found["slots"] if start <= minutes(s["from"]) < start + n * cint(fac.slot_minutes)]
 	if len(wanted) != n or minutes(wanted[0]["from"]) != start:
-		frappe.throw(_("Choose slots inside the opening hours, {0} to {1}.").format(hhmm(minutes(fac.open_from)), hhmm(minutes(fac.open_to))))
+		frappe.throw(_("Choose slots inside the opening hours, {0} to {1}.").format(plain.clock(hhmm(minutes(fac.open_from))), plain.clock(hhmm(minutes(fac.open_to)))))
 	if any(not s["free"] for s in wanted):
 		frappe.throw(_("That time is already booked or has passed. Choose a free slot."))
 	if cint(fac.max_guests) and cint(b.guests) > cint(fac.max_guests):
@@ -189,7 +190,7 @@ def _fee_charge(b, fee_type, amount, what):
 
 def _charge(b):
 	fac = frappe.get_cached_doc("Facility", b.facility)
-	words = _("{0} on {1}").format(fac.facility_name, format_date(b.booking_date))
+	words = _("{0} on {1}").format(fac.facility_name, plain.day(b.booking_date))
 	values = {}
 	if flt(b.fee) and not b.fee_charge:
 		values["fee_charge"] = _fee_charge(b, fac.fee_type, flt(b.fee), _("Booking fee: {0}").format(words))
@@ -212,8 +213,7 @@ def _take_off(b, field, why):
 
 # ---------------------------------------------------------------- telling the house
 def _words(b):
-	return (frappe.db.get_value("Facility", b.facility, "facility_name"), format_date(b.booking_date), cstr(b.from_time)[:5].rjust(5, "0"),
-	        cstr(b.to_time)[:5].rjust(5, "0"))
+	return (frappe.db.get_value("Facility", b.facility, "facility_name"), plain.day(b.booking_date), plain.clock(b.from_time), plain.clock(b.to_time))
 
 
 def _money_words(b) -> str:

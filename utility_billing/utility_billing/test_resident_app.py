@@ -263,6 +263,14 @@ class IntegrationTestHouseAndBills(ResidentCase):
 		self.assertEqual([b["id"] for b in self.call(api.bills, token, account=self.conn)["bills"]], [bill.name])
 		pdf = base64.b64decode(self.call(api.bill_pdf, token, bill=bill.name)["content_b64"])
 		self.assertTrue(pdf.startswith(b"%PDF"))
+		# v1.7.9 (S1): the issued PDF is kept; the next opening returns it without making it again, and is still recorded
+		with patch.object(bill_print, "pdf_of", side_effect=AssertionError("made again")):
+			self.assertEqual(base64.b64decode(self.call(api.bill_pdf, token, bill=bill.name)["content_b64"]), pdf)
+		# a change to the bill makes a new one
+		frappe.db.set_value("Utility Bill", bill.name, "modified", frappe.utils.add_to_date(bill.modified, seconds=5), update_modified=False)
+		with patch.object(bill_print, "pdf_of", return_value=b"%PDF-new") as made:
+			self.assertEqual(base64.b64decode(self.call(api.bill_pdf, token, bill=bill.name)["content_b64"]), b"%PDF-new")
+		made.assert_called_once()
 		(rec,) = self.call(api.receipts, token, account=self.conn)["receipts"]
 		self.assertTrue(base64.b64decode(self.call(api.receipt_pdf, token, receipt=rec["id"])["content_b64"]).startswith(b"%PDF"))
 		pay = self.call(api.pay_info, token, bill=bill.name)
@@ -511,7 +519,7 @@ class IntegrationTestAppRequestsOfDecember4(ResidentCase):
 		bill = frappe.get_doc("Utility Bill", self.bill_name)
 		self.assertEqual((card["account"], card["reference_no"], card["bill"]["id"], card["bill"]["payable_by_due_date"], card["owed_now"]),
 		                 (ba.name, ba.account_no, cb, bill.payable_within_due, 1104))
-		self.assertEqual(card["lines"], [{"item": "Electricity", "amount": bill.payable_within_due}])
+		self.assertEqual(card["lines"], [{"item": "Electricity", "item_ur": "بجلی", "amount": bill.payable_within_due}])  # v1.7.9: Urdu beside
 		self.assertEqual([b["id"] for b in self.call(api.bills, token, account=ba.name)["bills"]], [cb])
 		# its receipts too: those of its services (found missing in the app's retest)
 		self.assertEqual([r["id"] for r in self.call(api.receipts, token, account=ba.name)["receipts"]],

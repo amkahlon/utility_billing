@@ -13,12 +13,14 @@ def get_context(context):
 
 	context.pay = None
 	name, token = cstr(frappe.form_dict.get("p")), cstr(frappe.form_dict.get("t"))
-	pay = frappe.db.get_value("Online Payment", name, ["name", "gateway", "status", "reference_no", "method", "amount", "fee", "total", "society"], as_dict=True)
+	pay = frappe.db.get_value("Online Payment", name, ["name", "gateway", "status", "reference_no", "method", "amount", "fee", "total", "society", "app_return"],
+	                          as_dict=True)
 	if not pay or pay.status != onlinepay.STARTED:
 		return context
 	gw = frappe.get_doc("Payment Gateway", pay.gateway)
 	if gw.provider != "Sandbox" or token != onlinepay.PROVIDERS["Sandbox"].token(gw, pay.name):
 		return context
 	context.pay, context.token = pay, token
+	context.back = onlinepay.back_link(pay)  # v1.7.9, D16
 	context.society_name = frappe.db.get_value("Society", pay.society, "society_name")
 	return context

@@ -23,6 +23,7 @@ from frappe.utils import add_months, cint, cstr, flt, get_datetime, getdate, now
 from utility_billing.api.field_v1 import PhoneRefused
 from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
+from utility_billing.utility_billing import urdu
 
 VERSION = "1.8.1"
 TOKEN_HEADER = "X-Resident-Token"
@@ -332,11 +333,11 @@ def _combined_card(ba):
 	if cb:
 		for it in frappe.get_all("Combined Bill Item", filters={"parent": cb.name, "parenttype": "Combined Bill"}, fields=["utility", "payable_within_due"],
 		                         order_by="idx"):
-			lines.append({"item": _(it.utility or "") or _("Charges"), "amount": flt(it.payable_within_due)})
+			lines.append({"item": _(it.utility or "") or _("Charges"), "item_ur": urdu.ur(it.utility or "Charges"), "amount": flt(it.payable_within_due)})
 	paid = frappe.db.get_value("Payment Receipt", {"connection": ["in", members or ["-"]], "docstatus": 1}, ["name", "payment_date", "amount"],
 	                           as_dict=True, order_by="payment_date desc, creation desc")
 	b = frappe.db.get_value("Billing Account", ba, ["account_no", "status"], as_dict=True)
-	return {"account": ba, "utility": _("Monthly bill"), "reference_no": b.account_no, "status": b.status, "owed_now": max(owed, 0),
+	return {"account": ba, "utility": _("Monthly bill"), "utility_ur": urdu.ur("Monthly bill"), "reference_no": b.account_no, "status": b.status, "owed_now": max(owed, 0),
 	        "bill": {"id": cb.name, "month": str(cb.billing_month), "due_date": str(cb.due_date or ""), "payable_by_due_date": flt(cb.payable_within_due),
 	                 "payable_after_due_date": flt(cb.payable_after_due), "payable_today": due,
 	                 "paid": due <= 0} if cb else None,
@@ -374,7 +375,7 @@ def home(phone, house=None):
 		due = account.payable_now(c)
 		paid = frappe.db.get_value("Payment Receipt", {"connection": c, "docstatus": 1}, ["name", "payment_date", "amount"], as_dict=True,
 		                           order_by="payment_date desc, creation desc")
-		out.append({"account": c, "utility": conn.utility, "reference_no": conn.reference_no, "status": conn.status, "owed_now": max(owed, 0),
+		out.append({"account": c, "utility": conn.utility, "utility_ur": urdu.ur(conn.utility), "reference_no": conn.reference_no, "status": conn.status, "owed_now": max(owed, 0),
 		            "bill": {"id": bill.name, "month": str(bill.billing_month), "due_date": str(bill.due_date or ""),
 		                     "payable_by_due_date": flt(bill.payable_within_due), "payable_after_due_date": flt(bill.payable_after_due),
 		                     "payable_today": due, "paid": due <= 0} if bill else None,
@@ -449,11 +450,22 @@ def bill_pdf(phone, bill=None):
 		cb = _my_combined(phone, bill)
 		for item in frappe.get_all("Combined Bill Item", filters={"parent": cb.name, "parenttype": "Combined Bill"}, pluck="utility_bill"):
 			N.bill_opened(phone.resident, item)
-		html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' + billaccounts.combined_html(cb.name) + "</body></html>"
-		return {"bill": cb.name, "file_name": f"{cb.name}.pdf", "content_b64": base64.b64encode(ubpdf.render(html, options=dict(bill_print.PDF_OPTIONS))).decode()}
+		def make():
+			html = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body>' + billaccounts.combined_html(cb.name) + "</body></html>"
+			return ubpdf.render(html, options=dict(bill_print.PDF_OPTIONS))
+
+		parts = [("Combined Bill", cb.name), ("Society", frappe.db.get_value("Combined Bill", cb.name, "society"))]
+		for item in frappe.get_all("Combined Bill Item", filters={"parent": cb.name, "parenttype": "Combined Bill"}, pluck="utility_bill"):
+			parts += bill_print.bill_parts(item)
+		posted = frappe.db.get_value("Combined Bill", cb.name, "docstatus") == 1
+		content = bill_print.kept_pdf(cb.name, parts, make) if posted else make()
+		return {"bill": cb.name, "file_name": f"{cb.name}.pdf", "content_b64": base64.b64encode(content).decode()}
 	b = _my_bill(phone, bill)
 	N.bill_opened(phone.resident, b.name)
-	return {"bill": b.name, "file_name": f"{b.name}.pdf", "content_b64": base64.b64encode(bill_print.pdf_of([b.name])).decode()}
+	make = lambda: bill_print.pdf_of([b.name])  # noqa: E731
+	posted = frappe.db.get_value("Utility Bill", b.name, "docstatus") == 1
+	content = bill_print.kept_pdf(b.name, bill_print.bill_parts(b.name), make) if posted else make()
+	return {"bill": b.name, "file_name": f"{b.name}.pdf", "content_b64": base64.b64encode(content).decode()}
 
 
 @endpoint
@@ -526,7 +538,8 @@ def outages(phone, house=None):
 	rows = frappe.db.sql("""select distinct o.name, o.status, o.planned, o.cause, o.starts_on, o.expected_restoration, o.utility from `tabOutage` o
 	                        join `tabOutage House` h on h.parent = o.name where h.property = %s and o.status in ('Active', 'Planned')
 	                        order by o.starts_on""", prop, as_dict=True)
-	return {"outages": [{"id": r.name, "status": r.status, "planned": cint(r.planned), "cause": r.cause, "utility": r.utility, "since": str(r.starts_on or ""),
+	return {"outages": [{"id": r.name, "status": r.status, "planned": cint(r.planned), "cause": r.cause, "utility": r.utility, "utility_ur": urdu.ur(r.utility),
+	                     "since": str(r.starts_on or ""),
 	                     "expected": str(r.expected_restoration or "")} for r in rows]}
 
 
@@ -880,15 +893,18 @@ def pay_options(phone, bill=None):
 
 
 @endpoint
-def pay_start(phone, bill=None, method=None, amount=None, source=None):
+def pay_start(phone, bill=None, method=None, amount=None, source=None, app_return=None):
 	"""PAY-03, 04: open a payment and get the provider's own page to open (`url`; with `http` POST, send `fields` as a form).
 	The card is typed only there. Then ask `pay_status` until it is no longer in process.
 	Since 1.6.1 `open_url` is one address that always works in a browser tab: the provider's page, or this site's relay page
-	(/pay-go), which sends the form for a provider that takes one."""
+	(/pay-go), which sends the form for a provider that takes one.
+	Since 1.7.9 `app_return` "umsresident://payment" makes the page send the phone to "umsresident://payment/<payment>" once the
+	payment has ended (anything else is ignored); the app then asks `pay_status` as before."""
 	from utility_billing.utility_billing import onlinepay  # noqa: PLC0415
 
 	society, ref, due, name, down = _pay_target(phone, bill)
-	return onlinepay.start(phone.resident, society, ref, name, due, method, amount=amount, source=source or "App", down_payment=down)
+	return onlinepay.start(phone.resident, society, ref, name, due, method, amount=amount, source=source or "App", down_payment=down,
+	                       app_return=app_return)
 
 
 def _my_payment(phone, payment):

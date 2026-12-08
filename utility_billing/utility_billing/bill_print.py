@@ -566,6 +566,42 @@ def pdf_of(names, duplicate=0) -> bytes:
 	return ubpdf.render(document_html(names, duplicate), options=pdf_options_for(names))
 
 
+def kept_pdf(key: str, parts, make) -> bytes:
+	"""A posted bill's PDF, made once and kept (v1.7.9, resident app test S1: making it took 6 s on every opening). parts are the
+	(doctype, name) documents it is made from; a change to any of them, or a new app version, makes a new one. Kept as a plain file
+	in the site's private folder, one per key; the older one of the same key is removed when a new one is made."""
+	import hashlib  # noqa: PLC0415
+	import os  # noqa: PLC0415
+
+	import utility_billing  # noqa: PLC0415
+
+	stamps = [f"{dt}:{n}:{frappe.db.get_value(dt, n, 'modified')}" for dt, n in parts if n]
+	digest = hashlib.sha1("|".join([utility_billing.__version__, key, *stamps]).encode()).hexdigest()[:16]
+	safe = re.sub(r"[^A-Za-z0-9_-]", "_", key)
+	folder = frappe.get_site_path("private", "bill-pdf")
+	path = os.path.join(folder, f"{safe}-{digest}.pdf")
+	if os.path.exists(path):
+		with open(path, "rb") as f:
+			return f.read()
+	content = make()
+	os.makedirs(folder, exist_ok=True)
+	for old in os.listdir(folder):
+		if old.startswith(f"{safe}-") and old.endswith(".pdf"):
+			with contextlib.suppress(OSError):
+				os.remove(os.path.join(folder, old))
+	tmp = f"{path}.{os.getpid()}.tmp"
+	with open(tmp, "wb") as f:
+		f.write(content)
+	os.replace(tmp, path)
+	return content
+
+
+def bill_parts(name) -> list:
+	"""The documents a bill's PDF is made from: the bill, its society and its template."""
+	bill = frappe.get_doc("Utility Bill", name)
+	return [("Utility Bill", bill.name), ("Society", bill.society), ("Bill Template", snapshot_of(bill).get("template"))]
+
+
 def send_pdf(content: bytes, filename: str):
 	frappe.local.response.filename = filename
 	frappe.local.response.filecontent = content
