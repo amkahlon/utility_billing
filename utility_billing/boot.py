@@ -23,7 +23,21 @@ def home_page(roles=None) -> str:
 		return "ub-cash"
 	if "Meter Reader" in roles:
 		return "ub-readings"
-	return "ub-consumer-360" if roles & {"Billing Auditor"} else "List/Connection"
+	if "Billing Auditor" in roles:
+		return "ub-consumer-360"
+	# v1.7.8 (UI test of 2026-12-08): these roles were sent to the dashboard, which they may not open, so they got "Not permitted"
+	# and the platform's own menu instead of theirs
+	if roles & {"Complaint Officer", "Complaint Supervisor"}:
+		return "ub-service-dashboard"
+	if "Access Manager" in roles:
+		return "ub-users"
+	if "Licence Manager" in roles:
+		return "List/Licence Client"
+	if "Field Staff" in roles:
+		return "List/Field Job"
+	if "Gate Guard" in roles:
+		return "List/Gate Entry"
+	return "List/Connection"
 
 
 PARENT_FIELDS = ("society", "utility", "feeder")
