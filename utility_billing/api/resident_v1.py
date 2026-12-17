@@ -26,7 +26,7 @@ from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 from utility_billing.utility_billing import urdu
 
-VERSION = "1.9.0"
+VERSION = "1.10.0"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -269,6 +269,54 @@ def link_with_code(reference_no=None, house_code=None, device_id=None, full_name
 		resident = R.new_resident(cstr(full_name).strip() or _holder_of(conn), mobile_no, pin, society=conn.society).name
 	R.link(resident, conn, R.BILL_CODE)
 	return _signed_in(resident, conn, device_id, device_name, platform, app_version)
+
+
+def _resident_by_login(mobile, digits, pin):
+	"""The account a login names: the registered mobile number, or the reference number of a house linked to the account. A reference
+	number can be on several accounts (everyone linked to the house); the PIN says which."""
+	candidates = []
+	if mobile:
+		candidates += frappe.get_all("Resident", filters={"mobile_no": mobile, "status": ["!=", R.DELETED]}, pluck="name")
+	conn = R.connection_by_reference(digits)
+	if conn:
+		candidates += frappe.get_all("Resident House", filters={"connection": conn.name, "status": R.LINKED}, pluck="resident")
+	for name in dict.fromkeys(candidates):
+		r = frappe.db.get_value("Resident", name, ["name", "pin_hash", "status"], as_dict=True)
+		if r and r.status != R.DELETED and R.pin_fits(r.pin_hash, pin):
+			if r.status == R.BLOCKED:
+				_refuse(_("This app account is blocked. Ask the society's office."))
+			return r.name
+	return None
+
+
+@guest
+def sign_in(login=None, pin=None, device_id=None, device_name=None, platform=None, app_version=None):
+	"""Sign in without the bill, on this phone again or on any other (user, 2026-12-17: "user should be able to sign in with his
+	registered username or ref no and PIN/password from any phone if he has already registered, dont make it too strict"): the
+	registered mobile number, or the reference number of a house on the account, with the account's PIN. Five wrong tries lock that
+	login and that phone for an hour; a phone new to the account tells the account's other phones (6.3)."""
+	digits = "".join(ch for ch in cstr(login) if ch.isdigit())
+	if not digits:
+		frappe.throw(_("Enter your mobile number or the reference number on your bill."))
+	if not cstr(pin).strip():
+		frappe.throw(_("Enter your PIN."))
+	key = R.clean_mobile(digits)
+	device = cstr(device_id).strip() or None
+	R.refuse_if_locked(("device", device), ("pin", key))
+	resident = _resident_by_login(key, digits, cstr(pin).strip())
+	if not resident:
+		R.note_wrong("pin", key)
+		if device:
+			R.note_wrong("device", device)
+		frappe.throw(_("This mobile number or reference number and PIN don't match an app account. Check them, or sign in with your bill."),
+		             R.Refused)
+	R.clear_tries("pin", key)
+	if device:
+		R.clear_tries("device", device)
+	houses = R.houses_of(resident)
+	society = houses[0].society if houses else frappe.db.get_value("Resident", resident, "society")
+	_ok_module(society)
+	return _signed_in(resident, frappe._dict(society=society), device_id, device_name, platform, app_version)
 
 
 @guest

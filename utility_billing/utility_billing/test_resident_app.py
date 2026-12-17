@@ -54,7 +54,7 @@ class UnitTestResidentRules(UnitTestCase):
 		self.assertFalse(notify_engine.accepts("App", {"notify_app": 1, "app_installed": 0}))
 		self.assertNotIn("outage.notice", resident_notices.MUTABLE)
 		self.assertIn("reminder.due", resident_notices.MUTABLE)
-		self.assertEqual(api.VERSION, "1.9.0")
+		self.assertEqual(api.VERSION, "1.10.0")
 
 
 class ResidentCase(BillingCase):
@@ -131,6 +131,60 @@ class IntegrationTestSignIn(ResidentCase):
 		third = self.sign_up(device="PHONE-R3", pin="7391")
 		self.assertEqual(third["resident"]["id"], first["resident"]["id"])
 		self.assertTrue(residents.pin_fits(frappe.db.get_value("Resident", first["resident"]["id"], "pin_hash"), "7391"))
+
+	def test_signing_in_again_with_the_mobile_or_the_reference_and_the_pin(self):
+		first = self.sign_up()
+		rid = first["resident"]["id"]
+		self.call(api.sign_out, first["token"])
+		for login in ("0300-111-2233", "92 300 1112233", self.ref):  # the mobile however typed, or the house's reference number
+			with self.subTest(login=login):
+				out = self.guest(api.sign_in, login=login, pin=PIN, device_id="PHONE-R1", platform="android")
+				self.assertEqual(out["resident"]["id"], rid)
+				self.assertTrue(out["token"].startswith("res_"))
+				self.assertEqual([h["status"] for h in out["houses"]], ["Linked"])
+		# the same phone signing in again is not a new phone; another phone is, and the account's phones are told
+		self.assertEqual(frappe.db.count("Resident Notice", {"resident": rid, "title": "Signed in on a new phone"}), 0)
+		self.guest(api.sign_in, login="03001112233", pin=PIN, device_id="PHONE-R2")
+		self.assertEqual(frappe.db.count("Resident Notice", {"resident": rid, "title": "Signed in on a new phone"}), 1)
+		self.assertEqual(frappe.db.count("Resident Phone", {"resident": rid, "status": "Active"}), 2)
+		self.assertRaises(frappe.ValidationError, self.guest, api.sign_in, login="", pin=PIN, device_id="PHONE-R3")
+		self.assertRaises(frappe.ValidationError, self.guest, api.sign_in, login="03001112233", pin="", device_id="PHONE-R3")
+
+	def test_a_wrong_pin_locks_the_login_and_the_phone_and_says_nothing_of_the_account(self):
+		self.sign_up()
+		frappe.clear_messages()
+		self.assertRaises(residents.Refused, self.guest, api.sign_in, login="03009998877", pin=PIN, device_id="PHONE-R2")  # no such account
+		self.assertTrue(any("don't match an app account" in str(m) for m in frappe.local.message_log))
+		residents.clear_tries("pin", "03009998877")
+		residents.clear_tries("device", "PHONE-R2")
+		for _i in range(residents.MAX_TRIES):
+			self.assertRaises(residents.Refused, self.guest, api.sign_in, login="03001112233", pin="7391", device_id="PHONE-R2")
+		with self.assertRaises(residents.Refused) as locked:
+			self.guest(api.sign_in, login="03001112233", pin=PIN, device_id="PHONE-R3")  # the right PIN, from another phone: the login is locked
+		self.assertIn("Too many wrong tries", str(locked.exception))
+		self.assertRaises(residents.Refused, self.guest, api.sign_in, login=self.ref, pin=PIN, device_id="PHONE-R2")  # and that phone is
+		residents.clear_tries("pin", "03001112233")
+		residents.clear_tries("device", "PHONE-R2")
+
+	def test_a_blocked_or_deleted_account_cant_sign_in_and_one_reference_serves_several_residents(self):
+		first = self.sign_up()
+		other = self.sign_up(device="PHONE-R2", mobile="03004445566", pin="5917")
+		self.assertNotEqual(other["resident"]["id"], first["resident"]["id"])
+		self.addCleanup(residents.clear_tries, "pin", self.ref)
+		self.assertEqual(self.guest(api.sign_in, login=self.ref, pin="5917", device_id="PHONE-R3")["resident"]["id"], other["resident"]["id"])
+		self.assertEqual(self.guest(api.sign_in, login=self.ref, pin=PIN, device_id="PHONE-R3")["resident"]["id"], first["resident"]["id"])
+		residents.block_resident(first["resident"]["id"])
+		self.assertRaises(PhoneRefused, self.guest, api.sign_in, login="03001112233", pin=PIN, device_id="PHONE-R3")
+		self.call(api.delete_account, other["token"], pin="5917")
+		self.assertRaises(residents.Refused, self.guest, api.sign_in, login=self.ref, pin="5917", device_id="PHONE-R3")
+
+	def test_a_house_linked_again_sends_no_second_notice(self):
+		out = self.sign_up()
+		rid = out["resident"]["id"]
+		self.assertEqual(frappe.db.count("Resident Notice", {"resident": rid, "title": "House linked"}), 1)
+		self.call(api.link_with_code, out["token"], reference_no=self.ref, house_code=self.code, device_id="PHONE-R1")
+		self.sign_up(device="PHONE-R2")
+		self.assertEqual(frappe.db.count("Resident Notice", {"resident": rid, "title": "House linked"}), 1)
 
 	def test_without_the_bill_the_desk_approves_or_refuses(self):
 		out = self.guest(api.ask_desk, reference_no=self.ref, full_name="Bilal Ahmed", mobile_no="0300 999 8877", cnic_last4="4321", pin="5917",

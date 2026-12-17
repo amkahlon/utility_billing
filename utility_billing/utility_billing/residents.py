@@ -217,8 +217,9 @@ def link(resident, conn, via, status=LINKED, role=RESIDENT, cnic_last4=None, not
 		values["request_note"] = note
 	if status == LINKED:
 		values.update({"decided_on": now_datetime(), "decided_by": frappe.session.user if via == DESK else None})
+	was_linked = bool(existing) and existing.status == LINKED
 	if existing:
-		if existing.status == LINKED and status == PENDING:
+		if was_linked and status == PENDING:
 			return existing.name
 		doc = frappe.get_doc("Resident House", existing.name)
 		doc.update(values)
@@ -227,7 +228,7 @@ def link(resident, conn, via, status=LINKED, role=RESIDENT, cnic_last4=None, not
 	doc.flags.ignore_permissions = True
 	doc.flags.via_action = True
 	doc.save()
-	if status == LINKED:
+	if status == LINKED and not was_linked:  # linked again (the bill's code typed for a house already there): no second notice
 		from utility_billing.utility_billing import resident_notices  # noqa: PLC0415
 
 		resident_notices.notice(resident, "account", _("House linked"), _("House {0} is now in your app.").format(plain.house(doc.house_no, doc.block, conn.name)),
