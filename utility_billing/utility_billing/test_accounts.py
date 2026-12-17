@@ -114,6 +114,40 @@ class IntegrationTestAccounts(BillingCase):
 		self.assertEqual(account.apply_surcharges(as_of="2026-11-17", society=SOC), 0)
 		self.assertEqual(account.apply_surcharges(as_of="2026-11-19", society=SOC), 1)
 
+	def test_surcharge_job_runs_on_the_long_queue(self):
+		"""v1.8.2: on the default queue the job stopped after 5 minutes on 21,446 overdue bills and undid the night's work."""
+		from utility_billing import hooks  # noqa: PLC0415
+
+		self.assertIn("utility_billing.utility_billing.account.daily_surcharges", hooks.scheduler_events["daily_long"])
+		self.assertNotIn("utility_billing.utility_billing.account.apply_surcharges", hooks.scheduler_events["daily"])
+
+	def test_scheduler_entry_posts_the_surcharge(self):
+		run, bill = self.october_posted()
+		self.assertGreaterEqual(account.daily_surcharges(), 1)
+		bill.reload()
+		self.assertEqual(bill.surcharge_status, "Posted")
+		self.assertEqual(self.bal()["surcharge"], 1781)
+
+	def test_a_failing_bill_is_rolled_back_alone(self):
+		"""v1.8.2: one bill's error is logged and undone, the others go on, and the next run charges it."""
+		run, bill = self.october_posted()
+		real = account._surcharge_one
+
+		def failing(name, as_of):
+			frappe.db.set_value("Utility Bill", name, "surcharge_status", "Posted", update_modified=False)  # half done, then fails
+			raise frappe.ValidationError("broken")
+
+		mine = {"method": f"Late payment surcharge not added: {bill.name}"}
+		logs = frappe.db.count("Error Log", mine)  # Error Log rows outlive a test's rollback
+		with patch.object(account, "_surcharge_one", side_effect=failing):
+			self.assertEqual(account.apply_surcharges(as_of="2026-11-16", society=SOC), 0)
+		self.assertEqual(frappe.db.get_value("Utility Bill", bill.name, "surcharge_status"), "Not due yet")  # undone
+		self.assertEqual(self.bal()["surcharge"], 0)
+		self.assertEqual(frappe.db.count("Error Log", mine), logs + 1)
+		self.assertIs(account._surcharge_one, real)
+		self.assertEqual(account.apply_surcharges(as_of="2026-11-16", society=SOC), 1)
+		self.assertEqual(self.bal()["surcharge"], 1781)
+
 	def test_payment_dated_by_due_date_reverses_a_posted_surcharge(self):
 		"""FS-PAY-08: paid at the bank on the due date, reported after the surcharge was added."""
 		run, bill = self.october_posted()

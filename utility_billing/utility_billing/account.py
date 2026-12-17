@@ -233,39 +233,62 @@ def paid_in_time(bill, deadline) -> bool:
 	return False
 
 
-def apply_surcharges(as_of=None, society=None):
+def daily_surcharges():
+	"""The scheduler's entry (long queue): every society's due surcharges, each bill saved on its own (v1.8.2)."""
+	return apply_surcharges(commit_each=True)
+
+
+def apply_surcharges(as_of=None, society=None, commit_each=False):
 	"""Daily: add each posted bill's late payment surcharge the day after its due date (+ grace days),
-	unless it was paid in time (see paid_in_time)."""
+	unless it was paid in time (see paid_in_time).
+
+	A bill that fails is rolled back alone and logged, and the rest go on (v1.8.2). `commit_each` (the scheduler and the desk
+	button): each bill is saved as soon as it is done, so a job stopped part way keeps what it did and the next run goes on
+	from there. Tests run without it, so their changes still roll back."""
 	as_of = getdate(as_of or nowdate())
+	commit_each = commit_each and not frappe.flags.in_test
 	filters = {"docstatus": 1, "surcharge_status": "Not due yet", "due_date": ["<", as_of]}
 	if society:
 		filters["society"] = society
 	posted = 0
 	for name in frappe.get_all("Utility Bill", filters=filters, pluck="name", order_by="due_date, name"):
-		bill = frappe.get_doc("Utility Bill", name)
-		deadline = surcharge_deadline(bill)
-		if deadline >= as_of:
+		frappe.db.savepoint("surcharge_bill")
+		try:
+			posted += _surcharge_one(name, as_of)
+		except Exception:  # noqa: BLE001  one bill's failure must not stop the society's other bills
+			frappe.db.rollback(save_point="surcharge_bill")
+			frappe.log_error(title=_("Late payment surcharge not added: {0}").format(name))
 			continue
-		if frappe.db.exists("Bill Dispute", {"bill": bill.name, "status": "Open"}):
-			continue  # the surcharge is held while the bill is in dispute (FS-WF-10)
-		if flags.effect(bill.connection, flags.NO_SURCHARGE, bill.due_date, deadline):  # staff, exempt, court case (FS-MST-14)
-			bill.db_set("surcharge_status", "Not charged (flagged)", update_modified=False)
-			continue
-		if flt(bill.surcharge_amount) <= 0 or paid_in_time(bill, deadline):
-			bill.db_set("surcharge_status", "Not charged (paid in time)", update_modified=False)
-			continue
-		lock(bill.connection)
-		deltas = engine.charge(balances(bill.connection), "surcharge", bill.surcharge_amount, posting_order(bill.society))
-		# dated the day after the deadline, or in the first open month when that one is already closed
-		entry = post(bill.connection, "Surcharge", deltas, "Utility Bill", bill.name, periods.next_open_date(bill.society, add_days(deadline, 1)),
-		             _("Late payment surcharge on the {0} bill").format(getdate(bill.billing_month).strftime("%B %Y")))
-		bill.db_set({"surcharge_status": "Posted", "surcharge_entry": entry.name}, update_modified=False)
-		if cint(bill.get("final_bill")):  # the surcharge on a final bill is the former holder's (increment 22)
-			from utility_billing.utility_billing import holders  # noqa: PLC0415
-
-			holders.surcharge_added(bill, bill.surcharge_amount)
-		posted += 1
+		if commit_each:
+			frappe.db.commit()  # nosemgrep: each bill stands on its own, whatever happens to the next
 	return posted
+
+
+def _surcharge_one(name, as_of) -> int:
+	"""One bill: its surcharge posted (1), or its status settled or left for a later day (0)."""
+	bill = frappe.get_doc("Utility Bill", name)
+	deadline = surcharge_deadline(bill)
+	if deadline >= as_of:
+		return 0
+	if frappe.db.exists("Bill Dispute", {"bill": bill.name, "status": "Open"}):
+		return 0  # the surcharge is held while the bill is in dispute (FS-WF-10)
+	if flags.effect(bill.connection, flags.NO_SURCHARGE, bill.due_date, deadline):  # staff, exempt, court case (FS-MST-14)
+		bill.db_set("surcharge_status", "Not charged (flagged)", update_modified=False)
+		return 0
+	if flt(bill.surcharge_amount) <= 0 or paid_in_time(bill, deadline):
+		bill.db_set("surcharge_status", "Not charged (paid in time)", update_modified=False)
+		return 0
+	lock(bill.connection)
+	deltas = engine.charge(balances(bill.connection), "surcharge", bill.surcharge_amount, posting_order(bill.society))
+	# dated the day after the deadline, or in the first open month when that one is already closed
+	entry = post(bill.connection, "Surcharge", deltas, "Utility Bill", bill.name, periods.next_open_date(bill.society, add_days(deadline, 1)),
+	             _("Late payment surcharge on the {0} bill").format(getdate(bill.billing_month).strftime("%B %Y")))
+	bill.db_set({"surcharge_status": "Posted", "surcharge_entry": entry.name}, update_modified=False)
+	if cint(bill.get("final_bill")):  # the surcharge on a final bill is the former holder's (increment 22)
+		from utility_billing.utility_billing import holders  # noqa: PLC0415
+
+		holders.surcharge_added(bill, bill.surcharge_amount)
+	return 1
 
 
 def recheck_surcharge(connection, payment_date):
@@ -287,7 +310,7 @@ def run_surcharges(society: str | None = None):
 	"""Apply due surcharges now (the scheduler does this daily)."""
 	if not rights.can("payments.reverse"):
 		raise frappe.PermissionError(_("Only a Billing Manager can run surcharges."))
-	return apply_surcharges(society=society)
+	return apply_surcharges(society=society, commit_each=True)
 
 
 # ---------------------------------------------------------------- payments, fees, notes

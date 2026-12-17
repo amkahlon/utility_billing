@@ -170,7 +170,6 @@ scheduler_events = {
 		"utility_billing.utility_billing.onlinepay.expire",
 	],
 	"daily": [
-		"utility_billing.utility_billing.account.apply_surcharges",
 		# Summary journals up to yesterday and a receivables reconciliation (FS-GL-02, 04)
 		"utility_billing.utility_billing.gl.daily",
 		# Reminders before the due date and overdue notices (FS-NTF-01)
@@ -200,6 +199,11 @@ scheduler_events = {
 		# 5th last month's board pack for each society (FS-RPT-48)
 		"utility_billing.utility_billing.mgmt_alerts.daily",
 		"utility_billing.utility_billing.boardpack.monthly",
+	],
+	# v1.8.2: the surcharges run on the long queue and are saved bill by bill. On the default queue the job stopped after
+	# 5 minutes on staging's 21,446 overdue bills and undid the whole night's work, every night (phone test, 2026-12-17).
+	"daily_long": [
+		"utility_billing.utility_billing.account.daily_surcharges",
 	],
 }
 
