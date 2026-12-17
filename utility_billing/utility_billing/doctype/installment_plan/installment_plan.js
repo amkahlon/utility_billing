@@ -7,6 +7,25 @@ frappe.ui.form.on("Installment Plan", {
 		}
 	},
 
+	onload(frm) {
+		if (frm.is_new() && frm.doc.connection) frm.events.fill_terms(frm);
+	},
+
+	connection(frm) {
+		frm.events.fill_terms(frm, true);
+	},
+
+	// v1.8.3: the amount under the plan is what the account owes in arrears, surcharge and fees, and the down payment starts at the
+	// society's least; both can be changed (phone test, 2026-12-17)
+	fill_terms(frm, changed) {
+		if (!frm.is_new() || !frm.doc.connection) return;
+		frappe.call({ method: "utility_billing.utility_billing.plans.plan_start", args: { connection: frm.doc.connection } }).then((r) => {
+			const t = r.message || {};
+			if (changed || !flt(frm.doc.amount_to_split)) frm.set_value("amount_to_split", t.owed);
+			if (changed || !flt(frm.doc.down_payment)) frm.set_value("down_payment", t.min_down_payment);
+		});
+	},
+
 	refresh(frm) {
 		frm.events.withdraw_button(frm);
 		utility_billing.setup_approval_form(frm);
