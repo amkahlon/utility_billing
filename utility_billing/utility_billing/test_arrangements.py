@@ -174,6 +174,48 @@ class IntegrationTestArrangements(BillingCase):
 			with self.assertRaises(Exception):
 				act(plan, "Approve", BILLING_OFFICER)
 
+	def test_a_general_manager_approves_a_plan_the_billing_manager_made(self):
+		"""v1.8.3: with no levels set for plans, a higher level may approve too, so a society with one Billing Manager isn't stuck
+		when that manager made the plan (phone test, 2026-12-17). The maker still can't."""
+		with today():
+			plan = self.plan()
+			act(plan, "Submit for Approval", BILLING_MANAGER)
+			self.pay(2_000, TODAY, txn="DP-GM")
+			with self.assertRaises(Exception):
+				act(plan, "Approve", BILLING_MANAGER)  # maker-checker
+			act(plan, "Approve", GENERAL_MANAGER)
+		plan.reload()
+		self.assertEqual(plan.workflow_state, "Approved")
+
+	def test_the_waiting_plan_is_told_to_the_next_level_when_the_maker_is_the_only_one(self):
+		"""v1.8.3: the lowest level with someone other than the maker is told."""
+		with today():
+			plan = self.plan()
+		real = approval.users_with_role
+		with patch.object(approval, "users_with_role", side_effect=lambda r: [BILLING_MANAGER] if r == "Billing Manager" else real(r)):
+			with patch("frappe.desk.doctype.notification_log.notification_log.enqueue_create_notification") as tell:
+				act(plan, "Submit for Approval", BILLING_MANAGER)
+		told = {u for c in tell.call_args_list for u in c.args[0]}
+		self.assertIn(GENERAL_MANAGER, told)
+		self.assertNotIn(BILLING_MANAGER, told)
+
+	def test_a_new_plan_starts_from_what_the_account_owes(self):
+		"""v1.8.3: the form fills in the amount under the plan and the society's least down payment."""
+		frappe.set_user(BILLING_OFFICER)
+		try:
+			start = plans.plan_start(self.conn)
+		finally:
+			frappe.set_user("Administrator")
+		self.assertEqual(start["owed"], 10_104)
+		pct = frappe.db.get_value("Society", SOC, "min_down_payment_percent")
+		self.assertEqual((start["min_down_payment_percent"], start["min_down_payment"]), (pct, round(10_104 * pct / 100, 2)))
+		frappe.set_user("Guest")
+		try:
+			with self.assertRaises(frappe.PermissionError):
+				plans.plan_start(self.conn)
+		finally:
+			frappe.set_user("Administrator")
+
 	def test_each_bill_adds_one_installment_and_only_that_much_of_the_arrears_is_due(self):
 		plan = self.approved_plan()
 		self.pay(22_260, TODAY, txn="OCT")  # October's bill paid in full: only the plan's arrears are left
@@ -496,7 +538,8 @@ class IntegrationTestArrangements(BillingCase):
 		                          {"transaction": "Write Off", "up_to_amount": 0, "approver_role": "General Manager"}])
 		s.save()
 		self.assertEqual(approval.required_roles(self.writeoff(1_500)), ["Billing Manager", "General Manager"])
-		self.assertEqual(approval.required_roles(frappe._dict(doctype="Installment Plan", society=SOC, amount_to_split=50_000)), ["Billing Manager"])
+		self.assertEqual(approval.required_roles(frappe._dict(doctype="Installment Plan", society=SOC, amount_to_split=50_000)),
+		                 ["Billing Manager", "General Manager", "Management"])  # v1.8.3: no levels for plans: a higher level may approve too
 
 	# ---- approvals in sequence (ACC-04, gap 10)
 	def in_turn(self):

@@ -64,6 +64,9 @@ AMOUNT_FIELD = {"Account Adjustment": "amount", "Refund": "amount", "Bulk Adjust
                 "Security Deposit": "amount"}
 DEFAULT_APPROVER = {"Account Adjustment": "General Manager", "Refund": "General Manager", "Bulk Adjustment": "General Manager",
                     "Write Off": "General Manager", "Installment Plan": "Billing Manager", "Security Deposit": "General Manager"}
+# v1.8.3: the higher levels that may also approve when the society has set no levels. A society with one Billing Manager was stuck
+# when that manager made the plan, since nobody approves their own (phone test, 2026-12-17).
+DEFAULT_ALSO = {"Installment Plan": ("General Manager", "Management")}
 
 
 def required_roles(doc) -> list[str] | None:
@@ -77,7 +80,7 @@ def required_roles(doc) -> list[str] | None:
 	if doc.get("society"):
 		levels = [r for r in frappe.get_cached_doc("Society", doc.society).get("approval_levels") or [] if r.transaction == doc.doctype]
 	if not levels:  # the society hasn't set approval levels for this kind of document (Society > Approval Levels by Amount): the default
-		return [DEFAULT_APPROVER[doc.doctype]]
+		return [DEFAULT_APPROVER[doc.doctype], *DEFAULT_ALSO.get(doc.doctype, ())]
 	levels.sort(key=lambda r: (flt(r.up_to_amount) == 0, flt(r.up_to_amount)))  # a level with no limit is the top
 	for i, r in enumerate(levels):
 		if flt(r.up_to_amount) == 0 or amount <= flt(r.up_to_amount):
@@ -515,8 +518,12 @@ def notify(doc, approver_role: str):
 		chain = level_chain(doc)
 		levels = required_roles(doc)
 		# the first level in turn, or the level the amount needs; otherwise everyone the workflow lets approve
-		roles = [chain[0]] if chain else [levels[0]] if levels else (workflow_approver_roles(doc.doctype) or [approver_role])
-		users = list(dict.fromkeys(u for role in roles for u in users_with_role(role) if u in enabled and u != actor))
+		groups = [[chain[0]]] if chain else [[r] for r in levels] if levels else [workflow_approver_roles(doc.doctype) or [approver_role]]
+		users = []
+		for roles in groups:  # the lowest level that has someone other than the maker (v1.8.3)
+			users = list(dict.fromkeys(u for role in roles for u in users_with_role(role) if u in enabled and u != actor))
+			if users:
+				break
 		subject = _("{0} {1} is waiting for your approval").format(label, frappe.bold(title))
 		if doc.get("changes_since_last_submission"):  # set only when there was a previous submission
 			changes = doc.changes_since_last_submission.splitlines()

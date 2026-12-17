@@ -40,6 +40,17 @@ def schedule(amount, down_payment, n, first_month) -> list[tuple[int, object, De
 
 
 # ---------------------------------------------------------------- state
+@frappe.whitelist()
+def plan_start(connection: str) -> dict:
+	"""v1.8.3: a new plan's form fills in the amount the account owes in arrears, surcharge and fees, and the society's least
+	down payment (phone test, 2026-12-17: "amount under the plan should auto appear")."""
+	frappe.has_permission("Installment Plan", "create", throw=True)
+	frappe.get_doc("Connection", connection).check_permission("read")
+	owed = round(owed_arrears(connection), 2)
+	pct = flt(frappe.db.get_value("Society", frappe.db.get_value("Connection", connection, "society"), "min_down_payment_percent"))
+	return {"owed": owed, "min_down_payment": round(owed * pct / 100, 2), "min_down_payment_percent": pct}
+
+
 def owed_arrears(connection) -> float:
 	"""What the account owes in arrears, surcharge and fees (not the current bill)."""
 	b = account.balances(connection)
