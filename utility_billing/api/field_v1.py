@@ -1299,7 +1299,8 @@ def job_step(device, job=None, action=None, event_id=None, at=None, latitude=Non
 
 	A job that `jobs` sends with `meter_change` (1.8.4: the visit that puts a meter on the account) takes with Done:
 	`new_meter_serial` and `new_first_reading` (and `new_first_export` when `net_metering`); for kind "replace" also the old meter's
-	`final_reading` (and `final_export`), or `old_unreadable` 1 when it can't be read. `meter_reading` may then be left out."""
+	`final_reading` (and `final_export`), or `old_unreadable` 1 when it can't be read. `meter_reading` may then be left out.
+	`meter_change` also gives `old_previous` (and `old_previous_export` for a net meter), the old meter's last reading (1.8.5)."""
 	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
 
 	_need(device, "jobs")
