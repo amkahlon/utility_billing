@@ -16,7 +16,8 @@ however often it is sent (`apply_step`). **The office's change stands**: a step 
 cancelled is kept on the job for review but not applied, and the phone is told the job has left its list (JOB-10).
 
 Done needs an "after" photo, a note or a fix chosen from the department's list, and the meter reading where the job involves a
-meter (JOB-04, 06). Can't complete returns the job with a reason; the complaint goes back to its team's queue with the supervisor
+meter (JOB-04, 06). A request's last visit that puts a meter on the account (meter change, net meter, new or temporary connection,
+split) also takes the new meter's number and first reading, and for a change the old meter's final reading (`meter_change_of`, v1.8.4). Can't complete returns the job with a reason; the complaint goes back to its team's queue with the supervisor
 told, the request's step waits for a new job (JOB-05)."""
 
 import frappe
@@ -364,7 +365,14 @@ def finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, c
 		frappe.throw(_("Say what was done: choose a fix or write a short note."))
 	if not job.after_photo and not office:
 		frappe.throw(_("Take the photo after the work first."))
-	if cint(job.needs_meter) and meter_reading in (None, ""):
+	change = meter_change_of(job)
+	if change:  # the meter goes on the account with this visit: its readings come with Done (v1.8.4)
+		x = extra or {}
+		if meter_reading in (None, ""):
+			meter_reading = x.get("new_first_reading") if change["kind"] == "install" else (None if cint(x.get("old_unreadable")) else x.get("final_reading"))
+		if meter_no in (None, "") and change["old_meter"]:
+			meter_no = change["old_meter"]
+	elif cint(job.needs_meter) and meter_reading in (None, ""):
 		frappe.throw(_("Enter the meter reading."))
 	job.update({"result_note": cstr(note).strip() or None, "fix": cstr(fix).strip()[:140] or None, "meter_no": cstr(meter_no).strip()[:60] or None,
 	            "meter_reading": flt(meter_reading) if meter_reading not in (None, "") else None})
@@ -384,6 +392,8 @@ def finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, c
 			from utility_billing.utility_billing import servicereq  # noqa: PLC0415
 
 			sr = frappe.get_doc("Service Request", job.source_name)
+			if change:
+				put_meter(sr, change, extra or {})
 			servicereq.do_step(sr, job.source_step, user, remarks=what, reading=job.meter_reading, photo=job.after_photo,
 			                   latitude=latitude, longitude=longitude, check_role=False)
 		job.status, job.done_on = DONE, get_datetime(ctx["at"]) if ctx.get("at") else now_datetime()
@@ -396,6 +406,72 @@ def finish(job, user, note, fix, meter_no, meter_reading, latitude, longitude, c
 	except Exception:
 		frappe.db.rollback(save_point="field_job_done")
 		raise
+
+
+def meter_change_of(job) -> dict | None:
+	"""A request job whose Done puts a meter on the account: the last visit of a meter change or net-metering request ("replace"), or
+	of a new connection, temporary connection or split ("install"), while the office hasn't chosen the meter on the request. The
+	phone then asks for the new meter's number and first reading, and for a change the old meter's final reading (v1.8.4; before,
+	Done was refused with "Choose the new meter")."""
+	if job.source_doctype != "Service Request" or job.status in (DONE, CANCELLED, RETURNED):
+		return None
+	from utility_billing.utility_billing import servicereq  # noqa: PLC0415
+
+	sr = frappe.db.get_value("Service Request", job.source_name, ["kind", "new_meter", "connection"], as_dict=True)
+	replace = (servicereq.METER, servicereq.NETMETER)
+	if not sr or sr.new_meter or sr.kind not in (*replace, *servicereq.INSTALLS_METER):
+		return None
+	if cint(job.source_step) != frappe.db.count("Service Request Step", {"parent": job.source_name, "parenttype": "Service Request"}):
+		return None  # an earlier visit (a site survey): the meter goes in at the last step
+	kind = "replace" if sr.kind in replace else "install"
+	return {"kind": kind, "old_meter": meter_of(sr.connection) if kind == "replace" and sr.connection else None,
+	        "net_metering": sr.kind == servicereq.NETMETER}
+
+
+def put_meter(sr, change, x):
+	"""Put the phone's new meter and readings on the request, before its last step makes the change."""
+	if x.get("new_first_reading") in (None, "") or flt(x.get("new_first_reading")) < 0:
+		frappe.throw(_("Give the new meter's first reading."))
+	net = change["net_metering"]
+	if net and x.get("new_first_export") in (None, ""):
+		frappe.throw(_("Give the new meter's first export reading."))
+	old = frappe.get_doc("Meter", change["old_meter"]) if change["old_meter"] else None
+	if change["kind"] == "replace":
+		unreadable = cint(x.get("old_unreadable"))
+		if not unreadable and x.get("final_reading") in (None, ""):
+			frappe.throw(_("Give the old meter's final reading, or say it couldn't be read."))
+		sr.update({"old_meter_reading": 0 if unreadable else flt(x.get("final_reading")), "old_meter_unreadable": unreadable,
+		           "old_meter_export_reading": flt(x.get("final_export")) or None})
+	sr.update({"new_meter": meter_for(sr, x.get("new_meter_serial"), old, net), "new_meter_reading": flt(x.get("new_first_reading")),
+	           "new_meter_export_reading": flt(x.get("new_first_export")) or None})
+	sr.flags.from_steps = True
+	sr.save(ignore_permissions=True)
+
+
+def meter_for(sr, serial, old, net) -> str:
+	"""The new meter by its number: one in the society's store, or, if the store doesn't know it, made like the old one (a new
+	connection's like the request's utility)."""
+	serial = cstr(serial).strip().upper()[:140]
+	if not serial:
+		frappe.throw(_("Give the new meter's number."))
+	if old and serial == old.name.upper():
+		frappe.throw(_("The new meter's number is the old meter's."))
+	m = frappe.db.get_value("Meter", serial, ["name", "society", "status", "current_connection"], as_dict=True)
+	if m:
+		if m.society != sr.society:
+			frappe.throw(_("Meter {0} belongs to another society.").format(serial))
+		if m.current_connection or m.status not in ("In Store", "Issued"):
+			frappe.throw(_("Meter {0} is {1}; it can't be put on this account.").format(serial, _(m.status)))
+		return m.name
+	utility = (old and old.utility) or sr.utility or (sr.connection and frappe.db.get_value("Connection", sr.connection, "utility"))
+	values = {"doctype": "Meter", "serial_no": serial, "society": sr.society, "utility": utility, "status": "In Store",
+	          "meter_type": "Net Metering" if net else (old.meter_type if old else "Single Phase")}
+	if old:
+		values.update({"make": old.make, "digits": old.digits, "multiplier": old.multiplier or 1, "meter_profile": old.meter_profile,
+		               **({} if net else {"registers": old.registers})})
+	new = frappe.get_doc(values)
+	new.insert(ignore_permissions=True)
+	return new.name
 
 
 def give_back(job, user, reason, note, ctx):
@@ -458,7 +534,8 @@ def payload(job) -> dict:
 	        "instructions": job.instructions, "safety_advice": job.safety_advice, "needs_meter": bool(cint(job.needs_meter)),
 	        "meter_no": job.meter_no_expected, "fixes": fixes_of(job.department), "return_reasons": list(RETURN_REASONS),
 	        "has_before_photo": bool(job.before_photo), "has_after_photo": bool(job.after_photo),
-	        "accepted_on": str(job.accepted_on or "") or None, "arrived_on": str(job.arrived_on or "") or None, **asset_part(job)}
+	        "accepted_on": str(job.accepted_on or "") or None, "arrived_on": str(job.arrived_on or "") or None,
+	        "meter_change": meter_change_of(job), **asset_part(job)}
 
 
 def asset_part(job) -> dict:

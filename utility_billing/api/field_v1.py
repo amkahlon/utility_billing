@@ -1287,20 +1287,28 @@ def jobs(device, held=None):
 
 @endpoint
 def job_step(device, job=None, action=None, event_id=None, at=None, latitude=None, longitude=None, note=None, fix=None, reason=None,
-             meter_no=None, meter_reading=None, checks=None, parts=None, minutes=None, running_hours=None):
+             meter_no=None, meter_reading=None, checks=None, parts=None, minutes=None, running_hours=None, final_reading=None,
+             final_export=None, old_unreadable=0, new_meter_serial=None, new_first_reading=None, new_first_export=None):
 	"""One step of a job: action accept, on_the_way, arrived, done or cant_complete, under the phone's own event_id (the same id
 	again gets the same answer). Done needs the after photo sent first, a fix or a note, and the meter reading where the job asks for
 	it; cant_complete needs one of the job's return_reasons. Answers the job as `jobs` lists it.
 
 	A job on an asset (1.5.0; its `asset` and `checklist` come with the job) takes with Done: `checks`, a list of
 	{idx, answer, value, note} answering the checklist (answer "Done", "Yes"/"No" or text; value for a number); `parts`, a list of
-	{part, qty} from the `parts` list `jobs` sends; `minutes` spent; and `running_hours`, the hour meter's reading."""
+	{part, qty} from the `parts` list `jobs` sends; `minutes` spent; and `running_hours`, the hour meter's reading.
+
+	A job that `jobs` sends with `meter_change` (1.8.4: the visit that puts a meter on the account) takes with Done:
+	`new_meter_serial` and `new_first_reading` (and `new_first_export` when `net_metering`); for kind "replace" also the old meter's
+	`final_reading` (and `final_export`), or `old_unreadable` 1 when it can't be read. `meter_reading` may then be left out."""
 	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
 
 	_need(device, "jobs")
 	return fieldjobs.apply_step(cstr(job), device.user, cstr(action), event_id, at=at, latitude=latitude, longitude=longitude, note=note,
 	                            fix=fix, reason=reason, meter_no=meter_no, meter_reading=meter_reading, device=device.name,
-	                            extra={"checks": _list(checks), "parts": _list(parts), "minutes": minutes, "running_hours": running_hours})
+	                            extra={"checks": _list(checks), "parts": _list(parts), "minutes": minutes, "running_hours": running_hours,
+	                                   "final_reading": final_reading, "final_export": final_export, "old_unreadable": old_unreadable,
+	                                   "new_meter_serial": new_meter_serial, "new_first_reading": new_first_reading,
+	                                   "new_first_export": new_first_export})
 
 
 @endpoint
