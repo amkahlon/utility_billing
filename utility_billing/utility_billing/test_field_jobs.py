@@ -353,6 +353,61 @@ class IntegrationTestRequestJobs(JobCase):
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value("Field Job", again, ["status", "ended_reason"]), ("Cancelled", "The request moved on at the office"))
 
+	def meter_change_job(self):
+		servicereq.ensure_types(SOC)
+		frappe.set_user(BILLING_OFFICER)
+		sr = frappe.get_doc({"doctype": "Service Request", "request_type": f"{SOC}-METER", "connection": self.conn, "meter_reason": "Burnt"}).insert()
+		frappe.set_user(BILLING_MANAGER)
+		servicereq.advance(sr.name, 1, remarks="Approved")
+		frappe.set_user("Administrator")
+		return sr, frappe.db.get_value("Field Job", {"source_name": sr.name, "status": "Open"}, "name")
+
+	def test_a_meter_change_job_takes_the_new_meter_and_its_done_changes_the_meter(self):
+		"""v1.8.4, phone-test defect: Done on a meter change job was refused with "Choose the new meter"; the phone had no way to
+		give it."""
+		sr, job = self.meter_change_job()
+		old = fieldjobs.meter_of(self.conn)
+		listed = next(x for x in self.jobs()["jobs"] if x["id"] == job)
+		self.assertEqual(listed["meter_change"], {"kind": "replace", "old_meter": old, "net_metering": False})
+		self.photo(job)
+		self.assertRaisesRegex(frappe.ValidationError, "first reading", self.step, job, "done", fix="Meter replaced", new_meter_serial="NM-88410")
+		self.assertRaisesRegex(frappe.ValidationError, "final reading", self.step, job, "done", fix="Meter replaced", new_meter_serial="NM-88410",
+		                       new_first_reading=0)
+		self.assertRaisesRegex(frappe.ValidationError, "old meter", self.step, job, "done", fix="Meter replaced", new_meter_serial=old.lower(),
+		                       new_first_reading=0, final_reading=4100)
+		self.step(job, "done", fix="Meter replaced", new_meter_serial="nm-88410", new_first_reading=2, final_reading=4100.5)
+		sr.reload()
+		self.assertEqual((sr.status, sr.new_meter, sr.new_meter_reading, sr.old_meter_reading), ("Completed", "NM-88410", 2, 4100.5))
+		conn = frappe.get_doc("Connection", self.conn)
+		gone = next(r for r in conn.meters if r.meter == old)
+		now = next(r for r in conn.meters if not r.removed_on)
+		self.assertEqual((gone.end_reading, now.meter, now.start_reading), (4100.5, "NM-88410", 2))
+		self.assertEqual(frappe.db.get_value("Meter", "NM-88410", ["society", "utility"]), tuple(frappe.db.get_value("Meter", old, ["society", "utility"])))
+		j = frappe.get_doc("Field Job", job)
+		self.assertEqual((j.status, j.meter_no, j.meter_reading, j.meter_mismatch), ("Done", old, 4100.5, 0))
+		self.assertEqual(next(s for s in sr.steps if s.idx == j.source_step).reading, 4100.5)
+
+	def test_an_unreadable_old_meter_and_a_meter_from_the_store(self):
+		sr, job = self.meter_change_job()
+		old = frappe.get_doc("Meter", fieldjobs.meter_of(self.conn))
+		frappe.get_doc({"doctype": "Meter", "serial_no": "ST-55101", "society": SOC, "utility": old.utility, "meter_type": old.meter_type,
+		                "status": "In Store"}).insert(ignore_permissions=True)
+		self.photo(job)
+		self.step(job, "done", note="Display dead", new_meter_serial="ST-55101", new_first_reading=0, old_unreadable=1)
+		sr.reload()
+		self.assertEqual((sr.status, sr.new_meter, sr.old_meter_unreadable, sr.old_meter_reading), ("Completed", "ST-55101", 1, 0))
+		self.assertEqual(frappe.db.count("Meter", {"serial_no": "ST-55101"}), 1)
+
+	def test_other_request_jobs_ask_for_no_new_meter(self):
+		servicereq.ensure_types(SOC)
+		frappe.set_user(BILLING_OFFICER)
+		sr = frappe.get_doc({"doctype": "Service Request", "request_type": f"{SOC}-DISC", "connection": self.conn, "disconnection_reason": "Safety"}).insert()
+		frappe.set_user(BILLING_MANAGER)
+		servicereq.advance(sr.name, 1, remarks="Approved")
+		frappe.set_user("Administrator")
+		job = frappe.db.get_value("Field Job", {"source_name": sr.name, "status": "Open"}, "name")
+		self.assertIsNone(next(x for x in self.jobs()["jobs"] if x["id"] == job)["meter_change"])
+
 	def test_without_the_module_requests_get_no_jobs(self):
 		licensing.store_ai_modules([], source="test")
 		servicereq.ensure_types(SOC)
