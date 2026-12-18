@@ -9,11 +9,12 @@ from unittest.mock import patch
 
 import frappe
 from frappe.tests import UnitTestCase
+from frappe.utils import flt
 from frappe.utils.password import update_password
 from PIL import Image
 
 from utility_billing.api import field_v1
-from utility_billing.utility_billing import complaints, fieldjobs, licensing, push, servicereq, staff_push
+from utility_billing.utility_billing import complaints, fieldjobs, licensing, push, readings, servicereq, staff_push
 from utility_billing.utility_billing.test_billing import SOC
 from utility_billing.utility_billing.test_complaints import ComplaintCase
 from utility_billing.utility_billing.testing import (
@@ -368,7 +369,10 @@ class IntegrationTestRequestJobs(JobCase):
 		sr, job = self.meter_change_job()
 		old = fieldjobs.meter_of(self.conn)
 		listed = next(x for x in self.jobs()["jobs"] if x["id"] == job)
-		self.assertEqual(listed["meter_change"], {"kind": "replace", "old_meter": old, "net_metering": False})
+		change = listed["meter_change"]
+		self.assertEqual({k: change[k] for k in ("kind", "old_meter", "net_metering", "old_previous_export")}, {"kind": "replace", "old_meter": old,
+		                 "net_metering": False, "old_previous_export": None})
+		self.assertEqual(change["old_previous"], flt(readings.reading_context(self.conn, frappe.utils.nowdate()).previous_reading))
 		self.photo(job)
 		self.assertRaisesRegex(frappe.ValidationError, "first reading", self.step, job, "done", fix="Meter replaced", new_meter_serial="NM-88410")
 		self.assertRaisesRegex(frappe.ValidationError, "final reading", self.step, job, "done", fix="Meter replaced", new_meter_serial="NM-88410",
@@ -397,6 +401,24 @@ class IntegrationTestRequestJobs(JobCase):
 		sr.reload()
 		self.assertEqual((sr.status, sr.new_meter, sr.old_meter_unreadable, sr.old_meter_reading), ("Completed", "ST-55101", 1, 0))
 		self.assertEqual(frappe.db.count("Meter", {"serial_no": "ST-55101"}), 1)
+
+	def test_a_net_meters_change_asks_for_the_export_readings(self):
+		"""v1.8.5, found in the end-to-end test of Smart Field 1.4.3: a Meter change request on a net meter said net_metering false,
+		so the phone asked for no export readings."""
+		old = fieldjobs.meter_of(self.conn)
+		frappe.db.set_value("Meter", old, "meter_type", "Net Metering")
+		sr, job = self.meter_change_job()
+		change = next(x for x in self.jobs()["jobs"] if x["id"] == job)["meter_change"]
+		self.assertEqual((change["kind"], change["net_metering"]), ("replace", True))
+		self.assertIsInstance(change["old_previous_export"], float)
+		self.photo(job)
+		self.assertRaisesRegex(frappe.ValidationError, "export", self.step, job, "done", fix="Meter replaced", new_meter_serial="NX-20001",
+		                       new_first_reading=0, final_reading=4200)
+		self.step(job, "done", fix="Meter replaced", new_meter_serial="NX-20001", new_first_reading=0, new_first_export=0, final_reading=4200,
+		          final_export=310)
+		sr.reload()
+		self.assertEqual((sr.status, sr.new_meter, sr.old_meter_export_reading), ("Completed", "NX-20001", 310))
+		self.assertEqual(frappe.db.get_value("Meter", "NX-20001", "meter_type"), "Net Metering")
 
 	def test_other_request_jobs_ask_for_no_new_meter(self):
 		servicereq.ensure_types(SOC)

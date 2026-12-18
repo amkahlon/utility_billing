@@ -17,7 +17,8 @@ cancelled is kept on the job for review but not applied, and the phone is told t
 
 Done needs an "after" photo, a note or a fix chosen from the department's list, and the meter reading where the job involves a
 meter (JOB-04, 06). A request's last visit that puts a meter on the account (meter change, net meter, new or temporary connection,
-split) also takes the new meter's number and first reading, and for a change the old meter's final reading (`meter_change_of`, v1.8.4). Can't complete returns the job with a reason; the complaint goes back to its team's queue with the supervisor
+split) also takes the new meter's number and first reading, and for a change the old meter's final reading (`meter_change_of`, v1.8.4;
+v1.8.5: a net meter's change asks for the export readings too, and the old meter's last reading comes with the job). Can't complete returns the job with a reason; the complaint goes back to its team's queue with the supervisor
 told, the request's step waits for a new job (JOB-05)."""
 
 import frappe
@@ -424,8 +425,21 @@ def meter_change_of(job) -> dict | None:
 	if cint(job.source_step) != frappe.db.count("Service Request Step", {"parent": job.source_name, "parenttype": "Service Request"}):
 		return None  # an earlier visit (a site survey): the meter goes in at the last step
 	kind = "replace" if sr.kind in replace else "install"
-	return {"kind": kind, "old_meter": meter_of(sr.connection) if kind == "replace" and sr.connection else None,
-	        "net_metering": sr.kind == servicereq.NETMETER}
+	old = meter_of(sr.connection) if kind == "replace" and sr.connection else None
+	old_type = frappe.db.get_value("Meter", old, "meter_type") if old else None
+	out = {"kind": kind, "old_meter": old, "net_metering": sr.kind == servicereq.NETMETER or old_type == "Net Metering",
+	       "old_previous": None, "old_previous_export": None}
+	if old:  # the old meter's last reading, so the phone can warn of a final reading below it (v1.8.5)
+		from utility_billing.utility_billing import readings  # noqa: PLC0415
+
+		try:
+			ctx = readings.reading_context(sr.connection, frappe.utils.nowdate())
+			out["old_previous"] = flt(ctx.previous_reading)
+			if out["net_metering"]:
+				out["old_previous_export"] = flt(ctx.get("previous_export_reading"))
+		except frappe.ValidationError:
+			frappe.clear_last_message()
+	return out
 
 
 def put_meter(sr, change, x):
