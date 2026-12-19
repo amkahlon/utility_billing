@@ -59,6 +59,10 @@ def where(o) -> str:
 	return _("the whole society")
 
 
+def house_text(h) -> str:
+	return _("House {0}, block {1}").format(h.house_no, h.block) if h.block else _("House {0}").format(h.house_no)
+
+
 def notice_text(o, kind) -> str:
 	what = (frappe.db.get_value("Utility Type", o.utility, "utility_name") if o.utility else None) or o.utility or _("Supply")
 	cause = f" ({o.cause})" if o.cause else ""
@@ -79,10 +83,11 @@ def send_notices(outage: str, kind: str) -> int:
 	from utility_billing.utility_billing import notify  # noqa: PLC0415
 
 	o = frappe.get_doc("Outage", outage)
-	text, queued = notice_text(o, kind), []
+	said, queued = notice_text(o, kind), []
 	for h in o.houses:
 		if not h.connection:
 			continue
+		text = f"{house_text(h)}: {said}" if h.house_no else said  # v1.9.1: a resident with two houses here sees which notice is whose
 		try:
 			queued += [n for n in notify.notify("outage.notice", h.connection, {"message": text}, text=text, reference=("Outage", o.name))
 			           if frappe.db.get_value("Message Log", n, "status") != "Skipped"]
@@ -235,8 +240,17 @@ def cancel(name: str, reason: str | None = None):
 		doc = frappe.get_doc("Complaint", c)  # they are ordinary complaints again
 		doc.outage = None
 		doc.log("Unlinked from outage", _("Outage {0} was cancelled.").format(o.name), internal=1, by="Administrator")
+		waited = doc.status == complaints.REGISTERED and not (doc.team or doc.assigned_to)  # v1.9.1: it had no team while the outage had it
+		if waited:
+			doc.auto_assign()
+			doc.flags.give_job = True
 		doc.flags.via_action = True
 		doc.save(ignore_permissions=True)
+		if waited and doc.team:
+			complaints.alert(doc, [doc.assigned_to] if doc.assigned_to else complaints.team_members(doc.team),
+			                 _("New complaint {0} for your team: {1}, {2} ({3})").format(doc.name, doc.type_name, complaints.where_text(doc), _(doc.priority)))
+		elif waited:
+			complaints.tell_desk_unassigned(doc)
 	if was == PLANNED:
 		announce(o, "cancelled")
 	return {"name": o.name, "status": o.status}

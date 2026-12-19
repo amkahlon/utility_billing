@@ -2,11 +2,13 @@
 """Increment 90: who gets a complaint or a visit (CMP-05), the alerts that were missing (section 6.3), the Customer Services
 Dashboard (DSH-01 to 03, AT-17, AT-20) and the bill's payment QR (QR-01 to 05)."""
 
+from unittest.mock import patch
+
 import frappe
 from frappe.tests import UnitTestCase
 from frappe.utils import add_days, add_to_date, now_datetime, nowdate
 
-from utility_billing.utility_billing import bill_print, complaints, emvqr, progress, servicedash, servicereq
+from utility_billing.utility_billing import access, bill_print, complaints, emvqr, progress, servicedash, servicereq
 from utility_billing.utility_billing.test_billing import SOC
 from utility_billing.utility_billing.test_complaints import ComplaintCase
 from utility_billing.utility_billing.test_field_jobs import JobCase
@@ -158,6 +160,33 @@ class IntegrationTestAlerts(ComplaintCase):
 		self.assertFalse(told(BILLING_OFFICER, sr, "waits for you"))  # not the step's role
 		sr.save(ignore_permissions=True)  # no move: no second alert
 		self.assertEqual(len(told(BILLING_MANAGER, sr, "waits for you")), 1)
+
+	def test_the_desk_hears_of_an_app_complaint_and_is_never_nobody(self):
+		# v1.9.1 (staging test): a complaint from the app that went straight to a team told nobody at the office
+		self.team("Electricity", "Line crew 191", [FIELD_STAFF])
+		typed = self.register(self.voltage)
+		self.assertFalse(told(COMPLAINT_OFFICER, typed, "from the app"))  # the desk typed this one itself
+		sent = self.register(self.no_supply, source="App")
+		self.assertEqual(sent.status, "Assigned")
+		self.assertTrue(told(COMPLAINT_OFFICER, sent, f"New complaint {sent.name} from the app"))
+		# a society with no Complaint Officer: its Society Admin is the desk, for complaints and for a request's office step
+		roles = lambda role, society=None: [BILLING_MANAGER] if role == "Society Admin" else []  # noqa: E731
+		with patch.object(access, "staff_with_role", side_effect=roles):
+			self.assertEqual(complaints.desk_users(SOC), [BILLING_MANAGER])
+			servicereq.ensure_types(SOC)  # v191
+			frappe.set_user(BILLING_OFFICER)
+			sr = frappe.get_doc({"doctype": "Service Request", "request_type": f"{SOC}-METER", "connection": self.conn, "meter_reason": "Burnt"}).insert()
+			frappe.set_user("Administrator")
+			self.assertTrue(told(BILLING_MANAGER, sr, "waits for you"))
+
+	def test_other_needs_a_few_words_and_a_tile_opens_its_list_by_day(self):
+		other = self.type("Administration", complaints.OTHER)
+		self.assertRaises(frappe.ValidationError, self.register, other)
+		self.assertRaises(frappe.ValidationError, self.register, other, description="   ")
+		self.assertEqual(self.register(other, description="Noise from the hall at night").status, "Registered")
+		# the list's date filter refused the tile's own times when it came back saved ("must be in format dd-mm-yyyy")
+		new = next(t for t in servicedash.complaints_tab(SOC, now_datetime())["tiles"] if t["key"] == "new")
+		self.assertEqual(new["drill"]["filters"]["registered_on"], ["between", [nowdate(), nowdate()]])
 
 	def test_an_outage_tells_the_complaint_desk(self):
 		frappe.set_user(COMPLAINT_SUPERVISOR)

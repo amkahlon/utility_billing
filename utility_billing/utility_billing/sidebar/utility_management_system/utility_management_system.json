@@ -965,7 +965,7 @@
    "indent": 0,
    "is_default_module": 0,
    "keep_closed": 0,
-   "label": "Customer Services Dashboard",
+   "label": "Service Dashboard",
    "link_to": "ub-service-dashboard",
    "link_type": "Page",
    "open_in_new_tab": 1,
@@ -3540,7 +3540,7 @@
    "type": "Link"
   }
  ],
- "modified": "2026-12-07 12:00:00.000000",
+ "modified": "2026-12-19 12:00:00.000000",
  "modified_by": "Administrator",
  "module": "Utility Billing",
  "name": "Utility Management System",

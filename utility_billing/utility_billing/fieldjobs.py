@@ -49,6 +49,12 @@ class Gone(frappe.ValidationError):
 	http_status_code = 409
 
 
+class OnHold(frappe.ValidationError):
+	"""The job's complaint is on hold: the work waits for something, so the phone's step isn't taken. The job stays on the list (v1.9.1)."""
+
+	http_status_code = 423
+
+
 def module_on(society) -> bool:
 	return licensing.module_on(licensing.COMPLAINTS, society)
 
@@ -324,6 +330,10 @@ def _apply_step(job_name, user, action, event_id, at, latitude, longitude, note,
 			frappe.db.commit()  # the refusal is answered with an error, which would otherwise roll back the record of it
 		frappe.throw(refusal, Gone)
 	target = STEPS[action]
+	if action != "cant_complete" and job.source_doctype == "Complaint":
+		why = frappe.db.get_value("Complaint", job.source_name, ["status", "hold_reason"], as_dict=True)
+		if why and why.status == complaints.ON_HOLD:  # v1.9.1: the office stopped the work; giving the job back stays possible
+			frappe.throw(_("This job is on hold: {0} The office will take it off hold.").format(cstr(why.hold_reason).rstrip(".") + "."), OnHold)
 	if action != "cant_complete" and ORDER[target] < ORDER.get(job.status, 0):
 		return {**payload(job), "duplicate": True}  # an earlier step arriving late: already past it
 	if not job.assigned_to:  # taken from the team's list by whoever accepts it first
@@ -551,7 +561,32 @@ def payload(job) -> dict:
 	        "meter_no": job.meter_no_expected, "fixes": fixes_of(job.department), "return_reasons": list(RETURN_REASONS),
 	        "has_before_photo": bool(job.before_photo), "has_after_photo": bool(job.after_photo),
 	        "accepted_on": str(job.accepted_on or "") or None, "arrived_on": str(job.arrived_on or "") or None,
-	        "meter_change": meter_change_of(job), **asset_part(job)}
+	        "meter_change": meter_change_of(job), **complaint_part(job), **asset_part(job)}
+
+
+def complaint_part(job) -> dict:
+	"""What the phone shows of the job's complaint beyond its status (v1.9.1, staging test): `on_hold`, with why and the day it is
+	looked at again; and `revisit`, when the resident said the fix didn't hold and this job is the visit after it, with their words and
+	what the earlier visit recorded."""
+	out = {"on_hold": None, "revisit": None}
+	if job.source_doctype != "Complaint":
+		return out
+	c = frappe.db.get_value("Complaint", job.source_name, ["status", "hold_reason", "hold_review_on", "held_on", "reopen_count", "reopened_on"], as_dict=True)
+	if not c:
+		return out
+	if c.status == complaints.ON_HOLD:
+		out["on_hold"] = {"reason": c.hold_reason, "review_on": str(c.hold_review_on or "") or None, "since": str(c.held_on or "") or None}
+	if cint(c.reopen_count) and c.reopened_on and job.creation and get_datetime(job.creation) >= get_datetime(c.reopened_on):
+		said = frappe.get_all("Complaint Event", filters={"parent": job.source_name, "parenttype": "Complaint", "action": "Reopened"},
+		                      fields=["note"], order_by="idx desc", limit=1)
+		earlier = frappe.get_all("Field Job", filters={"source_doctype": "Complaint", "source_name": job.source_name, "status": DONE,
+		                                               "done_on": ["<=", c.reopened_on]},
+		                         fields=["name", "done_on", "fix", "result_note"], order_by="done_on desc", limit=1)
+		e = earlier[0] if earlier else frappe._dict()
+		out["revisit"] = {"times": cint(c.reopen_count), "reopened_on": str(c.reopened_on), "reason": said[0].note if said else None,
+		                  "earlier_job": e.get("name"), "earlier_done_on": str(e.get("done_on") or "") or None,
+		                  "earlier_fix": e.get("fix"), "earlier_note": e.get("result_note")}
+	return out
 
 
 def asset_part(job) -> dict:

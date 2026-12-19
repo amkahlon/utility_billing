@@ -629,7 +629,8 @@ def tell_step_staff(doc, method=None):
 	if not step or step.step_kind == "Field" or not step.role or step.status != "Pending":
 		return
 	t = frappe.get_cached_value("Service Request Type", doc.request_type, "type_name") or doc.kind
-	users = [u for u in access.staff_with_role(step.role, doc.society) if u != frappe.session.user]
+	staff = access.staff_with_role(step.role, doc.society) or access.staff_with_role("Society Admin", doc.society)  # v1.9.1: never nobody
+	users = [u for u in staff if u != frappe.session.user]
 	access._notify(users, doc, _("Request {0} waits for you: {1}, {2}").format(doc.name, t, step.step_name)[:140])
 
 

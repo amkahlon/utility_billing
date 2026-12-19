@@ -6,6 +6,7 @@ import frappe
 from frappe.tests import UnitTestCase
 from frappe.utils import add_to_date, get_datetime, now_datetime
 
+from utility_billing.api import resident_v1
 from utility_billing.utility_billing import complaints, outages
 from utility_billing.utility_billing.test_billing import SOC
 from utility_billing.utility_billing.test_complaints import ComplaintCase
@@ -285,6 +286,27 @@ class IntegrationTestOutages(ClockCase):
 		self.assertIsNone(outages.known(self.prop))
 		self.assertRaises(frappe.ValidationError, self.step, COMPLAINT_SUPERVISOR, outages.restore, o.name)
 		self.assertTrue(self.register(self.type("Electricity", "No supply in the street or block")).outage is None)  # a new fault after it
+
+	def test_a_complaint_behind_a_known_outage_waits_for_it_without_a_team(self):
+		# v1.9.1 (staging test): it was linked, yet still got a team, a field job and a time of its own
+		crew = self.team("Electricity", "Outage crew", [FIELD_STAFF])
+		self.assertEqual(self.register(self.voltage).team, crew)
+		o = self.outage()
+		(notice,) = self.messages("Outage", o.name)
+		self.assertTrue(notice.body.startswith("House N 2308, block N: Electricity is off in your area"), notice.body)  # which house it is about
+		frappe.db.delete("Notification Log", {"document_type": "Complaint"})
+		c = self.register()
+		self.assertEqual((c.outage, c.status, c.team, c.assigned_to, [e.action for e in c.events]),
+		                 (o.name, "Registered", None, None, ["Registered", "Linked to outage"]))
+		self.assertIsNone(frappe.db.get_value("Complaint", c.name, "field_job"))
+		self.assertEqual(self.told(COMPLAINT_OFFICER, c) + self.told(FIELD_STAFF, c), [])  # nobody is sent: the outage has it
+		self.assertIn("already known", resident_v1._complaint_out(c.name)["outage_text"])
+		# recorded by mistake and cancelled: an ordinary complaint again, with its team and a visit
+		self.step(COMPLAINT_SUPERVISOR, outages.cancel, o.name, "Recorded by mistake.")
+		c.reload()
+		self.assertEqual((c.outage, c.status, c.team, bool(c.field_job)), (None, "Assigned", crew, True))
+		self.assertIn("for your team", self.told(FIELD_STAFF, c)[-1])
+		self.assertIsNone(resident_v1._complaint_out(c.name)["outage_text"])
 
 	def test_where_an_outage_reaches(self):
 		o = self.outage(scope="Whole Society", block="ignored", department=None, utility=None)

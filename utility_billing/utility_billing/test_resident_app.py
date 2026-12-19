@@ -54,7 +54,7 @@ class UnitTestResidentRules(UnitTestCase):
 		self.assertFalse(notify_engine.accepts("App", {"notify_app": 1, "app_installed": 0}))
 		self.assertNotIn("outage.notice", resident_notices.MUTABLE)
 		self.assertIn("reminder.due", resident_notices.MUTABLE)
-		self.assertEqual(api.VERSION, "1.10.0")
+		self.assertEqual(api.VERSION, "1.11.0")
 
 
 class ResidentCase(BillingCase):
@@ -478,6 +478,11 @@ class IntegrationTestComplaintsAndServices(ResidentCase):
 		self.assertEqual(deps["Electricity"]["types"][0]["name"], "Sparking, live wire or fire")
 		for d in deps.values():
 			self.assertEqual(d["types"][-1]["name"], complaints.OTHER, d["name"])
+		# 1.11.0: "Other" asks for a description (and the server refuses it without one); no fault is known for the house
+		last = deps["Electricity"]["types"][-1]
+		self.assertEqual((last["needs_note"], deps["Electricity"]["types"][0]["needs_note"]), (True, False))
+		self.assertIsNone(self.call(api.complaint_types, token, house=self.prop)["outage"])
+		self.assertRaises(frappe.ValidationError, self.call, api.new_complaint, token, house=self.prop, complaint_type=last["id"], app_id="APP-CMP-0000")
 		voltage = next(t["id"] for t in deps["Electricity"]["types"] if t["name"] == "Low or high voltage")
 		c = self.call(api.new_complaint, token, house=self.prop, complaint_type=voltage, note="Lights dim", photo_b64=jpeg_b64(), app_id="APP-CMP-0001")
 		again = self.call(api.new_complaint, token, house=self.prop, complaint_type=voltage, app_id="APP-CMP-0001")

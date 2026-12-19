@@ -84,7 +84,7 @@ class IntegrationTestTriage(OfficeAICase):
 		self.assertEqual((c.triage_outcome, c.priority, bool(c.triage_on)), ("Accepted", "Emergency", True))
 		# not taken: the desk chose another problem
 		frappe.db.set_value("Complaint", c.name, "status", "Closed")
-		c2 = self.register(self.other.name, triage_type=self.sparks.name, triage_priority="Emergency", triage_reason="x")
+		c2 = self.register(self.other.name, description="Something else is wrong", triage_type=self.sparks.name, triage_priority="Emergency", triage_reason="x")
 		self.assertEqual((c2.triage_outcome, c2.priority), ("Not accepted", self.other.priority))
 		self.assertRaises(frappe.ValidationError, self.register, self.no_supply, triage_type=self.sparks.name, triage_priority="Urgent!")
 		tiles = {t["key"]: t for t in servicedash.complaints_tab(SOC, now_datetime())["tiles"]}

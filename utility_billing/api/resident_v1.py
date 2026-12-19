@@ -26,7 +26,7 @@ from utility_billing.utility_billing import residents as R
 from utility_billing.utility_billing import resident_notices as N
 from utility_billing.utility_billing import urdu
 
-VERSION = "1.10.0"
+VERSION = "1.11.0"
 TOKEN_HEADER = "X-Resident-Token"
 RATE_PER_MINUTE = 120
 PHOTO_MAX = 5 * 1024 * 1024
@@ -640,13 +640,17 @@ def complaint_types(phone, house=None):
 	out = []
 	for d in deps:
 		types = frappe.get_all("Complaint Type", filters={"department": d.name, "enabled": 1},
-		                       fields=["name", "type_name", "type_name_ur", "common_area", "safety_advice", "priority"], order_by="creation asc")
+		                       fields=["name", "type_name", "type_name_ur", "common_area", "safety_advice", "priority", "outage_related"], order_by="creation asc")
 		types.sort(key=lambda t: t.type_name == complaints.OTHER)  # "Other" last in every department (user, 2026-12-04)
 		if types:
 			out.append({"id": d.name, "name": d.department_name, "name_ur": d.department_name_ur,
 			            "types": [{"id": t.name, "name": t.type_name, "name_ur": t.type_name_ur, "common_area": cint(t.common_area),
+			                       "needs_note": t.type_name == complaints.OTHER, "outage_related": cint(t.outage_related),
 			                       "safety_advice": t.safety_advice if t.priority == "Emergency" else None} for t in types]})
-	return {"departments": out}
+	from utility_billing.utility_billing import outages  # noqa: PLC0415
+
+	# 1.11.0: the fault already known for this house, so the app can say so before a "no supply" complaint is sent
+	return {"departments": out, "outage": outages.known(frappe.db.get_value("Connection", conns[0], "property"))}
 
 
 def _photo(content_b64, name, doctype, docname):
@@ -701,10 +705,15 @@ def _complaint_out(name):
 	from utility_billing.utility_billing import complaints  # noqa: PLC0415
 
 	c = frappe.db.get_value("Complaint", name, ["name", "status", "type_name", "department_name", "due_by", "registered_on", "rating", "house_no",
-	                                             "location_note", "outage", "closed_reason"], as_dict=True)
+	                                             "location_note", "outage", "closed_reason", "property"], as_dict=True)
+	outage_text = None
+	if c.outage and c.status in complaints.WORKABLE:  # 1.11.0: in place of "a team will come by": the fault is known, and when supply is expected
+		from utility_billing.utility_billing import outages  # noqa: PLC0415
+
+		outage_text = (outages.known(c.property) or {}).get("text")
 	return {"id": c.name, "status": c.status, "type": c.type_name, "department": c.department_name, "expected_by": str(c.due_by or ""),
 	        "registered_on": str(c.registered_on or ""), "rating": cint(c.rating) or None, "where": c.house_no or c.location_note,
-	        "outage": c.outage, "history": complaints.public_timeline(c.name),
+	        "outage": c.outage, "outage_text": outage_text, "history": complaints.public_timeline(c.name),
 	        "can_confirm": c.status == complaints.RESOLVED, "can_reopen": _may_reopen(c)}
 
 
