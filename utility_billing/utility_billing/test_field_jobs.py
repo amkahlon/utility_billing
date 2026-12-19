@@ -48,7 +48,7 @@ class UnitTestFieldJobRules(UnitTestCase):
 		self.assertEqual([fieldjobs.ORDER[s] for s in fieldjobs.ACTIVE], [0, 1, 2, 3])
 		self.assertIn("House locked", fieldjobs.RETURN_REASONS)
 		self.assertEqual(fieldjobs.Gone.http_status_code, 409)
-		self.assertEqual((field_v1.ROLE, field_v1.FIELD_ROLE, field_v1.VERSION), ("Meter Reader", "Field Staff", "1.8.0"))
+		self.assertEqual((field_v1.ROLE, field_v1.FIELD_ROLE, field_v1.VERSION), ("Meter Reader", "Field Staff", "1.9.0"))
 		self.assertTrue(set(complaints.COMMON_FIXES) <= set(complaints.STARTING_LIST))
 
 
@@ -98,6 +98,16 @@ class JobCase(ComplaintCase):
 			return fn(*args, **kw)
 		finally:
 			frappe.set_user("Administrator")
+
+
+	def meter_change_job(self):
+		servicereq.ensure_types(SOC)
+		frappe.set_user(BILLING_OFFICER)
+		sr = frappe.get_doc({"doctype": "Service Request", "request_type": f"{SOC}-METER", "connection": self.conn, "meter_reason": "Burnt"}).insert()
+		frappe.set_user(BILLING_MANAGER)
+		servicereq.advance(sr.name, 1, remarks="Approved")
+		frappe.set_user("Administrator")
+		return sr, frappe.db.get_value("Field Job", {"source_name": sr.name, "status": "Open"}, "name")
 
 
 class IntegrationTestSignIn(JobCase):
@@ -354,15 +364,6 @@ class IntegrationTestRequestJobs(JobCase):
 		frappe.set_user("Administrator")
 		self.assertEqual(frappe.db.get_value("Field Job", again, ["status", "ended_reason"]), ("Cancelled", "The request moved on at the office"))
 
-	def meter_change_job(self):
-		servicereq.ensure_types(SOC)
-		frappe.set_user(BILLING_OFFICER)
-		sr = frappe.get_doc({"doctype": "Service Request", "request_type": f"{SOC}-METER", "connection": self.conn, "meter_reason": "Burnt"}).insert()
-		frappe.set_user(BILLING_MANAGER)
-		servicereq.advance(sr.name, 1, remarks="Approved")
-		frappe.set_user("Administrator")
-		return sr, frappe.db.get_value("Field Job", {"source_name": sr.name, "status": "Open"}, "name")
-
 	def test_a_meter_change_job_takes_the_new_meter_and_its_done_changes_the_meter(self):
 		"""v1.8.4, phone-test defect: Done on a meter change job was refused with "Choose the new meter"; the phone had no way to
 		give it."""
@@ -494,3 +495,146 @@ class IntegrationTestStaffPush(JobCase):
 		with patch.object(push, "send") as never:
 			self.assertEqual(staff_push.send([FIELD_STAFF_2], "Field Job", "JOB-X", "New job"), {})
 		never.assert_not_called()
+
+
+class IntegrationTestHistoryAndPassword(JobCase):
+	"""v1.9.0 (phone test, 2026-12-19): a done job left the phone for good, and the app had no way to change the password."""
+
+	def history(self, token=None, **kw):
+		return self.call(field_v1.done_jobs, token or self.token, **kw)
+
+	def done_complaint_job(self, **kw):
+		job = self.job_of(self.register())
+		self.step(job, "accept")
+		self.photo(job, "Before", content=_jpeg("black"))
+		self.photo(job)
+		self.step(job, "done", fix="Fuse replaced", note="Cut-out at the pole.", **kw)
+		return job
+
+	def test_the_persons_ended_jobs_of_two_months_newest_first(self):
+		self.assertEqual((self.history()["jobs"], self.history()["more"]), ([], False))
+		first = self.done_complaint_job()
+		frappe.db.set_value("Field Job", first, "done_on", frappe.utils.add_days(frappe.utils.now_datetime(), -3))
+		second = self.job_of(self.register(self.voltage))
+		self.step(second, "accept")
+		self.step(second, "cant_complete", reason="House locked", note="Nobody answered.")
+		out = self.history()
+		self.assertEqual(([j["id"] for j in out["jobs"]], out["more"], out["next_before"], out["history_days"], out["api_version"]),
+						 ([second, first], False, None, 62, field_v1.VERSION))
+		done = out["jobs"][1]
+		self.assertEqual({k: done[k] for k in ("kind", "final_status", "ended_reason", "fix", "result_note", "house_no", "block", "source_status",
+												"has_before_photo", "has_after_photo", "meter_change", "parts_used", "minutes", "resident_mobile")},
+						 {"kind": "Complaint", "final_status": "Done", "ended_reason": None, "fix": "Fuse replaced", "result_note": "Cut-out at the pole.",
+						  "house_no": "N 2308", "block": "N", "source_status": "Resolved", "has_before_photo": True, "has_after_photo": True,
+						  "meter_change": None, "parts_used": [], "minutes": None, "resident_mobile": "03001234567"})
+		self.assertTrue(done["done_on"] and done["ended_on"] == done["done_on"] and done["title"])
+		back = out["jobs"][0]
+		self.assertEqual((back["final_status"], back["done_on"], back["fix"]), ("Returned", None, None))
+		self.assertIn("House locked", back["ended_reason"])
+		# nobody else's history has them, and the list of open jobs is as before
+		self.assertEqual(self.history(self.token2)["jobs"], [])
+		self.assertNotIn(first, [j["id"] for j in self.jobs()["jobs"]])
+		# a page at a time
+		page = self.history(limit=1)
+		self.assertEqual(([j["id"] for j in page["jobs"]], page["more"]), ([second], True))
+		rest = self.history(limit=1, before=page["next_before"])
+		self.assertEqual(([j["id"] for j in rest["jobs"]], rest["more"], rest["next_before"]), ([first], False, None))
+		self.assertRaises(frappe.ValidationError, self.history, before="not a date")
+		# after a week the resident's name and mobile are gone; after two months the job is
+		frappe.db.set_value("Field Job", first, "done_on", frappe.utils.add_days(frappe.utils.now_datetime(), -8))
+		old = next(j for j in self.history()["jobs"] if j["id"] == first)
+		self.assertEqual((old["resident_name"], old["resident_mobile"], old["fix"]), (None, None, "Fuse replaced"))
+		frappe.db.set_value("Field Job", first, "done_on", frappe.utils.add_days(frappe.utils.now_datetime(), -63))
+		self.assertEqual([j["id"] for j in self.history()["jobs"]], [second])
+		self.assertRaises(fieldjobs.Gone, self.call, field_v1.done_job_photo, self.token, job=first)
+
+	def test_a_done_jobs_photos_come_to_its_owner_only(self):
+		job = self.done_complaint_job()
+		after = self.call(field_v1.done_job_photo, self.token, job=job)
+		self.assertEqual((after["kind"], base64.b64decode(after["content_b64"])), ("After", JPEG))
+		before = self.call(field_v1.done_job_photo, self.token, job=job, kind="Before")
+		self.assertEqual(base64.b64decode(before["content_b64"]), _jpeg("black"))
+		self.assertRaises(fieldjobs.Gone, self.call, field_v1.done_job_photo, self.token2, job=job)
+		self.assertRaises(fieldjobs.Gone, self.call, field_v1.done_job_photo, self.token, job="JOB-NONE")
+		# an open job isn't history yet
+		open_job = self.job_of(self.register(self.voltage))
+		self.step(open_job, "accept")
+		self.assertRaises(fieldjobs.Gone, self.call, field_v1.done_job_photo, self.token, job=open_job)
+		# a job the office cancelled while it was the person's is in the history, with the reason
+		self.step_office(fieldjobs.cancel, open_job, "Entered twice")
+		cancelled = self.history()["jobs"][0]
+		self.assertEqual((cancelled["id"], cancelled["final_status"], cancelled["ended_reason"], cancelled["has_after_photo"]),
+						 (open_job, "Cancelled", "Entered twice", False))
+		self.assertEqual(self.call(field_v1.done_job_photo, self.token, job=open_job)["content_b64"], None)
+
+	def test_a_meter_changes_history_has_the_new_meter_and_the_readings(self):
+		_sr, job = self.meter_change_job()
+		old = fieldjobs.meter_of(self.conn)
+		self.photo(job)
+		self.step(job, "done", fix="Meter replaced", new_meter_serial="nm-88411", new_first_reading=2, final_reading=4100.5)
+		(listed,) = self.history()["jobs"]
+		self.assertEqual((listed["id"], listed["kind"], listed["source_status"], listed["meter_no"], listed["meter_reading"]),
+						 (job, "Service request", "Completed", old, 4100.5))
+		self.assertEqual(listed["meter_change"], {"kind": "replace", "net_metering": False, "new_meter": "NM-88411", "new_first_reading": 2.0,
+						 "new_first_export": None, "old_meter": old, "old_meter_unreadable": False, "old_final_reading": 4100.5,
+						 "old_final_export": None})
+
+	def test_an_unreadable_old_meter_in_the_history(self):
+		_sr, job = self.meter_change_job()
+		self.photo(job)
+		self.step(job, "done", note="Display dead", new_meter_serial="NM-88412", new_first_reading=0, old_unreadable=1)
+		change = self.history()["jobs"][0]["meter_change"]
+		self.assertEqual((change["old_meter_unreadable"], change["old_final_reading"], change["new_meter"], change["new_first_reading"]),
+						 (True, None, "NM-88412", 0.0))
+
+	def change(self, old, new, token=None):
+		return self.call(field_v1.change_password, token or self.token, old_password=old, new_password=new)
+
+	def test_the_person_changes_their_password_and_stays_signed_in_on_this_phone_only(self):
+		new = "Plumber-9x!Rk4mw"
+		other = self.sign_in(FIELD_STAFF, "PHONE-F1B")  # the same person's second phone
+		self.assertRaises(frappe.ValidationError, self.change, "", new)
+		with self.assertRaises(frappe.PermissionError) as raised:
+			self.change("not-the-password", new)
+		self.assertNotIsInstance(raised.exception, field_v1.PhoneRefused)  # a refusal of this change, not of the whole phone
+		self.assertIn("current password is wrong", str(raised.exception))
+		self.assertRaisesRegex(frappe.ValidationError, "different", self.change, PWD, PWD)
+		self.assertRaisesRegex(frappe.ValidationError, "at least 8", self.change, PWD, "Ab1!xyz")
+		self.assertEqual(self.jobs()["jobs"], [])  # nothing changed so far: the phone is still signed in
+		out = self.change(PWD, new)
+		self.assertEqual((out["ok"], out["signed_out_elsewhere"], out["api_version"], len(out["token"])), (True, 1, field_v1.VERSION, 48))
+		# the old token is dead, the new one works, the second phone is signed out
+		self.assertRaises(frappe.AuthenticationError, self.jobs)
+		self.assertEqual(self.jobs(out)["jobs"], [])
+		self.assertRaises(frappe.AuthenticationError, self.jobs, other)
+		self.assertEqual(frappe.db.get_value("Reader Phone", {"user": FIELD_STAFF, "device_id": "PHONE-F1B"}, ["status", "token_hash"]), ("Signed Out", None))
+		# sign-in takes the new password, not the old one; the other person's phone and password are untouched
+		frappe.set_user("Guest")
+		self.assertRaises(frappe.AuthenticationError, field_v1.login, usr=FIELD_STAFF, pwd=PWD, device_id="PHONE-F1")
+		self.assertTrue(field_v1.login(usr=FIELD_STAFF, pwd=new, device_id="PHONE-F1")["token"])
+		frappe.set_user("Administrator")
+		self.assertEqual(self.jobs(self.token2)["jobs"], [])
+		self.assertEqual(str(frappe.db.get_value("User", FIELD_STAFF, "last_password_reset_date")), frappe.utils.today())
+		comment = frappe.get_all("Comment", filters={"reference_doctype": "User", "reference_name": FIELD_STAFF, "content": ["like", "%phone app%"]},
+								 pluck="content")
+		self.assertTrue(comment and new not in comment[0] and PWD not in comment[0])
+
+	def test_wrong_tries_are_limited_and_the_sites_policy_is_applied(self):
+		frappe.cache.delete_value(field_v1._password_tries_key(FIELD_STAFF))
+		for _n in range(field_v1.PASSWORD_TRIES):
+			self.assertRaises(frappe.PermissionError, self.change, "wrong-one", "Plumber-9x!Rk4mw")
+		with self.assertRaises(field_v1.RateLimited):
+			self.change(PWD, "Plumber-9x!Rk4mw")  # even the right password waits now
+		self.assertEqual(self.jobs()["jobs"], [])  # the phone itself isn't cut off
+		frappe.cache.delete_value(field_v1._password_tries_key(FIELD_STAFF))
+		# the site's password policy, in plain words
+		frappe.db.set_single_value("System Settings", {"enable_password_policy": 1, "minimum_password_score": 3})
+		frappe.clear_cache(doctype="System Settings")
+		self.addCleanup(frappe.clear_cache, doctype="System Settings")
+		with self.assertRaises(frappe.ValidationError) as raised:
+			self.change(PWD, "password1")
+		self.assertIn("too easy to guess", str(raised.exception))
+		self.assertNotIn("<", str(raised.exception))
+		self.assertTrue(self.change(PWD, "Plumber-9x!Rk4mw")["ok"])
+		# a meter reader or a manager changes theirs the same way: the call needs no jobs tab
+		self.assertEqual(self.change(PWD, "Lineman-3v!Tz8qp", token=self.token2)["signed_out_elsewhere"], 0)
