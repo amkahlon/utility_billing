@@ -19,6 +19,9 @@ the way, Arrived, Done, Can't complete) under the phone's own event ID, `job_pho
 job and complaint alerts reach it at once (JOB-09). A job that was reassigned or cancelled answers 409 with exc_type "Gone"; the office's
 change stands.
 
+History and password (1.9.0): `done_jobs` lists the person's ended jobs of the last two months and `done_job_photo` gives a photo
+of one; `change_password` changes the signed-in person's own password and answers with a new token for this phone.
+
 Changes stay backward compatible within v1; a breaking change gets field_v2 beside it."""
 
 import base64
@@ -39,7 +42,7 @@ from utility_billing.utility_billing import readcache, readings, rights
 from utility_billing.utility_billing import reading_engine as engine
 from utility_billing.utility_billing import urdu
 
-VERSION = "1.8.0"
+VERSION = "1.9.0"
 ROLE = "Meter Reader"
 FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
 GUARD_ROLE = "Gate Guard"  # v1.6: the gate's guards, who check passes and keep the gate log
@@ -64,6 +67,8 @@ REPLACE_PHOTO_KINDS = ("Old meter display", "New meter display", "New meter name
 OPEN_REQUEST = ("Open", "In Progress")
 PHOTO_MAX = 6 * 1024 * 1024
 RATE_PER_MINUTE = 240
+PASSWORD_TRIES, PASSWORD_WINDOW = 5, 600  # v1.9.0: wrong current passwords in change_password, and the seconds they count for
+PASSWORD_MIN, PASSWORD_MAX = 8, 128
 TXN = re.compile(r"[0-9A-Za-z-]{16,64}")
 
 
@@ -1337,6 +1342,100 @@ def job_attachment(device, job=None):
 		return {"job": doc.name, "content_b64": None}
 	f = frappe.get_doc("File", {"file_url": doc.resident_photo})
 	return {"job": doc.name, "file_name": f.file_name, "content_b64": base64.b64encode(f.get_content()).decode()}
+
+
+@endpoint
+def done_jobs(device, before=None, limit=None):
+	"""The person's ended jobs of the last 62 days, newest first (1.9.0): done, returned by them, or cancelled by the office while
+	theirs. `limit` jobs a page (30; at most 100); when `more` is true, send `next_before` back as `before` for the next page.
+
+	Each job has what `jobs` sent that still matters (id, kind, source, source_status, title, priority, department, house_no, block,
+	location_note, latitude, longitude, instructions, accepted_on, arrived_on, has_before_photo, has_after_photo) and the result:
+	`final_status` (Done, Returned or Cancelled), `ended_on`, `ended_reason` (why it was returned or cancelled), `done_on`, `fix`,
+	`result_note`, `meter_no`, `meter_reading`, `meter_mismatch`, `minutes`, `parts_used` [{name, qty, unit}] and, for a done visit
+	that put a meter on the account, `meter_change` {kind, net_metering, new_meter, new_first_reading, new_first_export, old_meter,
+	old_meter_unreadable, old_final_reading, old_final_export}. `resident_name` and `resident_mobile` come for 7 days after the
+	job ended, then null. The photos come one at a time from `done_job_photo`."""
+	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
+
+	_need(device, "jobs")
+	return {**fieldjobs.history(device.user, before, limit), "api_version": VERSION}
+
+
+@endpoint
+def done_job_photo(device, job=None, kind="After"):
+	"""The Before or After photo of a job in the person's history (1.9.0), as base64; content_b64 null when the job has none."""
+	from utility_billing.utility_billing import fieldjobs  # noqa: PLC0415
+
+	_need(device, "jobs")
+	return fieldjobs.ended_photo(cstr(job), device.user, cstr(kind))
+
+
+# ---------------------------------------------------------------- the person's own password (1.9.0)
+def _password_tries_key(user) -> str:
+	return f"ums_field_pwd|{frappe.local.site}|{user}"
+
+
+def _password_reasons(user, old, new) -> list[str]:
+	"""Why a new password is refused, in plain words; empty when it may be used. The site's password policy (System Settings) is
+	applied as at the desk; at least PASSWORD_MIN characters are asked for whatever the policy."""
+	if new == old:
+		return [_("The new password must be different from the current one.")]
+	if len(new) < PASSWORD_MIN:
+		return [_("Use at least {0} characters.").format(PASSWORD_MIN)]
+	if len(new) > PASSWORD_MAX:
+		return [_("Use at most {0} characters.").format(PASSWORD_MAX)]
+	from frappe.core.doctype.user.user import test_password_strength  # noqa: PLC0415
+
+	data = frappe.db.get_value("User", user, ["first_name", "middle_name", "last_name", "email", "birth_date"])
+	feedback = (test_password_strength(new, user_data=data) or {}).get("feedback") or {}
+	if not feedback or feedback.get("password_policy_validation_passed"):
+		return []
+	reasons = [cstr(x).strip() for x in [feedback.get("warning"), *(feedback.get("suggestions") or [])] if cstr(x).strip()]
+	return [_("This password is too easy to guess."), *[r if r.endswith(".") else r + "." for r in reasons]]
+
+
+@endpoint
+def change_password(device, old_password=None, new_password=None):
+	"""The signed-in person changes their own password (1.9.0). Send `old_password` and `new_password`.
+
+	A wrong current password answers 403 "The current password is wrong."; after 5 wrong tries in 10 minutes the answer is 429 until
+	the 10 minutes are over. A new password the site's password policy refuses (or one under 8 characters, or the same as the old
+	one) answers 417 with the reasons in the message.
+
+	On success the password is changed, the person is signed out everywhere else (their other phones and any browser session) and
+	this phone gets a new `token` with a new `expires_on`: the old token stops working at once, so the app keeps the new one before
+	anything else. If the answer is lost on the way, the phone's next call says "Sign in again", and the new password signs in."""
+	from frappe.utils.password import update_password  # noqa: PLC0415
+
+	user, old, new = device.user, cstr(old_password), cstr(new_password)
+	if not old or not new:
+		frappe.throw(_("Send the current password and the new password."))
+	key, log = _password_tries_key(user), frappe.logger("field_api", allow_site=True)
+	if cint(frappe.cache.get_value(key)) >= PASSWORD_TRIES:
+		frappe.throw(_("Too many wrong tries. Wait {0} minutes, then try again.").format(PASSWORD_WINDOW // 60), RateLimited)
+	try:
+		check_password(user, old)
+	except frappe.AuthenticationError:
+		frappe.cache.set_value(key, cint(frappe.cache.get_value(key)) + 1, expires_in_sec=PASSWORD_WINDOW)
+		log.info(f"change_password refused: wrong current password; user={user} phone={device.name}")
+		frappe.clear_last_message()
+		frappe.throw(_("The current password is wrong."), frappe.PermissionError)
+	reasons = _password_reasons(user, old, new)
+	if reasons:
+		frappe.throw(" ".join(reasons), title=_("Choose another password"))
+	update_password(user, new, logout_all_sessions=True)
+	frappe.db.set_value("User", user, {"last_password_reset_date": frappe.utils.today(), "reset_password_key": None}, update_modified=False)
+	others = frappe.get_all("Reader Phone", filters={"user": user, "name": ["!=", device.name], "status": "Active"}, pluck="name")
+	for name in others:
+		frappe.db.set_value("Reader Phone", name, {"status": "Signed Out", "token_hash": None, "push_token": None})
+	token, expires = frappe.generate_hash(length=48), add_days(now_datetime(), settings().token_days or 30)
+	frappe.db.set_value("Reader Phone", device.name, {"token_hash": _hash(token), "expires_on": expires, "last_seen": now_datetime()})
+	frappe.cache.delete_value(key)
+	frappe.get_doc("User", user).add_comment("Info", _("Password changed from the phone app ({0}).").format(device.device_id))
+	log.info(f"change_password done; user={user} phone={device.name} other_phones_signed_out={len(others)}")
+	return {"ok": True, "token": token, "expires_on": str(expires), "signed_out_elsewhere": len(others), "server_time": str(now_datetime()),
+			"api_version": VERSION}
 
 
 # ---------------------------------------------------------------- the gate (1.6.0; GATE-03 to 05)

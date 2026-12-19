@@ -21,9 +21,11 @@ split) also takes the new meter's number and first reading, and for a change the
 v1.8.5: a net meter's change asks for the export readings too, and the old meter's last reading comes with the job). Can't complete returns the job with a reason; the complaint goes back to its team's queue with the supervisor
 told, the request's step waits for a new job (JOB-05)."""
 
+import base64
+
 import frappe
 from frappe import _
-from frappe.utils import cint, cstr, flt, get_datetime, now_datetime
+from frappe.utils import add_days, cint, cstr, flt, get_datetime, now_datetime
 
 from utility_billing.utility_billing import complaints, licensing, rights
 
@@ -587,6 +589,98 @@ def list_for(user, held=None) -> dict:
 
 		parts = maintenance.catalogue(stores)  # for "parts used" on an asset job
 	return {"server_time": str(now_datetime()), "jobs": jobs, "gone": gone, "parts": parts}
+
+
+# ---------------------------------------------------------------- what the person has done (v1.9.0)
+HISTORY_DAYS = 62  # the phone shows two months of ended jobs (user, 2026-12-19: "for at least last 2 months")
+CONTACT_DAYS = 7  # the resident's name and mobile leave an ended job after a week: the work is over
+ENDED = (DONE, RETURNED, CANCELLED)
+ENDED_ON = "coalesce(done_on, returned_on, cancelled_on)"
+
+
+def ended_on(job):
+	return job.done_on or job.returned_on or job.cancelled_on
+
+
+def history(user, before=None, limit=None) -> dict:
+	"""The jobs this person ended in the last HISTORY_DAYS, newest first: done, returned by them, or taken off them by the office.
+	A page of `limit` (30; at most 100); `before` (the `next_before` of the page before) gives the next page."""
+	limit = min(max(cint(limit) or 30, 1), 100)
+	values = {"user": user, "statuses": ENDED, "since": add_days(now_datetime(), -HISTORY_DAYS), "limit": limit + 1}
+	older = ""
+	if cstr(before).strip():
+		try:
+			values["before"] = get_datetime(cstr(before).strip())
+		except Exception:
+			frappe.throw(_("Send `before` as a date and time."))
+		older = f" and {ENDED_ON} < %(before)s"
+	rows = frappe.db.sql(
+		f"""select name, society, {ENDED_ON} as ended_on from `tabField Job`
+		where assigned_to = %(user)s and status in %(statuses)s and {ENDED_ON} >= %(since)s{older}
+		order by {ENDED_ON} desc, name desc limit %(limit)s""", values, as_dict=True)
+	more, rows = len(rows) > limit, rows[:limit]
+	jobs = [done_payload(frappe.get_doc("Field Job", r.name)) for r in rows if module_on(r.society)]
+	return {"server_time": str(now_datetime()), "jobs": jobs, "more": more, "next_before": str(rows[-1].ended_on) if more else None,
+			"history_days": HISTORY_DAYS}
+
+
+def done_payload(job) -> dict:
+	"""An ended job as the phone's history shows it: what `jobs` sent, without what only an open job needs, and with the result."""
+	at = ended_on(job)
+	recent = bool(at) and get_datetime(at) >= add_days(now_datetime(), -CONTACT_DAYS)
+	return {"id": job.name, "kind": job.job_kind, "source": job.source_name, "title": job.title,
+			"source_status": frappe.db.get_value(job.source_doctype, job.source_name, "status"),
+			"final_status": job.status, "ended_on": str(at or "") or None, "ended_reason": job.ended_reason or None,
+			"priority": job.priority, "due_by": str(job.due_by or "") or None,
+			"department": frappe.db.get_value("Complaint Department", job.department, "department_name") if job.department else None,
+			"house_no": job.house_no, "block": job.block, "location_note": job.location_note, "latitude": job.latitude, "longitude": job.longitude,
+			"resident_name": job.resident_name if recent else None, "resident_mobile": job.resident_mobile if recent else None,
+			"instructions": job.instructions, "asset": job.asset,
+			"accepted_on": str(job.accepted_on or "") or None, "arrived_on": str(job.arrived_on or "") or None,
+			"done_on": str(job.done_on or "") or None, "fix": job.fix, "result_note": job.result_note,
+			"meter_no": job.meter_no or job.meter_no_expected, "meter_reading": job.meter_reading if job.status == DONE and job.meter_no else None,
+			"meter_mismatch": bool(cint(job.meter_mismatch)), "minutes": cint(job.minutes_spent) or None,
+			"parts_used": [{"name": p.part_name or p.part, "qty": flt(p.qty), "unit": p.unit} for p in job.parts],
+			"has_before_photo": bool(job.before_photo), "has_after_photo": bool(job.after_photo), "meter_change": meter_changed(job)}
+
+
+def meter_changed(job) -> dict | None:
+	"""For a done job that put a meter on the account: the new meter and the readings taken at the change."""
+	if job.source_doctype != "Service Request" or job.status != DONE:
+		return None
+	from utility_billing.utility_billing import servicereq  # noqa: PLC0415
+
+	sr = frappe.db.get_value("Service Request", job.source_name, ["kind", "new_meter", "new_meter_reading", "new_meter_export_reading",
+							 "old_meter_reading", "old_meter_export_reading", "old_meter_unreadable"], as_dict=True)
+	replace = (servicereq.METER, servicereq.NETMETER)
+	if not sr or not sr.new_meter or sr.kind not in (*replace, *servicereq.INSTALLS_METER):
+		return None
+	if cint(job.source_step) != frappe.db.count("Service Request Step", {"parent": job.source_name, "parenttype": "Service Request"}):
+		return None
+	net = sr.kind == servicereq.NETMETER or frappe.db.get_value("Meter", sr.new_meter, "meter_type") == "Net Metering"
+	out = {"kind": "replace" if sr.kind in replace else "install", "net_metering": net, "new_meter": sr.new_meter,
+		   "new_first_reading": flt(sr.new_meter_reading), "new_first_export": flt(sr.new_meter_export_reading) if net else None,
+		   "old_meter": None, "old_meter_unreadable": False, "old_final_reading": None, "old_final_export": None}
+	if sr.kind in replace:
+		unreadable = bool(cint(sr.old_meter_unreadable))
+		out.update({"old_meter": job.meter_no, "old_meter_unreadable": unreadable,
+					"old_final_reading": None if unreadable else flt(sr.old_meter_reading),
+					"old_final_export": flt(sr.old_meter_export_reading) if net and not unreadable else None})
+	return out
+
+
+def ended_photo(job_name, user, kind) -> dict:
+	"""The before or after photo of one of the person's ended jobs, while the job is in their history."""
+	job = frappe.get_doc("Field Job", job_name) if job_name and frappe.db.exists("Field Job", job_name) else None
+	at = job and ended_on(job)
+	if not job or job.assigned_to != user or job.status not in ENDED or not at or get_datetime(at) < add_days(now_datetime(), -HISTORY_DAYS):
+		frappe.throw(_("This job isn't in your history."), Gone)
+	kind = kind if kind in PHOTO_KINDS else "After"
+	url = job.before_photo if kind == "Before" else job.after_photo
+	if not url:
+		return {"job": job.name, "kind": kind, "file_name": None, "content_b64": None}
+	f = frappe.get_doc("File", {"file_url": url, "attached_to_doctype": "Field Job", "attached_to_name": job.name})
+	return {"job": job.name, "kind": kind, "file_name": f.file_name, "content_b64": base64.b64encode(f.get_content()).decode()}
 
 
 # ---------------------------------------------------------------- who sees what (hooks)
