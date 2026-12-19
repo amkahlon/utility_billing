@@ -47,8 +47,9 @@ class Complaint(Document):
 				frappe.utils.get_link_to_form("Complaint", existing), _(e.status).lower(), frappe.utils.format_datetime(e.registered_on, "dd-MM-yyyy HH:mm")),
 				exc=complaints.DuplicateComplaint, title=_("Already registered"))
 		self.log("Registered", _("By {0}.").format(_(self.source).lower() if self.source != "App" else _("the resident's app")))
-		self.auto_assign()
 		self.link_known_outage()
+		if not self.outage:  # v1.9.1: behind a known fault it waits for the outage, with no team, visit or expected time of its own
+			self.auto_assign()
 
 	def validate(self):
 		complaints.require_module(self.society)
@@ -65,6 +66,8 @@ class Complaint(Document):
 		t = frappe.get_cached_doc("Complaint Type", self.complaint_type)
 		if t.society != self.society or t.department != self.department:
 			frappe.throw(_("{0} isn't a complaint type of this department.").format(t.type_name))
+		if self.is_new() and t.type_name == complaints.OTHER and not cstr(self.description).strip():
+			frappe.throw(_("Describe the problem in a few words: \"Other\" alone doesn't say what is wrong."), title=_("What is the problem?"))
 		if not self.property and not cint(t.common_area):
 			frappe.throw(_("Choose the house (or its account). Only a complaint about a street, park or building goes without one."))
 		if not self.property and not (cstr(self.location_note).strip() or (self.latitude and self.longitude)):
@@ -120,7 +123,10 @@ class Complaint(Document):
 			complaints.alert(self, complaints.team_members(self.team), _("New complaint {0} for your team: {1}, {2} ({3})").format(
 				self.name, self.type_name, complaints.where_text(self), _(self.priority)))
 		if not self.team and not self.assigned_to:  # nobody has it: the desk is told (increment 90)
-			complaints.tell_desk_unassigned(self)
+			if not self.outage:  # part of a known fault: the desk has the outage, and it is resolved with it
+				complaints.tell_desk_unassigned(self)
+		elif self.source == "App":  # v1.9.1: nobody at the desk typed it, so the desk hears of it
+			complaints.tell_desk_new(self)
 
 	def on_trash(self):
 		if not self.flags.allow_delete:

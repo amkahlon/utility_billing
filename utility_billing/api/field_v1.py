@@ -22,6 +22,10 @@ change stands.
 History and password (1.9.0): `done_jobs` lists the person's ended jobs of the last two months and `done_job_photo` gives a photo
 of one; `change_password` changes the signed-in person's own password and answers with a new token for this phone.
 
+Hold and revisit (1.9.1): a job of a complaint carries `on_hold` ({reason, review_on, since}, or null) and `revisit` ({times,
+reopened_on, reason, earlier_job, earlier_done_on, earlier_fix, earlier_note}, or null: the resident said the first fix didn't hold).
+While the complaint is on hold a step other than cant_complete answers 423 with exc_type "OnHold"; the job stays on the list.
+
 Changes stay backward compatible within v1; a breaking change gets field_v2 beside it."""
 
 import base64
@@ -42,7 +46,7 @@ from utility_billing.utility_billing import readcache, readings, rights
 from utility_billing.utility_billing import reading_engine as engine
 from utility_billing.utility_billing import urdu
 
-VERSION = "1.9.0"
+VERSION = "1.9.1"
 ROLE = "Meter Reader"
 FIELD_ROLE = "Field Staff"  # increment 89: linemen, plumbers and other field staff, who work jobs
 GUARD_ROLE = "Gate Guard"  # v1.6: the gate's guards, who check passes and keep the gate log

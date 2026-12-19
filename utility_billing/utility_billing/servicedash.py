@@ -25,7 +25,10 @@ def tile(key, label, value, note=None, drill=None, tone=None):
 
 def drill(doctype, **filters):
 	"""The list behind a figure: a doctype and list filters, as the list's address takes them."""
-	return {"doctype": doctype, "filters": {k: v for k, v in filters.items() if v is not None}}
+	def days(v):  # v1.9.1: the list's date filter takes days; with times it refused its own saved filter ("must be in format dd-mm-yyyy")
+		return ["between", [str(x)[:10] for x in v[1]]] if isinstance(v, list) and len(v) == 2 and v[0] == "between" else v
+
+	return {"doctype": doctype, "filters": {k: days(v) for k, v in filters.items() if v is not None}}
 
 
 def between(a, b):

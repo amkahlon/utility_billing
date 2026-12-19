@@ -203,7 +203,12 @@ def desk_users(society) -> list[str]:
 	"""The complaint desk of a society: its Complaint Officers (a user limited to other societies isn't one of them)."""
 	from utility_billing.utility_billing import access  # noqa: PLC0415
 
-	return access.staff_with_role("Complaint Officer", society)
+	return access.staff_with_role("Complaint Officer", society) or access.staff_with_role("Society Admin", society)  # v1.9.1: never nobody
+
+
+def tell_desk_new(c):
+	"""A complaint from the residents' app that went straight to a team: the desk is told it exists (v1.9.1, staging test)."""
+	return alert(c, desk_users(c.society), _("New complaint {0} from the app: {1}, {2} ({3})").format(c.name, c.type_name, where_text(c), _(c.priority)))
 
 
 def tell_desk_unassigned(c):
@@ -353,6 +358,9 @@ def hold(name: str, reason: str | None = None, review_on: str | None = None):
 	review = plain.when(c.hold_review_on)
 	out = _save(c, "On hold", _("{0} Review on {1}.").format(c.hold_reason.rstrip(".") + ".", review), old=old)
 	tell_resident(c, _("Complaint {0} is waiting: {1} We will look at it again by {2}.").format(c.name, c.hold_reason.rstrip(".") + ".", review))
+	# v1.9.1: whoever has it (and their phone) is told; the job shows it is on hold
+	alert(c, [c.assigned_to] if c.assigned_to else team_members(c.team),
+	      _("Complaint {0} is on hold: {1} Review on {2}.").format(c.name, c.hold_reason.rstrip(".") + ".", review))
 	return out
 
 

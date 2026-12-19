@@ -48,7 +48,7 @@ class UnitTestFieldJobRules(UnitTestCase):
 		self.assertEqual([fieldjobs.ORDER[s] for s in fieldjobs.ACTIVE], [0, 1, 2, 3])
 		self.assertIn("House locked", fieldjobs.RETURN_REASONS)
 		self.assertEqual(fieldjobs.Gone.http_status_code, 409)
-		self.assertEqual((field_v1.ROLE, field_v1.FIELD_ROLE, field_v1.VERSION), ("Meter Reader", "Field Staff", "1.9.0"))
+		self.assertEqual((field_v1.ROLE, field_v1.FIELD_ROLE, field_v1.VERSION), ("Meter Reader", "Field Staff", "1.9.1"))
 		self.assertTrue(set(complaints.COMMON_FIXES) <= set(complaints.STARTING_LIST))
 
 
@@ -638,3 +638,57 @@ class IntegrationTestHistoryAndPassword(JobCase):
 		self.assertTrue(self.change(PWD, "Plumber-9x!Rk4mw")["ok"])
 		# a meter reader or a manager changes theirs the same way: the call needs no jobs tab
 		self.assertEqual(self.change(PWD, "Lineman-3v!Tz8qp", token=self.token2)["signed_out_elsewhere"], 0)
+
+
+class IntegrationTestHoldAndRevisit(JobCase):
+	"""v1.9.1 (staging test, 2026-12-19): a hold at the office didn't show on the phone, and a reopened complaint's job looked new."""
+
+	def supervisor(self, fn, *args):
+		frappe.set_user(COMPLAINT_SUPERVISOR)
+		try:
+			return fn(*args)
+		finally:
+			frappe.set_user("Administrator")
+
+	def mine(self, job):
+		return next(j for j in self.jobs()["jobs"] if j["id"] == job)
+
+	def test_a_held_complaints_job_says_so_and_takes_no_step(self):
+		c = self.register()
+		job = self.job_of(c)
+		self.step(job, "accept")
+		self.assertEqual((self.mine(job)["on_hold"], self.mine(job)["revisit"]), (None, None))
+		review = frappe.utils.add_days(frappe.utils.now_datetime(), 2)
+		self.supervisor(complaints.hold, c.name, "Waiting for a cable", str(review))
+		held = self.mine(job)  # still on the list, as it was, and marked
+		self.assertEqual((held["status"], held["source_status"], held["on_hold"]["reason"], held["on_hold"]["review_on"]),
+		                 ("Accepted", "On Hold", "Waiting for a cable", str(frappe.db.get_value("Complaint", c.name, "hold_review_on"))))
+		self.assertTrue(frappe.get_all("Notification Log", filters={"for_user": FIELD_STAFF, "document_name": c.name, "subject": ["like", "%is on hold: Waiting for a cable.%"]}))
+		with self.assertRaises(fieldjobs.OnHold) as refused:
+			self.step(job, "on_the_way")
+		self.assertIn("on hold: Waiting for a cable.", str(refused.exception))
+		self.assertEqual((fieldjobs.OnHold.http_status_code, frappe.db.get_value("Field Job", job, "status")), (423, "Accepted"))
+		self.supervisor(complaints.resume, c.name)
+		self.assertIsNone(self.mine(job)["on_hold"])
+		self.assertEqual(self.step(job, "on_the_way")["status"], "On the Way")
+		# while it waits the job can still be given back
+		self.supervisor(complaints.hold, c.name, "Resident away", str(review))
+		self.assertEqual(self.step(job, "cant_complete", reason="House locked")["status"], "Returned")
+
+	def test_the_job_after_not_fixed_is_a_revisit_with_what_was_said_and_done(self):
+		c = self.register()
+		first = self.job_of(c)
+		self.step(first, "accept")
+		self.photo(first, "Before", content=_jpeg("black"))
+		self.photo(first)
+		self.step(first, "done", fix="Fuse replaced", note="Cut-out at the pole.")
+		self.step_office(complaints.reopen, c.name, "The light went off again")
+		second = self.job_of(c)
+		self.assertNotIn(second, (None, first))
+		visit = self.mine(second)["revisit"]
+		self.assertEqual((visit["times"], visit["reason"], visit["earlier_job"], visit["earlier_fix"], visit["earlier_note"], bool(visit["earlier_done_on"])),
+		                 (1, "The light went off again", first, "Fuse replaced", "Cut-out at the pole.", True))
+		# a request's job has neither
+		_sr, visit_job = self.meter_change_job()
+		out = fieldjobs.payload(frappe.get_doc("Field Job", visit_job))
+		self.assertEqual((out["on_hold"], out["revisit"]), (None, None))
